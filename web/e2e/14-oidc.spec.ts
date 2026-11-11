@@ -22,6 +22,8 @@ import {
   openViewerDirect,
   seriesTile,
   test,
+  viewerTopBar,
+  wakeChrome,
   waitForProgressWrite,
 } from './shelf'
 
@@ -523,5 +525,34 @@ test.describe('E-74 oidc mode', () => {
     await mp.goto('/')
     await expect(mp.locator('code')).toHaveText(SUB.mallory)
     await m.close()
+  })
+
+  test('(h) the logout entry is one click from the library and two from the viewer; the 로그아웃됨 page signs in again', async ({
+    page,
+    context,
+  }) => {
+    await signIn(page, 'alice')
+    const { cloverSid, cloverBook } = await facts(page)
+    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    await expect(nav.getByRole('button', { name: '로그아웃', exact: true }), 'visible in the library, no scrolling').toBeVisible()
+
+    await openViewerDirect(page, cloverSid, cloverBook, 1)
+    await wakeChrome(page)
+    await viewerTopBar(page).getByRole('button', { name: '라이브러리', exact: true }).click()
+    const logout = nav.getByRole('button', { name: '로그아웃', exact: true })
+    await expect(logout, 'two clicks from the viewer: 라이브러리, then 로그아웃').toBeVisible()
+    const sid = await sidCookie(context)
+    await logout.click()
+
+    await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+    expect(new URL(page.url()).pathname, 'the page that answers the logout POST').toBe('/api/auth/logout')
+    const replay = await fetch(`${BASE}/api/series`, { headers: { Cookie: `${SID_COOKIE}=${sid?.value ?? ''}` } })
+    expect(replay.status, 'the old session cookie is dead').toBe(401)
+
+    const login = page.getByRole('link', { name: '다시 로그인' })
+    expect(await login.getAttribute('href'), 'no return parameter: not an open redirect').toBe('/api/auth/oidc/start')
+    await login.click()
+    await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    await expect(nav).toBeVisible()
   })
 })

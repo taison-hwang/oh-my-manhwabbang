@@ -541,6 +541,9 @@ func TestOIDC_logout(t *testing.T) {
 			!strings.Contains(w.Body.String(), "/api/auth/oidc/end-session") {
 			t.Fatalf("form logout = %d; body %s", w.Code, w.Body.String())
 		}
+		if !strings.Contains(w.Body.String(), `href="/api/auth/oidc/start"`) {
+			t.Fatalf("the sign-in-again link must carry no return parameter; body %s", w.Body.String())
+		}
 	})
 
 	t.Run("logout from every service", func(t *testing.T) {

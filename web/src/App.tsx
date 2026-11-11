@@ -12,6 +12,7 @@ import { useIsMobile, useIsRail } from './lib/useMediaQuery'
 import { useUiStore } from './store/ui'
 import { LoginScreen } from './features/auth/LoginScreen'
 import { OidcSignIn } from './features/auth/OidcSignIn'
+import { SidebarLogout } from './features/auth/SidebarLogout'
 
 /**
  * The application shell (ui-spec §3).
@@ -128,6 +129,7 @@ export function App() {
   const sidebar = (variant: 'full' | 'rail') => (
     <Sidebar
       variant={variant}
+      account={shell.auth.mode === 'oidc' ? <SidebarLogout rail={variant === 'rail'} /> : null}
       roots={shell.roots}
       counts={shell.counts}
       scope={scope}
