@@ -432,7 +432,7 @@ class SubChange(StartEnv):
         self.assertEqual(self.pidfile_pid(), self.pid)
 
     def test_a_change_the_binary_rejects_is_rolled_back_and_the_instance_kept(self):
-        p = self.pty_start(env=self.env(FAKE_SHELF_MODE="die"))
+        p = self.pty_start(env=self.env(FAKE_SHELF_MODE="reject"))
         self.answer_sub(p)
         self.assertEqual(p.finish(), 3, p.text())
         self.assertEqual(sha(self.cfg), self.before_sha)
