@@ -510,8 +510,8 @@ test.describe('E-74 oidc mode', () => {
 
     // ... and the same sub gets in, no restart.
     await mp.goto('/')
+    // uni-auth remembers mallory from the first sign-in, so there is no picker this time.
     await mp.getByRole('link', { name: 'uni-auth로 로그인' }).click()
-    await chooseUser(mp, 'mallory')
     await mp.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
     await expect(seriesTile(mp, WHEEL)).toBeVisible()
 
