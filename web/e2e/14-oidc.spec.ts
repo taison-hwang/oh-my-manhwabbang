@@ -484,4 +484,44 @@ test.describe('E-74 oidc mode', () => {
     expect((await bob.context.cookies()).map((c) => c.name)).not.toContain(SID_COOKIE)
     await bob.context.close()
   })
+  test('(h) E-79: an admin adds and removes a member without a restart', async ({ page, browser }) => {
+    await signIn(page, 'alice')
+    const hash = await sessionHash(page.context())
+    setReauthAgo(hash, 1)
+    await openSettings(page)
+    const panel = page.getByRole('dialog', { name: '설정' }).getByTestId('members-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByText(/설정 파일/).first()).toBeVisible()
+
+    // mallory is refused before the add (see also (c)) ...
+    const m = await browser.newContext({ baseURL: BASE })
+    const mp = await m.newPage()
+    expectConsoleError(mp, /status of (401|403)/, 'the refusal and sign-in pages answer 401/403')
+    await mp.goto('/')
+    await mp.getByRole('link', { name: 'uni-auth로 로그인' }).click()
+    await chooseUser(mp, 'mallory')
+    await expect(mp.locator('code')).toHaveText(SUB.mallory)
+
+    // ... the admin adds the sub in the app ...
+    await panel.getByLabel('사용자 ID').fill(SUB.mallory)
+    await panel.getByLabel('메모').fill('e2e')
+    await panel.getByRole('button', { name: '추가' }).click()
+    await expect(panel.getByRole('list', { name: '회원 목록' }).getByText('e2e')).toBeVisible()
+
+    // ... and the same sub gets in, no restart.
+    await mp.goto('/')
+    await mp.getByRole('link', { name: 'uni-auth로 로그인' }).click()
+    await chooseUser(mp, 'mallory')
+    await mp.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    await expect(seriesTile(mp, WHEEL)).toBeVisible()
+
+    // Removal: the live session is refused on its next request, and sees its own sub.
+    await panel.getByRole('button', { name: '제거' }).click()
+    await panel.getByRole('button', { name: '제거 확인' }).click()
+    await expect(panel.getByRole('list', { name: '회원 목록' }).getByText('e2e')).toHaveCount(0)
+    expect(reasonOf(await api(mp, 'GET', '/api/series')), 'a removed member: 403 not_allowed').toBe('403 not_allowed')
+    await mp.goto('/')
+    await expect(mp.locator('code')).toHaveText(SUB.mallory)
+    await m.close()
+  })
 })
