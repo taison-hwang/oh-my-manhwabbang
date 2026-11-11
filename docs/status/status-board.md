@@ -1,37 +1,26 @@
 # 상태판
 
-갱신: 2026-11-10T02:16:29+09:00 (Orchestrator t7c, U-R5 병합 — 시작 계약 5·6 완료)
+갱신: 2026-11-12T02:15:55+09:00 (Orchestrator t9x, 사용자 답 11-12 반영 — 시작 계약 7)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| U-R3 | U-R3 | worker-3(t93), verifier-1(t9f) | U-R3a 병합 128a0f6, U-R3b 병합 a4da3b4, U-R3c는 사용자 적용 대기. 사용자 명령: books.sh 런북 docs/progress/2026-11-09T23-37-06+0900--e74-books-ops-script.md(권장) 또는 docs/progress/2026-11-09T18-34-31+0900--e74-books-ops-prep.md §5 A~F | 없음 | 시작 계약 3: 운영 주소 books.betterax.net. a 저장소 → b 운영 준비(uni-auth 갱신·DNS·사용자 명령) → 사용자 적용 → c 공개 검증. U-R2b(library)는 이것으로 대체 |
+| U-R3c | U-R3 | worker-1(t9y) | 진행: 공개 검증(읽기 전용) + 독립 검증 | 없음(사용자 적용 끝) | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-U-R3c.md, worktree .worktrees/u-r3c |
+| H-1 | H | worker-2(t9z) | 진행: push·옛 worktree 5개·salvage 브랜치·백업 3개 정리(경량) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
+| M-C1 | M-C | worker-2(t9z) 이어서 | 대기: H-1 뒤 앱 내 회원관리 스펙·E-74 변경 초안 | H-1(세션) | 사용자 답 "회원관리 확장 C", 근거 ~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md |
+| E-70-fix | E-70 | — | 대기: 사용자 증상 | 사용자 답 | 사용자 답 "E-70 실기기 확인 → 수정"(증상 없음) |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| U-R3c | 사용자 결정·실행: scripts/start.sh(첫 실행 대화형)(설정·:9909 중지·9910 기동·sudo ingress·재시작·verify·첫 로그인 allowed_subs) | 19:2x | 사용자가 적용 알림 → worker-3 U-R3c 공개 검증 + verifier-1(정리 후) 독립 검증 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음 |
-| 회원관리 | 사용자 결정: 회원관리 확장 A(현 구조 유지+후속 2건)/B(스크립트 허용 목록 편집)/C(앱 내 회원관리, E-74 변경) | 22:0x | Commander 경유 답 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음(빈틈 2건은 A 확정 뒤 배정) |
-
-## 세션 사고와 교체 (2026-11-09)
-
-- 14:11 Commander가 옛 Orchestrator t1j를 `hc kill` → t1j가 띄운 워커·검증자·게이트 터미널이 함께 종료됐다. `herdr-session`은 `--outlive-parent` 없이 띄운 세션을 부모와 함께 끝낸다(OS 부모 사슬과 무관). 커밋은 모두 보존.
-- 새 Orchestrator t7c(--outlive-parent로 기동). 이후 워커는 모두 `--outlive-parent`로 띄운다 — Orchestrator를 다시 교체해도 진행 중 작업이 살아남게.
-- 옛 세션 정리 끝: t1j·t1m·t20·t3g·t5h·t6v 모두 종료 상태. worker-2 교체(기록 저장 세션)는 재기동으로 함께 끝났다.
-
-## 새 Orchestrator가 이어 갈 다음 행동 (02:2x, t7c [CLEAR 요청] 직전)
-
-1. (끝남 main 1ea034b) U-R5 병합. 이전 메모: 판정 ISSUES 61dce12 안전 2건(이후 실행 start의 바이너리 설정 검사 누락, build.sh --release 실패 시 바이너리 교체) 보완 중. 사용자 지시(02:1x): 관련 테스트 1회만, herdr-report 쓰지 않고 hc로 "[완료] U-R5 보완 1 커밋 <SHA>" 한 줄. 오면 verifier-1(t9f, `hc keys t9f / c l e a r enter` 후)에 그 2건만 짧게 재확인 [검증](기록 /tmp/verify-ur5/…, 앞 기록 /tmp/verify-ur5/2026-11-10T01-55-01+0900--verify-ur5.md) → PASS면 [병합](main e805e91 위 rebase: U-R6이 Makefile·README 경로를 바꿨으므로 충돌 해결이 생기면 바뀐 부분만 확인) → 시작 계약 5 완료를 Commander에 [완료]. 전체 검사(herdr-report)는 사용자 지시로 생략.
-2. 사용자 결정 대기: 회원관리 확장 A/B/C(~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md), U-R3c 사용자 적용(scripts/build.sh → scripts/start.sh, README "Running at books.betterax.net"), 기존 목록(push·옛 worktree 삭제·Codex 단가·E-70 실기기·allow_root_editing).
-3. 규칙: 구현 워커는 실행기 기본(sonnet), 모델 인자 금지. 검증은 위험에 비례: 단순 래퍼·경로 이동은 quick-check+표적 테스트, 전체 게이트는 릴리스·공개 계약 변경에만. 워커에게 진행 확인 메시지 금지. Commander에는 완료·차단만.
-4. 후속 후보: tunnel-apply.sh 단독 호출의 grep "이미 있음" 검사.
+| U-R3c | worker-1(t9y) 공개 검증·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
+| H-1 | worker-2(t9z) 정리 | 11-12 | [완료] | 11-12 +1h(예측 15m) | hc read t9z |
+| M-C1 | worker-2(t9z) H-1 끝 | 11-12 | H-1 [완료] 받아들임 | H-1 만료와 같음 | 다른 세션에 배정 |
+| E-70-fix | 사용자 결정: 실기기 핀치·더블탭 증상 | 11-12 | Commander 경유 증상 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음(CDP 에뮬레이션 확인은 끝남) |
 
 ## 미확정 사항
 
-- 사용자 결정 대기: 3차 E-73·E-75~E-77은 승인 아님. 토큰 집계 질문 (3) Codex 단가 기준(사용자 답 없으면 계속 미산출).
-- 승인 대기: main 미push(origin/main c2e1dfd 대비 다수 커밋), 옛 worktree 5개(.worktrees/e2e-54·e69-20/25/45/ea), `.backup-harness/`, `damaged-zip-salvage` 삭제.
-- 사용자 확인 항목: E-70 실기기 핀치·더블탭 체감(CDP 에뮬레이션만 확인).
-- 전량 test-int-full 미실행(사용자 결정으로 생략). 대신 유형별 대표 15건 격리 읽기 검증(f452721).
-- 후속 후보(배정 안 함): tunnel-apply.sh 단독 호출의 books 규칙 "이미 있음" 검사가 grep(따옴표 규칙이면 중복 규칙 삽입, 첫 규칙이 이겨 공개 범위 불변[추론], books.sh 경로는 YAML 판정 먼저), oidc 중간 제거 403 화면에 sub 미표시(middleware.go:276)·빈 allowed_subs 전원 거부 직접 테스트 없음(회원관리 결정 A면 배정), 19:4x 대기 세션 3개 SIGTERM 종료 원인 미확인(Commander 지시 아님, hc ls --all exit 143·signal 15), 11c laptop-1024 팔레트 4a·4b 흔들림(같은 base에서 렌더 두 상태, U-E에서 감시 제외) — 배경 표지 준비를 기다려 결정적으로 만든 뒤 감시 복귀, salvage 잘린 마지막 엔트리(docs/progress/2026-11-08T22-59-30+0900--targeted-read-verification.md), docs/impl-plan.md:277 RAR 문장, 픽셀 기준이 썸네일만 남겨 원인 추적 불가(e45·palette 4a/4b), 13-gesture waitForTimeout(400) 2곳·양면 경계 영구 테스트, rar4 압축 경로 패닉 방어, Any.pick 8 B 추가 읽기, 응답 헤더 상한 분리, kbd 키 이름 시스템 monospace, U-C 실패·재시도 회귀 테스트 편입, 스캔 정리 N+1, fontTools 버전 고정, uni-auth post_logout 투영 결함(사용자에게 보고함).
-- 운영 메모: herdr-report는 herdr-check(약 13분)를 돌리는 무거운 명령이라 heavy.lock 아래서만 부른다. 병합 완료·대기 보고는 hc로만(메인 체크아웃에서 herdr-report를 부르면 잠금 없이 전체 검사가 돈다 — 12:1x 사고). 보고 프로세스를 죽이면 자식 검사가 고아로 남으니 프로세스 묶음째 정리한다. 다른 프로젝트(ohmystock·uni-auth) 세션이 잠금 밖에서 무거운 검사를 돌려 메모리가 출렁인다 — 시작 가드를 MemAvailable ≥ 10 GB·load1 < 20로 둔다.
-- 하네스 메모: 일부 워커가 Orchestrator 주소를 t1j로 잡아 hc 답장이 실패한다(ListAgents에 없음). 쉬는 워커에 메시지를 보내면 턴 종료 훅 때문에 보고가 되돌아오므로 배정 없이는 보내지 않는다.
+- 사용자 결정 대기: 3차 E-73·E-75~E-77은 승인 아님. 토큰 집계 Codex 단가(11-12 "코덱스를 더 쓸 수 있습니다"는 단가 답 아님, 필요할 때만 묻는다).
+- 후속 후보(배정 안 함): tunnel-apply.sh 단독 호출의 grep "이미 있음" 검사, oidc 중간 제거 403 화면에 sub 미표시(middleware.go:276)·빈 allowed_subs 전원 거부 직접 테스트 없음(회원관리 C 스펙에 흡수 검토), scripts/deploy/library/__pycache__/ gitignore, 11c laptop-1024 팔레트 4a·4b 흔들림, salvage 잘린 마지막 엔트리, docs/impl-plan.md:277 RAR 문장, 픽셀 기준 썸네일만, 13-gesture waitForTimeout(400)·양면 경계 영구 테스트, rar4 압축 경로 패닉 방어, Any.pick 8 B 추가 읽기, 응답 헤더 상한 분리, kbd 키 이름 monospace, U-C 실패·재시도 회귀 테스트, 스캔 정리 N+1, fontTools 버전 고정, uni-auth post_logout 투영 결함(사용자에게 보고함).
+- 운영 메모: 무거운 검사는 herdr-queue·heavy.lock 아래. 다른 프로젝트 세션이 메모리를 흔든다(MemAvailable ≥ 10 GB 가드).
+- 세션: 11-12 기준 옛 워커 t9n·t9h·t9f는 없다(hc ls). 새 Orchestrator t9x(부모 Commander t9w).
