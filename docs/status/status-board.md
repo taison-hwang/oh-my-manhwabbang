@@ -9,7 +9,7 @@
 | H-1 | H | worker-2(t9z) | 진행: push·salvage 브랜치·백업 3개 끝(관문 검사 중). 옛 worktree 5개 --force 삭제·prune 끝(worker-2 [답변]) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
 | L-1 | L | worker-3(t100) | 진행(최우선): 로그아웃 화면·진입점 조사·수정(.worktrees/l-1) | 없음 | 사용자 신고 11-12 "books.betterax.net에 로그아웃화면이 없어요", 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-L-1.md |
 | U-R3c-login | L | L-1 담당 또는 worker-1 | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 1회 기록 재확인(읽기 전용). 사용자에게 로그인을 요청하지 않는다 | L-1 병합 | 사용자 정보 11-12: 이미 로그인 상태라 재로그인 불가 |
-| M-C1 | M-C | worker-2(t9z) | 진행: 앱 내 회원관리 스펙·E-74 변경 초안(.worktrees/m-c1, 경량·문서) | 없음 | 사용자 답 "회원관리 확장 C", 근거 ~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md |
+| M-C1 | M-C | worker-2(t9z) | [완료] d200ea1 가벼운 검사 PASS(스펙 G1~G8·MC-1~16, E-79 제안). 병합은 사용자 승인 뒤(내용이 결정에 따라 바뀜) | 사용자 승인 | 사용자 답 "회원관리 확장 C", 근거 ~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md |
 
 ## 대기
 
@@ -18,6 +18,7 @@
 | U-R3c·H-1·L-1 관문 | F-1 병합(main 테스트 FAIL 해소) | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
 | H-1 | worker-2(t9z) 정리 | 11-12 | [완료] | 11-12 +1h(예측 15m) | hc read t9z |
 | L-1 | worker-3(t100) 조사·수정·검사·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +5h(예측 2~3h: 조사+e2e oidc+독립 검증, 근거 없음) | hc read t100 |
+| M-C 구현 | 사용자 결정: 회원관리 스펙 G1~G8 승인(A 추천/B 접근 요청 목록/C 수정) | 11-12 | Commander 경유 답 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음(스펙 완성, 구현은 G 선택에 따라 달라짐) |
 
 ## 미확정 사항
 
