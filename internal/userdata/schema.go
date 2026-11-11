@@ -22,7 +22,11 @@ import (
 // `user_book_prefs`, `user_settings`, `user_view_state`, `users`). Also additive:
 // the old tables stay exactly as they were and keep serving the modes that have
 // no user.
-const schemaVersion = 4
+//
+// 5 adds `members` and `member_audit` (ruling E-79): the allow list an
+// `auth.mode: oidc` server keeps beside the configuration's, and its
+// append-only change log. Additive again.
+const schemaVersion = 5
 
 // IDVersion pins the identifier scheme of arch-backend §3.4. It is exported
 // because the progress export carries it and the importer refuses a mismatch:
@@ -65,6 +69,7 @@ var migrations = []migration{
 	{to: 2, sql: schemaV2},
 	{to: 3, sql: schemaV3},
 	{to: 4, sql: schemaV4},
+	{to: 5, sql: schemaV5},
 }
 
 // schemaV1 is the DDL of arch-backend §3.6, verbatim.
@@ -241,6 +246,33 @@ CREATE TABLE IF NOT EXISTS users (
     first_seen_at INTEGER NOT NULL,
     last_login_at INTEGER NOT NULL
 );
+`
+
+// schemaV5 is ruling E-79. members holds only what the operator typed: a sub,
+// a note, whether the sub administers, and who added it when. member_audit is
+// append-only — the triggers make a rewrite fail even for a bug in this
+// package. Neither table is exported or imported (§2.15 of E-74 stays as is).
+const schemaV5 = `
+CREATE TABLE IF NOT EXISTS members (
+    sub      TEXT PRIMARY KEY,
+    note     TEXT NOT NULL DEFAULT '',
+    admin    INTEGER NOT NULL DEFAULT 0,
+    added_by TEXT NOT NULL,
+    added_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS member_audit (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        INTEGER NOT NULL,
+    actor_sub TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    target    TEXT NOT NULL,
+    detail    TEXT NOT NULL DEFAULT ''
+);
+CREATE TRIGGER IF NOT EXISTS member_audit_no_update BEFORE UPDATE ON member_audit
+BEGIN SELECT RAISE(ABORT, 'member_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS member_audit_no_delete BEFORE DELETE ON member_audit
+BEGIN SELECT RAISE(ABORT, 'member_audit is append-only'); END;
 `
 
 // migrate brings the file up to schemaVersion, creating it from empty when the

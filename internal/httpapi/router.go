@@ -101,6 +101,8 @@ type Server struct {
 	auth       *auth.Authenticator
 	perUser    bool
 	oidc       *oidc.Service
+	members    MemberStore
+	memberMu   sync.Mutex
 	static     fs.FS
 	log        *slog.Logger
 	now        func() time.Time
@@ -204,6 +206,7 @@ func New(opts Options) (*Server, error) {
 			return nil, err
 		}
 		s.oidc = svc
+		s.members, _ = opts.UserData.(MemberStore)
 	}
 	if s.auth == nil {
 		a, err := auth.New(auth.Options{})
@@ -232,6 +235,7 @@ func buildOIDC(cfg *config.Config, user UserData, log *slog.Logger, now func() t
 		return nil, errors.New("httpapi: auth.mode oidc needs a user database that records logins (E-74 §2.14)")
 	}
 	o := cfg.Auth.OIDC
+	members, _ := user.(oidc.MemberSource)
 	return oidc.New(context.Background(), oidc.Config{
 		Issuer:                o.Issuer,
 		ClientID:              o.ClientID,
@@ -241,6 +245,7 @@ func buildOIDC(cfg *config.Config, user UserData, log *slog.Logger, now func() t
 		AllowedSubs:           o.AllowedSubs,
 		AdminSubs:             o.AdminSubs,
 		LegacyOwnerSub:        o.LegacyOwnerSub,
+		Members:               members,
 		SessionTTL:            cfg.Auth.SessionTTL,
 		BasePath:              cfg.Server.BasePath,
 		DBPath:                filepath.Join(cfg.Storage.DataDir, "auth.db"),
@@ -444,6 +449,15 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/api/cache/usage", s.get(s.handleCacheUsage))
 	mux.Handle("/api/cache", s.methods(map[string]handlerFunc{
 		http.MethodDelete: s.adminReauth(s.handleCachePurge),
+	}))
+
+	mux.Handle("/api/members", s.methods(map[string]handlerFunc{
+		http.MethodGet:  s.adminOnly(s.handleListMembers),
+		http.MethodPost: s.adminReauth(s.handleAddMember),
+	}))
+	mux.Handle("/api/members/{sub}", s.methods(map[string]handlerFunc{
+		http.MethodPatch:  s.adminReauth(s.handleSetMemberAdmin),
+		http.MethodDelete: s.adminReauth(s.handleRemoveMember),
 	}))
 
 	mux.Handle("/api/scan", s.methods(map[string]handlerFunc{

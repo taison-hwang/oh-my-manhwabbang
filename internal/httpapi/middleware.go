@@ -263,7 +263,7 @@ func (s *Server) withOIDC(next http.Handler) http.Handler {
 			return
 		}
 		if st == oidc.StatusOK {
-			ctx := principal.With(r.Context(), principal.Principal{Sub: sess.Sub, Admin: s.oidc.Admin(sess.Sub)})
+			ctx := principal.With(r.Context(), principal.Principal{Sub: sess.Sub, Admin: s.oidc.Admin(r.Context(), sess.Sub)})
 			r = r.WithContext(context.WithValue(ctx, oidcSessionKey{}, sess))
 		}
 		if st == oidc.StatusOK || oidcExempt(r.URL.EscapedPath()) {
@@ -273,7 +273,7 @@ func (s *Server) withOIDC(next http.Handler) http.Handler {
 		switch {
 		case st == oidc.StatusNotAllowed:
 			if wantsLoginPage(r) {
-				s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageNotAllowed})
+				s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageNotAllowed, Sub: sess.Sub})
 				return
 			}
 			writeError(w, r, s.log, forbidden("not_allowed", "this account is not allowed on this server"))

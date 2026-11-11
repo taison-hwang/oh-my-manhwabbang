@@ -1,0 +1,170 @@
+package userdata
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// ErrMemberExists reports an add of a sub that already is a member.
+var ErrMemberExists = errors.New("userdata: already a member")
+
+const (
+	// MaxSubLen and MaxNoteLen are the input rules of ruling E-79 (spec MC-14).
+	MaxSubLen  = 128
+	MaxNoteLen = 40
+)
+
+// Member is one row of the allow list kept in user.db.
+type Member struct {
+	Sub     string
+	Note    string
+	Admin   bool
+	AddedBy string
+	AddedAt int64
+}
+
+// AuditEntry is one change to the allow list.
+type AuditEntry struct {
+	ID     int64
+	At     int64
+	Actor  string
+	Action string // add | remove | grant_admin | revoke_admin
+	Target string
+	Detail string
+}
+
+// ValidMemberSub reports whether s may be stored: 1–128 characters of letters,
+// digits and `-_.:`.
+func ValidMemberSub(s string) bool {
+	if s == "" || len(s) > MaxSubLen {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("-_.:", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// MemberRole reads sub's row. member is false for a sub that is not in the
+// table.
+func (db *DB) MemberRole(ctx context.Context, sub string) (member, admin bool, err error) {
+	var a int
+	switch err := db.sqldb.QueryRowContext(ctx, `SELECT admin FROM members WHERE sub = ?`, sub).Scan(&a); {
+	case err == nil:
+		return true, a != 0, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, false, nil
+	default:
+		return false, false, fmt.Errorf("reading member %q: %w", sub, err)
+	}
+}
+
+// ListMembers returns every row, oldest first.
+func (db *DB) ListMembers(ctx context.Context) ([]Member, error) {
+	rows, err := db.sqldb.QueryContext(ctx, `SELECT sub, note, admin, added_by, added_at FROM members ORDER BY added_at, sub`)
+	if err != nil {
+		return nil, fmt.Errorf("listing members: %w", err)
+	}
+	defer rows.Close()
+	var out []Member
+	for rows.Next() {
+		var m Member
+		var a int
+		if err := rows.Scan(&m.Sub, &m.Note, &a, &m.AddedBy, &m.AddedAt); err != nil {
+			return nil, fmt.Errorf("scanning members: %w", err)
+		}
+		m.Admin = a != 0
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListAudit returns the newest limit entries, newest first.
+func (db *DB) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
+	rows, err := db.sqldb.QueryContext(ctx,
+		`SELECT id, at, actor_sub, action, target, detail FROM member_audit ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("listing the member audit: %w", err)
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.Target, &e.Detail); err != nil {
+			return nil, fmt.Errorf("scanning the member audit: %w", err)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// AddMember inserts sub as a plain member and records it, in one transaction.
+func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
+	if !ValidMemberSub(sub) || utf8.RuneCountInString(note) > MaxNoteLen || actor == "" {
+		return fmt.Errorf("userdata: member sub or note rejected: %w", ErrInvalidArgument)
+	}
+	now := db.now().Unix()
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO members (sub, note, admin, added_by, added_at) VALUES (?,?,0,?,?) ON CONFLICT(sub) DO NOTHING`,
+			sub, note, actor, now)
+		if err != nil {
+			return fmt.Errorf("adding member %q: %w", sub, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrMemberExists
+		}
+		return audit(ctx, tx, now, actor, "add", sub, note)
+	})
+}
+
+// RemoveMember deletes sub's row and records it. ErrNotFound when there is none.
+func (db *DB) RemoveMember(ctx context.Context, actor, sub string) error {
+	now := db.now().Unix()
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM members WHERE sub = ?`, sub)
+		if err != nil {
+			return fmt.Errorf("removing member %q: %w", sub, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return audit(ctx, tx, now, actor, "remove", sub, "")
+	})
+}
+
+// SetMemberAdmin flips the admin mark of an existing member and records it.
+func (db *DB) SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error {
+	now := db.now().Unix()
+	flag, action := 0, "revoke_admin"
+	if admin {
+		flag, action = 1, "grant_admin"
+	}
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE members SET admin = ? WHERE sub = ?`, flag, sub)
+		if err != nil {
+			return fmt.Errorf("updating member %q: %w", sub, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return audit(ctx, tx, now, actor, action, sub, "")
+	})
+}
+
+func audit(ctx context.Context, tx *sql.Tx, at int64, actor, action, target, detail string) error {
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO member_audit (at, actor_sub, action, target, detail) VALUES (?,?,?,?,?)`,
+		at, actor, action, target, detail); err != nil {
+		return fmt.Errorf("recording member audit: %w", err)
+	}
+	return nil
+}

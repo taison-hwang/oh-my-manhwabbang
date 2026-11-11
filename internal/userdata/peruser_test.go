@@ -391,8 +391,8 @@ func TestOpen_upgradeFromV3_addsTheUserTablesAndKeepsEveryAuthoredRow(t *testing
 	_ = raw.Close()
 
 	up := openIn(t, dir, clk)
-	if v, err := up.SchemaVersion(context.Background()); err != nil || v != 4 {
-		t.Fatalf("schema version after the upgrade = %d (%v), want 4", v, err)
+	if v, err := up.SchemaVersion(context.Background()); err != nil || v != 5 {
+		t.Fatalf("schema version after the upgrade = %d (%v), want 5", v, err)
 	}
 	if got, err := up.GetProgress(context.Background(), "b1"); err != nil || got.LastPage != 5 {
 		t.Fatalf("the single-user row after the upgrade = %+v, %v", got, err)

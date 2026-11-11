@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,6 +107,7 @@ type loginHookSpy struct {
 	logins      []string
 	migrated    []string
 	failMigrate error
+	membersDown atomic.Bool
 }
 
 func (h *loginHookSpy) calls() (logins, migrated []string) {
@@ -213,4 +216,28 @@ func (f *oidcFixture) reauth(e *env, b *browser, sub string) *httptest.ResponseR
 		e.t.Fatalf("reauth prompt = %q, want login", got)
 	}
 	return b.get(e, f.prov.Authorize(e.t, loc, sub))
+}
+
+var errMembersDown = errors.New("members table unavailable")
+
+func (u hookedUser) MemberRole(ctx context.Context, sub string) (bool, bool, error) {
+	if u.spy.membersDown.Load() {
+		return false, false, errMembersDown
+	}
+	return u.real.MemberRole(ctx, sub)
+}
+func (u hookedUser) ListMembers(ctx context.Context) ([]userdata.Member, error) {
+	return u.real.ListMembers(ctx)
+}
+func (u hookedUser) ListAudit(ctx context.Context, n int) ([]userdata.AuditEntry, error) {
+	return u.real.ListAudit(ctx, n)
+}
+func (u hookedUser) AddMember(ctx context.Context, actor, sub, note string) error {
+	return u.real.AddMember(ctx, actor, sub, note)
+}
+func (u hookedUser) RemoveMember(ctx context.Context, actor, sub string) error {
+	return u.real.RemoveMember(ctx, actor, sub)
+}
+func (u hookedUser) SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error {
+	return u.real.SetMemberAdmin(ctx, actor, sub, admin)
 }

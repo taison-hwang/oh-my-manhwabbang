@@ -46,6 +46,13 @@ type LoginHook interface {
 // (userdata.metaLegacyMigratedTo).
 const legacyMigratedKey = "legacy_migrated_to"
 
+// MemberSource is the allow list kept in user.db (ruling E-79). userdata
+// implements it. Config.Members may be nil, which means the configuration's
+// lists alone.
+type MemberSource interface {
+	MemberRole(ctx context.Context, sub string) (member, admin bool, err error)
+}
+
 // Config is what the service needs from `auth:` and `server:`.
 type Config struct {
 	Issuer                string
@@ -56,6 +63,7 @@ type Config struct {
 	AllowedSubs           []string
 	AdminSubs             []string
 	LegacyOwnerSub        string
+	Members               MemberSource
 	SessionTTL            time.Duration
 	BasePath              string
 	DBPath                string
@@ -182,12 +190,42 @@ func (s *Service) sweepGrace() {
 // state-changing request may come from (ruling E-74 §2.11).
 func (s *Service) Origin() string { return s.origin }
 
-// Allowed and Admin read the configuration on every call (ruling E-74 §2.8).
-func (s *Service) Allowed(sub string) bool {
-	return sub != "" && slices.Contains(s.cfg.AllowedSubs, sub)
+// BootstrapMember and BootstrapAdmin are the configuration's own lists: the
+// rows the members table can neither remove nor demote (ruling E-79 §2.1).
+func (s *Service) BootstrapMember(sub string) bool {
+	return sub != "" && (slices.Contains(s.cfg.AllowedSubs, sub) || slices.Contains(s.cfg.AdminSubs, sub))
 }
-func (s *Service) Admin(sub string) bool {
-	return s.Allowed(sub) && slices.Contains(s.cfg.AdminSubs, sub)
+func (s *Service) BootstrapAdmin(sub string) bool {
+	return sub != "" && slices.Contains(s.cfg.AdminSubs, sub)
+}
+
+// role is the effective allow and admin answer: the configuration's lists
+// joined with the members table, recomputed on every call (ruling E-74 §2.8,
+// E-79 §2.1). When the table cannot be read only the configuration answers, so
+// a failure shuts the table's members out and never lets anyone in (E-79 G7).
+func (s *Service) role(ctx context.Context, sub string) (allowed, admin bool) {
+	if sub == "" {
+		return false, false
+	}
+	allowed, admin = s.BootstrapMember(sub), s.BootstrapAdmin(sub)
+	if s.cfg.Members == nil {
+		return allowed, admin
+	}
+	member, dbAdmin, err := s.cfg.Members.MemberRole(ctx, sub)
+	if err != nil {
+		s.log.Warn("reading the members table; only the configured lists apply", "err", err)
+		return allowed, admin
+	}
+	return allowed || member, admin || (member && dbAdmin)
+}
+
+func (s *Service) Allowed(ctx context.Context, sub string) bool {
+	a, _ := s.role(ctx, sub)
+	return a
+}
+func (s *Service) Admin(ctx context.Context, sub string) bool {
+	_, a := s.role(ctx, sub)
+	return a
 }
 
 // Status is the outcome of looking up a request's session.
@@ -252,11 +290,11 @@ func (s *Service) Authenticate(r *http.Request) (Session, Status, error) {
 	if !now.Before(row.expiresAt) {
 		return Session{}, StatusExpired, nil
 	}
-	if !s.Allowed(row.sub) {
+	if !s.Allowed(ctx, row.sub) {
 		if err := s.store.delete(ctx, row.idHash); err != nil {
 			return Session{}, StatusNone, err
 		}
-		return Session{}, StatusNotAllowed, nil
+		return Session{Sub: row.sub}, StatusNotAllowed, nil
 	}
 	if now.Sub(row.lastSeenAt) >= touchInterval {
 		if err := s.store.touch(ctx, row.idHash, now); err != nil {
@@ -480,8 +518,8 @@ func (s *Service) Callback(r *http.Request) Result {
 		return fail(OutcomeLoginFailed, "", errors.New("oidc: the ID token and the access token name different users"))
 	}
 	sub := idc.Sub
-	if !s.Allowed(sub) {
-		s.log.Warn("login refused: not in auth.oidc.allowed_subs", "sub", sub)
+	if !s.Allowed(ctx, sub) {
+		s.log.Warn("login refused: not an allowed user", "sub", sub)
 		return fail(OutcomeNotAllowed, sub, nil)
 	}
 	now := s.now()
