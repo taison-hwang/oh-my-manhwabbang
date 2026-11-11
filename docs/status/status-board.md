@@ -7,7 +7,6 @@
 | U-R3c | U-R3 | worker-1(t9y) | 진행: 공개 검증(읽기 전용) + 독립 검증 | 없음(사용자 적용 끝) | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-U-R3c.md, worktree .worktrees/u-r3c |
 | H-1 | H | worker-2(t9z) | 진행: push·옛 worktree 5개·salvage 브랜치·백업 3개 정리(경량) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
 | M-C1 | M-C | worker-2(t9z) 이어서 | 대기: H-1 뒤 앱 내 회원관리 스펙·E-74 변경 초안 | H-1(세션) | 사용자 답 "회원관리 확장 C", 근거 ~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md |
-| E-70-fix | E-70 | — | 대기: 사용자 증상 | 사용자 답 | 사용자 답 "E-70 실기기 확인 → 수정"(증상 없음) |
 
 ## 대기
 
@@ -16,7 +15,6 @@
 | U-R3c | worker-1(t9y) 공개 검증·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
 | H-1 | worker-2(t9z) 정리 | 11-12 | [완료] | 11-12 +1h(예측 15m) | hc read t9z |
 | M-C1 | worker-2(t9z) H-1 끝 | 11-12 | H-1 [완료] 받아들임 | H-1 만료와 같음 | 다른 세션에 배정 |
-| E-70-fix | 사용자 결정: 실기기 핀치·더블탭 증상 | 11-12 | Commander 경유 증상 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음(CDP 에뮬레이션 확인은 끝남) |
 
 ## 미확정 사항
 
