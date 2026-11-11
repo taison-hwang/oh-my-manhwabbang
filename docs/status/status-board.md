@@ -1,10 +1,11 @@
 # 상태판
 
-갱신: 2026-11-12T02:23:18+09:00 (Orchestrator t9x, L-1 최우선, U-R3c 로그인 확인 분리)
+갱신: 2026-11-12T02:26:55+09:00 (Orchestrator t9x, main 테스트 FAIL → F-1 최우선)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| U-R3c | U-R3 | worker-1(t9y) | 진행: 공개 검증(읽기 전용) + 독립 검증 | 없음(사용자 적용 끝) | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-U-R3c.md, worktree .worktrees/u-r3c |
+| F-1 | F | worker-1(t9y) | 진행(최우선): main test_start.py SubChange 롤백 테스트 FAIL(기대 3·실제 5) 원인·수정, .worktrees/f-1 | 없음 | 모든 관문 FAIL의 원인. 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-F-1.md |
+| U-R3c | U-R3 | worker-1(t9y) | 기록 1f01de5 완성, 관문 FAIL(main 기존 실패) → F-1 병합 뒤 rebase·재보고 | 없음(사용자 적용 끝) | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-U-R3c.md, worktree .worktrees/u-r3c |
 | H-1 | H | worker-2(t9z) | 진행: push·salvage 브랜치·백업 3개 끝(관문 검사 중). 옛 worktree 5개 --force 삭제·prune 끝(worker-2 [답변]) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
 | L-1 | L | worker-3(t100) | 진행(최우선): 로그아웃 화면·진입점 조사·수정(.worktrees/l-1) | 없음 | 사용자 신고 11-12 "books.betterax.net에 로그아웃화면이 없어요", 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-L-1.md |
 | U-R3c-login | L | L-1 담당 또는 worker-1 | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 1회 기록 재확인(읽기 전용). 사용자에게 로그인을 요청하지 않는다 | L-1 병합 | 사용자 정보 11-12: 이미 로그인 상태라 재로그인 불가 |
@@ -14,7 +15,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| U-R3c | worker-1(t9y) 공개 검증·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
+| U-R3c·H-1·L-1 관문 | F-1 병합(main 테스트 FAIL 해소) | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
 | H-1 | worker-2(t9z) 정리 | 11-12 | [완료] | 11-12 +1h(예측 15m) | hc read t9z |
 | L-1 | worker-3(t100) 조사·수정·검사·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +5h(예측 2~3h: 조사+e2e oidc+독립 검증, 근거 없음) | hc read t100 |
 | M-C1 | worker-2(t9z) H-1 끝 | 11-12 | H-1 [완료] 받아들임 | H-1 만료와 같음 | 다른 세션에 배정 |
