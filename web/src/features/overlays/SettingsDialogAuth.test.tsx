@@ -69,6 +69,9 @@ function mount(user: { sub: string; is_admin: boolean } | null, paths: 'blank' |
       HttpResponse.json({ ...scanStatusIdle, last_error: blank ? null : 'boom' }),
     ),
     http.get(`${ORIGIN}/api/scan/log`, () => HttpResponse.json({ items: [] })),
+    http.get(`${ORIGIN}/api/members`, () =>
+      HttpResponse.json({ members: [], audit: [], can_manage_admins: false }),
+    ),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (user !== null) {

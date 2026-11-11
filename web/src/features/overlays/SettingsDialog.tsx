@@ -3,6 +3,7 @@ import { useIsAdmin } from '../auth/useIsAdmin'
 import { Button } from '../../components/ds/Button'
 import { Dialog } from '../../components/ds/Dialog'
 import { CachePanel } from './CachePanel'
+import { MembersPanel } from './MembersPanel'
 import { ProgressPanel } from './ProgressPanel'
 import { ReadDefaultsPanel } from './ReadDefaultsPanel'
 import { RootsPanel } from './RootsPanel'
@@ -53,6 +54,9 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
 
       {/* GET /api/scan/log is refused to everyone but an admin (E-74 §2.10). */}
       {isAdmin && <ScanLogPanel />}
+
+      {/* Self-hides outside oidc mode and for non-admins (E-79 G8). */}
+      <MembersPanel />
 
       {/* Last by ruling E-68 §2.2. It reads nothing until a button is pressed. */}
       <ProgressPanel />

@@ -318,6 +318,15 @@ export function cacheUsageUrl(): string {
   return apiUrl('/cache/usage')
 }
 
+/** `GET`/`POST /api/members` — ruling E-79, `auth.mode: oidc` only. */
+export function membersUrl(): string {
+  return apiUrl('/members')
+}
+
+export function memberUrl(sub: string): string {
+  return apiUrl(`/members/${encodeURIComponent(sub)}`)
+}
+
 export function cachePurgeUrl(kind: PurgeKind): string {
   return apiUrl('/cache', { kind })
 }

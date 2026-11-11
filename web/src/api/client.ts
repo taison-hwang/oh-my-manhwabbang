@@ -10,6 +10,8 @@
 import { ApiError, codeForStatus, parseErrorEnvelope } from './errors'
 import type {
   AuthStatus,
+  MemberEntry,
+  MembersResponse,
   BookCover,
   BookCoverResult,
   BookDetail,
@@ -43,6 +45,8 @@ import type {
   SettingsUpdate,
 } from './types'
 import {
+  memberUrl,
+  membersUrl,
   authLoginUrl,
   authLogoutUrl,
   authStatusUrl,
@@ -95,7 +99,7 @@ export interface WriteOptions extends RequestOptions {
 }
 
 interface RequestSpec extends WriteOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   /** Serialised as JSON. Only the fields of the typed body are sent — §7.1 rejects extras. */
   body?: unknown
   accept?: string
@@ -500,6 +504,22 @@ export function putSettings(update: SettingsUpdate, options?: WriteOptions): Pro
 
 export function getCacheUsage(options?: RequestOptions): Promise<CacheUsage> {
   return requestJson<CacheUsage>(cacheUsageUrl(), options)
+}
+
+export function getMembers(options?: RequestOptions): Promise<MembersResponse> {
+  return requestJson<MembersResponse>(membersUrl(), options)
+}
+
+export function addMember(body: { sub: string; note: string }): Promise<MemberEntry> {
+  return requestJson<MemberEntry>(membersUrl(), { method: 'POST', body })
+}
+
+export function removeMember(sub: string): Promise<void> {
+  return requestVoid(memberUrl(sub), { method: 'DELETE' })
+}
+
+export function setMemberAdmin(sub: string, admin: boolean): Promise<MemberEntry> {
+  return requestJson<MemberEntry>(memberUrl(sub), { method: 'PATCH', body: { admin } })
 }
 
 export function purgeCache(

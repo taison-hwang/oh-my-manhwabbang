@@ -855,6 +855,31 @@ export interface AuthUser {
   is_admin: boolean
 }
 
+/** One row of `GET /api/members` (ruling E-79). */
+export interface MemberEntry {
+  sub: string
+  note: string
+  role: 'admin' | 'member'
+  /** `config` rows come from the configuration file and cannot be changed here. */
+  source: 'config' | 'app'
+  added_at?: number
+  added_by?: string
+}
+
+export interface MemberAuditEntry {
+  at: number
+  actor: string
+  action: 'add' | 'remove' | 'grant_admin' | 'revoke_admin'
+  target: string
+  detail?: string
+}
+
+export interface MembersResponse {
+  members: MemberEntry[]
+  audit: MemberAuditEntry[]
+  can_manage_admins: boolean
+}
+
 export interface LoginRequest {
   password: string
 }

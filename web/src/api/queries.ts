@@ -57,6 +57,10 @@ import {
   login,
   logout,
   purgeCache,
+  addMember,
+  getMembers,
+  removeMember,
+  setMemberAdmin,
   putBookCover,
   putBookPrefs,
   putProgress,
@@ -76,6 +80,8 @@ import type {
   BookPrefsUpdate,
   BrowseResponse,
   CachePurgeResult,
+  MemberEntry,
+  MembersResponse,
   CacheUsage,
   ContinueResponse,
   Health,
@@ -184,6 +190,7 @@ export const queryKeys = {
   },
   settings: SETTINGS_QUERY_KEY,
   cache: { usage: ['cache', 'usage'] as const },
+  members: ['members'] as const,
   scan: {
     all: ['scan'] as const,
     status: ['scan', 'status'] as const,
@@ -769,6 +776,43 @@ export function useCacheUsage(options: EnabledOption = {}): UseQueryResult<Cache
     enabled: options.enabled ?? true,
     retry: retryQuery,
   })
+}
+
+export function useMembers(options: EnabledOption = {}): UseQueryResult<MembersResponse> {
+  return useQuery({
+    queryKey: queryKeys.members,
+    queryFn: ({ signal }) => getMembers({ signal }),
+    enabled: options.enabled ?? true,
+    retry: retryQuery,
+    staleTime: 0,
+  })
+}
+
+/** Every members write re-reads the list: the audit trail is only the server's to say. */
+function useMembersMutation<V, R>(
+  mutationFn: (variables: V) => Promise<R>,
+): UseMutationResult<R, Error, V> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.members }),
+  })
+}
+
+export function useAddMember(): UseMutationResult<MemberEntry, Error, { sub: string; note: string }> {
+  return useMembersMutation(addMember)
+}
+
+export function useRemoveMember(): UseMutationResult<void, Error, string> {
+  return useMembersMutation(removeMember)
+}
+
+export function useSetMemberAdmin(): UseMutationResult<
+  MemberEntry,
+  Error,
+  { sub: string; admin: boolean }
+> {
+  return useMembersMutation(({ sub, admin }) => setMemberAdmin(sub, admin))
 }
 
 export function usePurgeCache(): UseMutationResult<CachePurgeResult, Error, PurgeKind> {
