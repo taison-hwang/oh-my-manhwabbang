@@ -1,12 +1,12 @@
 # 상태판
 
-갱신: 2026-11-12T02:22:40+09:00 (Orchestrator t9x, L-1 로그아웃 신고 예약, H-1 worktree 보류)
+갱신: 2026-11-12T02:23:02+09:00 (Orchestrator t9x, 사용자 정정: worktree 강제 삭제, L-1 즉시 착수)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | U-R3c | U-R3 | worker-1(t9y) | 진행: 공개 검증(읽기 전용) + 독립 검증 | 없음(사용자 적용 끝) | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-U-R3c.md, worktree .worktrees/u-r3c |
-| H-1 | H | worker-2(t9z) | 진행: push·salvage 브랜치·백업 3개 끝(관문 검사 중). 옛 worktree 5개는 보류(미커밋 변경, 사용자 재확인 중 — Commander) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
-| L-1 | U-R3 | worker-1(t9y) 이어서 | 예약: U-R3c [완료] 뒤 로그아웃 화면·진입점 조사·수정 | U-R3c(세션, 같은 영역) | 사용자 신고 11-12 "books.betterax.net에 로그아웃화면이 없어요", 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-L-1.md |
+| H-1 | H | worker-2(t9z) | 진행: push·salvage 브랜치·백업 3개 끝(관문 검사 중). 옛 worktree 5개 미커밋 변경 버리고 삭제 지시(사용자 정정) | 없음 | 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-H-1.md |
+| L-1 | L | worker-3(t100) | 진행: 로그아웃 화면·진입점 조사·수정(.worktrees/l-1) | 없음 | 사용자 신고 11-12 "books.betterax.net에 로그아웃화면이 없어요", 배정 원문 ~/.claude/herdr/handoff/zip-viewer/assign-L-1.md |
 | M-C1 | M-C | worker-2(t9z) 이어서 | 대기: H-1 뒤 앱 내 회원관리 스펙·E-74 변경 초안 | H-1(세션) | 사용자 답 "회원관리 확장 C", 근거 ~/.claude/herdr/handoff/zip-viewer/member-access-report-2026-11-09.md |
 
 ## 대기
@@ -15,8 +15,7 @@
 | --- | --- | --- | --- | --- | --- |
 | U-R3c | worker-1(t9y) 공개 검증·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +4h(예측: 검증 1h + 독립 검증 최대 1h(HERDR_VERIFY_TIMEOUT), 근거 없음 넉넉히) | hc read t9y로 진행 확인 |
 | H-1 | worker-2(t9z) 정리 | 11-12 | [완료] | 11-12 +1h(예측 15m) | hc read t9z |
-| L-1 | worker-1(t9y) U-R3c 끝 | 11-12 | U-R3c [완료] 받아들임 | U-R3c 만료와 같음 | U-R3c 진행 확인, 멈췄으면 새 세션에 L-1 |
-| H-1 worktree | 사용자 결정: 미커밋 worktree 5개 삭제 여부(Commander 재확인 중) | 11-12 | Commander 경유 답 | 만료 없음(사용자 결정) | 결정 없이 할 일: 없음 |
+| L-1 | worker-3(t100) 조사·수정·검사·독립 검증 | 11-12 | [완료] 독립 검증 PASS | 11-12 +5h(예측 2~3h: 조사+e2e oidc+독립 검증, 근거 없음) | hc read t100 |
 | M-C1 | worker-2(t9z) H-1 끝 | 11-12 | H-1 [완료] 받아들임 | H-1 만료와 같음 | 다른 세션에 배정 |
 
 ## 미확정 사항
