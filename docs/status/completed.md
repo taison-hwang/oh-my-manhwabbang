@@ -36,3 +36,4 @@
 - U-R5 books 운영 진입점 scripts/start.sh·stop.sh·build.sh — main 1ea034b(2026-11-10 02:3x, e805e91 위 rebase 충돌 없음). 첫 실행 대화형(설정·Cloudflare·sub), 이후 실행 무질문, stop은 관리 인스턴스만, build는 원자적 교체. 독립 검증 안전 항목 ISSUES 2건(61dce12) → PASS 59b680d(/tmp/verify-ur5/2026-11-10T02-15-12+0900--verify-ur5-2.md). 사용자 지시로 전체 검사 생략, 개별 테스트만. 사용법 README 'Running at books.betterax.net'.
 - H-1 저장소 정리(사용자 승인 11-12) — 11-12 실행, 11-19 재확인: push origin/main e57774f, 옛 worktree 5·damaged-zip-salvage·백업 3 없음. 커밋 없음. main 3d605e4 전체 검사 PASS(1750초). 이후 쌓인 main 커밋 push는 승인 밖.
 - F-1 start.sh sub 변경 롤백 테스트 수정 — main 76795c8(11-19 00:28). 원인 1ea034b(U-R5 보완 1)의 binary_check가 가짜 shelf die 모드를 통과시킴, 테스트 픽스처 reject 모드 추가. 독립 검증 PASS f9924fb(verify/F-1-f9924fbab691-1.md), 검사 PASS 76795c8.
+- U-R3c books.betterax.net 공개 검증 기록 — main 044d395(11-19 01:58). 비인증 차단·우회 없음·허용 목록·기존 서비스 무변경 PASS, 재시작 뒤 로그인은 U-R3c-login으로 분리. 독립 검증 PASS 1f01de5(verify/U-R3c-1f01de580bb3-1.md), 검사 PASS 044d395.
