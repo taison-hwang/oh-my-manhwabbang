@@ -4,10 +4,9 @@
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| U-R3c | U-R3 | worker-1(t10r) | 관문: 436e323(main 76795c8 위 rebase) 검사 중(뒤에서), 독립 검증 PASS 1f01de5(패치 기준) | 없음 | verify/U-R3c-1f01de580bb3-1.md, .worktrees/u-r3c |
-| L-1 | L | worker-3(t10t) | F-1 병합 알림 보냄(11-19 00:29) → rebase·관문·독립 검증 | 없음 | 11-12 관문 끊김·판정 없음. 배정 원문 assign-L-1.md + 재개 상황 |
-| M-C2 | M-C | worker-2(t10s) | 재개: 6342147(.worktrees/m-c1) e2e 재실행·문서 확정·lint·release → L-1 병합 뒤 rebase·관문 | L-1(병합 순서), F-1 | 배정 원문 assign-M-C2.md + 재개 상황 |
-| H-1 | H | worker-2(t10s) | 재보고 배정(11-19 00:29): 4단계 결과 읽기 전용 재확인, 추가 push·삭제 없음 | 없음 | decisions.tsv 11-12 02:32 |
+| U-R3c | U-R3 | worker-1(t10r) | main에 ff 병합됨 044d395(11-19 01:33). [병합완료] 전 깨끗한 전체 검사 재실행 중(첫 기록이 메인 체크아웃 미커밋 상태판 때문에 +dirty) | 없음 | verify/U-R3c-1f01de580bb3-1.md, .worktrees/u-r3c |
+| L-1 | L | worker-3(t10t) | 독립 검증 ISSUES 2건 → 보완(뷰어 상단바 로그아웃, fakeoidc favicon, e2e (i)) e2e 중. 범위 확장 결정 11-19 01:30 | 없음 | 없음 | 11-12 관문 끊김·판정 없음. 배정 원문 assign-L-1.md + 재개 상황 |
+| M-C2 | M-C | worker-2(t10s) | 준비 끝 2b24f46(e2e 8/8·lint·release 33,726,626 B·MC-12 v3 보완), L-1 병합 뒤 rebase·관문·독립 검증 | L-1(병합 순서) | 배정 원문 assign-M-C2.md + 재개 상황 |
 | U-R3c-login | L | 미정 | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 기록 재확인(읽기 전용) | L-1 병합, 사용자 적용 | 사용자 정보 11-12 |
 
 ## 대기
