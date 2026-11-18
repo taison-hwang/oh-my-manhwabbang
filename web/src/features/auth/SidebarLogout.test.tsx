@@ -25,18 +25,61 @@ describe('SidebarLogout', () => {
     expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
   })
 
-  it('posts only after beforeSubmit has settled', async () => {
-    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-    let settle: () => void = () => undefined
-    const beforeSubmit = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)))
-    render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
-    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-    expect(beforeSubmit).toHaveBeenCalledOnce()
-    expect(submit).not.toHaveBeenCalled()
-    settle()
-    await waitFor(() => {
-      expect(submit).toHaveBeenCalledOnce()
+  describe('with a write in flight', () => {
+    const open = () => vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+
+    it('posts only after beforeSubmit has settled', async () => {
+      const submit = open()
+      let settle: (value: 'settled') => void = () => undefined
+      const beforeSubmit = vi.fn(() => new Promise<'settled'>((resolve) => (settle = resolve)))
+      render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(beforeSubmit).toHaveBeenCalledOnce()
+      expect(submit).not.toHaveBeenCalled()
+      settle('settled')
+      await waitFor(() => {
+        expect(submit).toHaveBeenCalledOnce()
+      })
+      submit.mockRestore()
     })
-    submit.mockRestore()
+
+    it('asks instead of posting when the write outlasts the limit', async () => {
+      const submit = open()
+      const beforeSubmit = vi.fn(() => Promise.resolve<'timeout'>('timeout'))
+      render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(await screen.findByText('읽은 위치 저장이 아직 끝나지 않았습니다.')).toBeInTheDocument()
+      expect(submit, 'no POST without the reader choosing').not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '계속 기다리기' })).toHaveFocus()
+      submit.mockRestore()
+    })
+
+    it('keeps waiting on 계속 기다리기 and posts once the write is done', async () => {
+      const submit = open()
+      const beforeSubmit = vi
+        .fn<() => Promise<'settled' | 'timeout'>>()
+        .mockResolvedValueOnce('timeout')
+        .mockResolvedValueOnce('settled')
+      render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      fireEvent.click(await screen.findByRole('button', { name: '계속 기다리기' }))
+      await waitFor(() => {
+        expect(submit).toHaveBeenCalledOnce()
+      })
+      expect(beforeSubmit).toHaveBeenCalledTimes(2)
+      submit.mockRestore()
+    })
+
+    it('posts on 저장 없이 로그아웃 and only then', async () => {
+      const submit = open()
+      const beforeSubmit = vi.fn(() => Promise.resolve<'timeout'>('timeout'))
+      render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      const leave = await screen.findByRole('button', { name: '저장 없이 로그아웃' })
+      expect(submit).not.toHaveBeenCalled()
+      fireEvent.click(leave)
+      expect(submit).toHaveBeenCalledOnce()
+      submit.mockRestore()
+    })
   })
 })

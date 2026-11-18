@@ -37,10 +37,10 @@ describe('settleMutations', () => {
     const done = settleMutations(client)
     await vi.advanceTimersByTimeAsync(100)
     await write
-    await expect(done).resolves.toBeUndefined()
+    await expect(done).resolves.toBe('settled')
   })
 
-  it('gives up at the limit when the server never answers', async () => {
+  it('says timeout at the limit when the server never answers', async () => {
     vi.useFakeTimers()
     const client = new QueryClient()
     void client
@@ -49,6 +49,6 @@ describe('settleMutations', () => {
       .execute(undefined)
     const done = settleMutations(client, 1000)
     await vi.advanceTimersByTimeAsync(1100)
-    await expect(done).resolves.toBeUndefined()
+    await expect(done).resolves.toBe('timeout')
   })
 })

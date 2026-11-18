@@ -598,4 +598,37 @@ test.describe('E-74 oidc mode', () => {
     expect((await book(bob.page, cloverBook)).progress?.last_page, 'the page turned to before the logout').toBe(2)
     await bob.context.close()
   })
+
+  test('(k) a page write that outlasts the wait asks first; waiting keeps the page', async ({ browser }) => {
+    test.setTimeout(120_000)
+    const bob = await otherUser(browser, 'bob')
+    const { cloverSid, cloverBook } = await facts(bob.page)
+    const first = waitForProgressWrite(bob.page, cloverBook)
+    await openViewerDirect(bob.page, cloverSid, cloverBook, 1)
+    await first
+
+    let logoutPosts = 0
+    bob.page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') logoutPosts += 1
+    })
+    await bob.page.route(`**/api/books/${cloverBook}/progress`, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 33_000))
+      await route.continue()
+    })
+    await bob.page.keyboard.press('ArrowRight')
+    await wakeChrome(bob.page)
+    await viewerTopBar(bob.page).getByRole('button', { name: '로그아웃', exact: true }).click()
+
+    const ask = bob.page.getByRole('alertdialog', { name: '읽은 위치 저장 지연' })
+    await expect(ask, 'the 30 s wait ran out').toBeVisible({ timeout: 45_000 })
+    expect(logoutPosts, 'no logout without the reader choosing').toBe(0)
+    await ask.getByRole('button', { name: '계속 기다리기' }).click()
+    await expect(bob.page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible({
+      timeout: 30_000,
+    })
+    await bob.page.getByRole('link', { name: '다시 로그인' }).click()
+    await bob.page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    expect((await book(bob.page, cloverBook)).progress?.last_page, 'the delayed write landed').toBe(2)
+    await bob.context.close()
+  })
 })

@@ -1,8 +1,10 @@
 import { LogOut } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
+
+type Phase = 'idle' | 'saving' | 'stalled'
 
 /**
  * The local logout where it can be found without opening 설정 — the sidebar, one
@@ -15,21 +17,33 @@ export function SidebarLogout({
   beforeSubmit,
 }: {
   rail: boolean
-  /** Settles what the session still has to authorise (the viewer's unsent page) before the POST ends it. */
-  beforeSubmit?: () => Promise<void>
+  /**
+   * What the session still has to authorise (the viewer's unsent page) must land
+   * before the POST ends it. 'timeout' means it has not: the POST waits for the
+   * reader to choose.
+   */
+  beforeSubmit?: () => Promise<'settled' | 'timeout'>
 }) {
-  const [saving, setSaving] = useState(false)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const formRef = useRef<HTMLFormElement>(null)
+
+  const settleThenSubmit = async (): Promise<void> => {
+    if (beforeSubmit === undefined) return
+    setPhase('saving')
+    const result = await beforeSubmit()
+    if (result === 'settled') formRef.current?.submit()
+    else setPhase('stalled')
+  }
+
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     if (beforeSubmit === undefined) return
     event.preventDefault()
-    const form = event.currentTarget
-    setSaving(true)
-    void beforeSubmit().finally(() => {
-      form.submit()
-    })
+    void settleThenSubmit()
   }
+
   return (
     <form
+      ref={formRef}
       method="post"
       action={authLogoutUrl()}
       encType="application/x-www-form-urlencoded"
@@ -41,11 +55,35 @@ export function SidebarLogout({
         icon={rail}
         className={rail ? 'text-sm' : 'w-full justify-start gap-[7px] text-sm'}
         aria-label="로그아웃"
-        disabled={saving}
+        disabled={phase !== 'idle'}
       >
         <LogOut size={rail ? 16 : 14} aria-hidden={true} />
-        {!rail && (saving ? '저장 중…' : '로그아웃')}
+        {!rail && (phase === 'idle' ? '로그아웃' : '저장 중…')}
       </Button>
+      {phase === 'stalled' && (
+        <div role="alertdialog" aria-label="읽은 위치 저장 지연" className="flex flex-col gap-1 text-sm">
+          <span>읽은 위치 저장이 아직 끝나지 않았습니다.</span>
+          <Button
+            type="button"
+            variant="primary"
+            autoFocus
+            onClick={() => {
+              void settleThenSubmit()
+            }}
+          >
+            계속 기다리기
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              formRef.current?.submit()
+            }}
+          >
+            저장 없이 로그아웃
+          </Button>
+        </div>
+      )}
     </form>
   )
 }
