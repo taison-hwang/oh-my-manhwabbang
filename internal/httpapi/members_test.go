@@ -143,7 +143,7 @@ func TestMembers_protectedRowsAndPrivilegeEscalation(t *testing.T) {
 		http.StatusForbidden, CodeForbidden, "admin_only")
 	wantReason(t, deputy.call(e, http.MethodDelete, "/api/members/"+subNewcomer, ""), http.StatusConflict, CodeConflict, "self")
 	wantReason(t, deputy.call(e, http.MethodPatch, "/api/members/"+subNewcomer, `{"admin":false}`),
-		http.StatusForbidden, CodeForbidden, "admin_only")
+		http.StatusConflict, CodeConflict, "self")
 	wantReason(t, deputy.call(e, http.MethodDelete, "/api/members/"+subAdmin, ""), http.StatusConflict, CodeConflict, "bootstrap_admin")
 	if w := deputy.call(e, http.MethodDelete, "/api/members/sub-friend-0001", ""); w.Code != http.StatusNoContent {
 		t.Fatalf("a deputy removing a plain member = %d", w.Code)
@@ -265,4 +265,31 @@ func TestMembers_notPartOfExportOrImport(t *testing.T) {
 	if len(rows) != 1 || rows[0].Sub != subNewcomer {
 		t.Fatalf("an imported document changed the members: %+v", rows)
 	}
+}
+
+// A sub that is both in the configured allow list and marked admin in the
+// table is listed as the administrator it effectively is.
+func TestMembers_listShowsTheEffectiveRoleWhenConfigAndTableOverlap(t *testing.T) {
+	e, f := newOIDCEnv(t)
+	admin := adminSession(t, e, f)
+	addMember(t, e, admin, subNewcomer)
+	if w := admin.call(e, http.MethodPatch, "/api/members/"+subNewcomer, `{"admin":true}`); w.Code != http.StatusOK {
+		t.Fatalf("promote = %d: %s", w.Code, w.Body.String())
+	}
+	e.cfg.Auth.OIDC.AllowedSubs = append(e.cfg.Auth.OIDC.AllowedSubs, subNewcomer)
+
+	var list membersDTO
+	w := admin.get(e, "/api/members")
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range list.Members {
+		if m.Sub == subNewcomer {
+			if m.Role != "admin" || m.Source != "config" {
+				t.Fatalf("overlapping sub listed as %+v, want an admin from the configuration", m)
+			}
+			return
+		}
+	}
+	t.Fatalf("%s is not listed: %s", subNewcomer, w.Body.String())
 }

@@ -89,6 +89,9 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) error
 	for _, m := range rows {
 		if i, ok := seen[m.Sub]; ok {
 			out.Members[i].Note = m.Note
+			if m.Admin {
+				out.Members[i].Role = "admin"
+			}
 			continue
 		}
 		role := "member"
@@ -174,6 +177,9 @@ func (s *Server) handleSetMemberAdmin(w http.ResponseWriter, r *http.Request) er
 	}
 	if body.Admin == nil {
 		return badRequest("field %q is required", "admin").withDetail("field", "admin")
+	}
+	if !*body.Admin && r.PathValue("sub") == me && !s.oidc.BootstrapMember(me) {
+		return conflict("you cannot remove or demote yourself").withDetail("reason", "self")
 	}
 	if !s.oidc.BootstrapAdmin(me) {
 		return forbidden("admin_only", "only an administrator named in the configuration may grant or revoke administrators")
