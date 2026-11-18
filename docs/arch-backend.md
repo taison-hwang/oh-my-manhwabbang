@@ -3096,6 +3096,43 @@ interface AuthUser {            // AMENDMENT A-20 (ruling E-74): AuthStatus.user
   `/api/auth/oidc/*` routes, matched exactly. Every static asset needs a session; a browser navigation gets the
   server-rendered login page, which loads no asset.
 
+**AMENDMENT A-21 (ruling E-79) — in-app member management.** `auth.mode: oidc` only; `password` and no-auth modes answer
+`404 not_found` on every route below. Normative text is E-79 §2 and `docs/service-plan/member-management.md`.
+
+```
+GET    /api/members          -> 200 MembersResponse                 (effective admin)
+POST   /api/members          body {sub: string, note?: string} -> 201 | 409 already_member   (admin + reauth)
+PATCH  /api/members/{sub}    body {admin: boolean} -> 200 | 409 bootstrap_admin | 409 self   (config admin + reauth)
+DELETE /api/members/{sub}    -> 204 | 409 bootstrap_admin | 409 self                        (admin + reauth)
+```
+```ts
+interface MemberEntry {
+  sub: string; note: string;
+  role: "admin" | "member";
+  source: "config" | "app";   // "config" rows come from the configuration file
+  added_at?: number; added_by?: string;
+}
+interface MemberAuditEntry {
+  at: number; actor: string;
+  action: "add" | "remove" | "grant_admin" | "revoke_admin";
+  target: string; detail?: string;
+}
+interface MembersResponse {
+  members: MemberEntry[];
+  audit: MemberAuditEntry[];     // newest 100
+  can_manage_admins: boolean;   // the caller is named in auth.oidc.admin_subs
+}
+```
+* Every change needs a session, the 15-minute re-authentication (`403 reauth_required`) and the same-origin check
+  (`403 cross_origin`); a non-admin gets `403 admin_only`, and setting or clearing the admin mark is for the
+  configuration's admins only. Members named in the configuration, the caller itself and the last admin cannot be
+  removed or demoted (`409`, `detail.reason`).
+* Effective allow = `allowed_subs` ∪ `admin_subs` ∪ members; effective admin = `admin_subs` ∪ members with the admin
+  mark; both are recomputed on every request. If the members table cannot be read, only the configuration decides.
+* The 403 not-allowed screen shows the `sub` on the callback path and on the removed-mid-session path alike.
+* Members and the audit trail (`member_audit`, append-only) live in user.db schema `'5'` and are not part of progress
+  export or import.
+
 ### 7.13 Endpoint summary against prd 6.3
 
 | prd 6.3 | This spec | Status |
@@ -3114,6 +3151,7 @@ interface AuthUser {            // AMENDMENT A-20 (ruling E-74): AuthStatus.user
 | `GET/PUT /api/settings` | §7.8 | as specified |
 | — | `/api/health`, `/api/continue`, `/api/books/{bid}/prefs`, `DELETE progress`, `/api/scan/cancel`, `/api/scan/log`, `/api/cache/*`, `/api/progress/*`, `/api/auth/*`, `POST /api/series/{sid}/rescan` | **added** — each required by an FR that prd 6.3's overview table did not enumerate |
 | — | `GET`/`PUT`/`DELETE /api/books/{bid}/cover`, `PUT /api/series/{sid}/prefs` | **added by amendment A-19** (ruling E-69) — the 권 표지 and the series reading direction, by the user's instruction of 2026-10-29; prd §9 has no such feature |
+| — | `GET`/`POST /api/members`, `PATCH`/`DELETE /api/members/{sub}` | **added by amendment A-21** (ruling E-79) — oidc-mode member management, approved 2026-11-12 |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
 
 ---
