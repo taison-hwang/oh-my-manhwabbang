@@ -1,5 +1,5 @@
 import { LogOut } from 'lucide-react'
-import type { FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
@@ -18,10 +18,12 @@ export function SidebarLogout({
   /** Settles what the session still has to authorise (the viewer's unsent page) before the POST ends it. */
   beforeSubmit?: () => Promise<void>
 }) {
+  const [saving, setSaving] = useState(false)
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     if (beforeSubmit === undefined) return
     event.preventDefault()
     const form = event.currentTarget
+    setSaving(true)
     void beforeSubmit().finally(() => {
       form.submit()
     })
@@ -39,9 +41,10 @@ export function SidebarLogout({
         icon={rail}
         className={rail ? 'text-sm' : 'w-full justify-start gap-[7px] text-sm'}
         aria-label="로그아웃"
+        disabled={saving}
       >
         <LogOut size={rail ? 16 : 14} aria-hidden={true} />
-        {!rail && '로그아웃'}
+        {!rail && (saving ? '저장 중…' : '로그아웃')}
       </Button>
     </form>
   )

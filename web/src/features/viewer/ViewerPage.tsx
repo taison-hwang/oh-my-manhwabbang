@@ -21,6 +21,7 @@ import { DARK_MEDIA_QUERY, resolveTheme } from "../../lib/theme";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { useShellData } from "../../lib/shellData";
 import { useUiStore } from "../../store/ui";
+import { settleMutations } from "./settleMutations";
 import { SidebarLogout } from "../auth/SidebarLogout";
 import {
   registerChromeFocusHold,
@@ -545,13 +546,10 @@ export function ViewerPage() {
   });
 
   // The logout ends the session the page write needs: send the pending page and
-  // wait for it (bounded) before the POST.
+  // wait for it before the POST.
   const settleProgress = useCallback(async (): Promise<void> => {
     progress.flush();
-    const until = Date.now() + 3000;
-    do {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    } while (queryClient.isMutating() > 0 && Date.now() < until);
+    await settleMutations(queryClient);
   }, [progress, queryClient]);
 
   /**
