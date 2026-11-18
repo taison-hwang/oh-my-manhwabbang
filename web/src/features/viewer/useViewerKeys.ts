@@ -91,8 +91,6 @@ const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
  * type-ahead, contenteditable) keeps it.
  */
 function leaveToControl(event: KeyboardEvent): boolean {
-  // A dialog's own buttons: Space and Enter there answer the dialog, not the page.
-  if (event.target instanceof Element && event.target.closest('[role="alertdialog"]') !== null) return true
   if (!isTypingTarget(event.target)) return false
   if (event.key.toLowerCase() !== 'h') return true
   const target = event.target
