@@ -178,7 +178,10 @@ func (s *Server) handleSetMemberAdmin(w http.ResponseWriter, r *http.Request) er
 	if body.Admin == nil {
 		return badRequest("field %q is required", "admin").withDetail("field", "admin")
 	}
-	if !*body.Admin && r.PathValue("sub") == me && !s.oidc.BootstrapMember(me) {
+	if !*body.Admin && r.PathValue("sub") == me {
+		if s.oidc.BootstrapMember(me) {
+			return conflict("this user is named in the configuration; change it there").withDetail("reason", "bootstrap_admin")
+		}
 		return conflict("you cannot remove or demote yourself").withDetail("reason", "self")
 	}
 	if !s.oidc.BootstrapAdmin(me) {

@@ -276,7 +276,17 @@ func TestMembers_listShowsTheEffectiveRoleWhenConfigAndTableOverlap(t *testing.T
 	if w := admin.call(e, http.MethodPatch, "/api/members/"+subNewcomer, `{"admin":true}`); w.Code != http.StatusOK {
 		t.Fatalf("promote = %d: %s", w.Code, w.Body.String())
 	}
-	e.cfg.Auth.OIDC.AllowedSubs = append(e.cfg.Auth.OIDC.AllowedSubs, subNewcomer)
+	// In place: the service shares this backing array (see oidc_test.go).
+	e.cfg.Auth.OIDC.AllowedSubs[0] = subNewcomer
+
+	// The overlapping admin demoting itself gets the configuration's 409, not 403.
+	deputy := newBrowser()
+	f.login(e, deputy, subNewcomer)
+	f.reauth(e, deputy, subNewcomer)
+	wantReason(t, deputy.call(e, http.MethodPatch, "/api/members/"+subNewcomer, `{"admin":false}`),
+		http.StatusConflict, CodeConflict, "bootstrap_admin")
+	wantReason(t, deputy.call(e, http.MethodPatch, "/api/members/"+subAdmin, `{"admin":false}`),
+		http.StatusForbidden, CodeForbidden, "admin_only")
 
 	var list membersDTO
 	w := admin.get(e, "/api/members")
