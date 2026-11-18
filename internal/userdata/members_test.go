@@ -2,7 +2,10 @@ package userdata_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -115,5 +118,76 @@ func TestOpen_upgradeFromV4_addsMembersAndKeepsData(t *testing.T) {
 	}
 	if err := up.AddMember(context.Background(), "root", "bob", ""); err != nil {
 		t.Fatalf("writing the new table after the upgrade: %v", err)
+	}
+}
+
+// MC-12: a schema '3' file climbs through '4' to '5' and every v3 row is the
+// same afterwards.
+func TestOpen_upgradeFromV3_reachesV5WithV3RowsUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	clk := newClock()
+	first := openIn(t, dir, clk)
+	for _, u := range []userdata.ProgressUpdate{update("b1", "s1", 5, 10), update("b2", "s1", 7, 9)} {
+		if _, err := first.PutProgress(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = first.Close()
+
+	v3Tables := []string{"progress", "book_prefs", "settings", "view_state", "series_seen", "book_covers", "series_prefs", "pending_relocations"}
+	dump := func(raw *sql.DB) map[string][]string {
+		out := map[string][]string{}
+		for _, tbl := range v3Tables {
+			rows, err := raw.Query(`SELECT * FROM ` + tbl)
+			if err != nil {
+				t.Fatalf("%s: %v", tbl, err)
+			}
+			cols, _ := rows.Columns()
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rows.Scan(ptrs...); err != nil {
+					t.Fatal(err)
+				}
+				out[tbl] = append(out[tbl], fmt.Sprint(vals...))
+			}
+			_ = rows.Close()
+		}
+		return out
+	}
+
+	raw := openRaw(t, dir+"/user.db")
+	before := dump(raw)
+	if len(before["progress"]) != 2 {
+		t.Fatalf("seeded %d progress rows, want 2", len(before["progress"]))
+	}
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS members`, `DROP TABLE IF EXISTS member_audit`,
+		`DROP TABLE IF EXISTS user_progress`, `DROP TABLE IF EXISTS user_book_prefs`, `DROP TABLE IF EXISTS user_settings`,
+		`DROP TABLE IF EXISTS user_view_state`, `DROP TABLE IF EXISTS users`,
+		`UPDATE meta SET value = '3' WHERE key = 'schema_version'`,
+	} {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	_ = raw.Close()
+
+	up := openIn(t, dir, clk)
+	if v, err := up.SchemaVersion(context.Background()); err != nil || v != 5 {
+		t.Fatalf("schema version = %d, %v; want 5", v, err)
+	}
+	_ = up.Close()
+	raw = openRaw(t, dir+"/user.db")
+	if after := dump(raw); !reflect.DeepEqual(before, after) {
+		t.Fatalf("v3 rows changed by the upgrade:\nbefore %v\nafter  %v", before, after)
+	}
+	for _, tbl := range []string{"members", "member_audit", "users", "user_progress"} {
+		if _, err := raw.Exec(`SELECT 1 FROM ` + tbl + ` LIMIT 1`); err != nil {
+			t.Errorf("table %s missing after the upgrade: %v", tbl, err)
+		}
 	}
 }
