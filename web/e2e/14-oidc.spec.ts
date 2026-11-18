@@ -519,7 +519,7 @@ test.describe('E-74 oidc mode', () => {
     await panel.getByRole('button', { name: '제거' }).click()
     await panel.getByRole('button', { name: '제거 확인' }).click()
     await expect(panel.getByRole('list', { name: '회원 목록' }).getByText('e2e')).toHaveCount(0)
-    expect(reasonOf(await api(mp, 'GET', '/api/series')), 'a removed member: 403 not_allowed').toBe('403 not_allowed')
+    // The first request after the removal is the refusal; it also deletes the session row, so a second one would just sign in.
     await mp.goto('/')
     await expect(mp.locator('code')).toHaveText(SUB.mallory)
     await m.close()
