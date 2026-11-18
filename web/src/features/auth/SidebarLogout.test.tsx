@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
-import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resetBasePath, setBasePath } from '../../api/urls'
 import { SidebarLogout } from './SidebarLogout'
@@ -23,5 +23,20 @@ describe('SidebarLogout', () => {
   it('keeps its name in the icon rail', () => {
     render(<SidebarLogout rail={true} />)
     expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  })
+
+  it('posts only after beforeSubmit has settled', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+    let settle: () => void = () => undefined
+    const beforeSubmit = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)))
+    render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+    expect(beforeSubmit).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+    settle()
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledOnce()
+    })
+    submit.mockRestore()
   })
 })

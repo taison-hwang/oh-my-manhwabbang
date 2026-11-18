@@ -1,4 +1,5 @@
 import { LogOut } from 'lucide-react'
+import type { FormEvent } from 'react'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
@@ -9,9 +10,29 @@ import { Button } from '../../components/ds/Button'
  * form POST as AccountPanel's: the answer is the server's 로그아웃됨 page. The caller
  * mounts it in oidc mode only.
  */
-export function SidebarLogout({ rail }: { rail: boolean }) {
+export function SidebarLogout({
+  rail,
+  beforeSubmit,
+}: {
+  rail: boolean
+  /** Settles what the session still has to authorise (the viewer's unsent page) before the POST ends it. */
+  beforeSubmit?: () => Promise<void>
+}) {
+  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    if (beforeSubmit === undefined) return
+    event.preventDefault()
+    const form = event.currentTarget
+    void beforeSubmit().finally(() => {
+      form.submit()
+    })
+  }
   return (
-    <form method="post" action={authLogoutUrl()} encType="application/x-www-form-urlencoded">
+    <form
+      method="post"
+      action={authLogoutUrl()}
+      encType="application/x-www-form-urlencoded"
+      onSubmit={onSubmit}
+    >
       <Button
         type="submit"
         variant="secondary"

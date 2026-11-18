@@ -582,4 +582,20 @@ test.describe('E-74 oidc mode', () => {
     await expect(phone.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
     await context.close()
   })
+
+  test('(j) logging out from the viewer keeps the page just turned to', async ({ browser }) => {
+    const bob = await otherUser(browser, 'bob')
+    const { cloverSid, cloverBook } = await facts(bob.page)
+    const first = waitForProgressWrite(bob.page, cloverBook)
+    await openViewerDirect(bob.page, cloverSid, cloverBook, 1)
+    await first
+    await bob.page.keyboard.press('ArrowRight')
+    await wakeChrome(bob.page)
+    await viewerTopBar(bob.page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(bob.page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+    await bob.page.getByRole('link', { name: '다시 로그인' }).click()
+    await bob.page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    expect((await book(bob.page, cloverBook)).progress?.last_page, 'the page turned to before the logout').toBe(2)
+    await bob.context.close()
+  })
 })

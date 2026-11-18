@@ -544,6 +544,16 @@ export function ViewerPage() {
     enabled: progressReady,
   });
 
+  // The logout ends the session the page write needs: send the pending page and
+  // wait for it (bounded) before the POST.
+  const settleProgress = useCallback(async (): Promise<void> => {
+    progress.flush();
+    const until = Date.now() + 3000;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    } while (queryClient.isMutating() > 0 && Date.now() < until);
+  }, [progress, queryClient]);
+
   /**
    * The acknowledgement (**E-45 §2**).
    *
@@ -1285,7 +1295,11 @@ export function ViewerPage() {
         onModeChange={applyMode}
         onDirChange={applyDir}
         onFitChange={applyFit}
-        account={auth.mode === "oidc" ? <SidebarLogout rail={false} /> : undefined}
+        account={
+          auth.mode === "oidc" ? (
+            <SidebarLogout rail={false} beforeSubmit={settleProgress} />
+          ) : undefined
+        }
         onCover={
           detail !== undefined &&
           ((detail.status === "ok" && pageCount > 0) || detail.cover !== null)
