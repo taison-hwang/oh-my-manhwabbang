@@ -145,6 +145,7 @@ func (p *provider) routes() http.Handler {
 	mux.HandleFunc("POST /authorize", p.approve)
 	mux.HandleFunc("POST /token", p.token)
 	mux.HandleFunc("GET /logout", p.endSession)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /_fake/events", p.listEvents)
 	return mux
 }

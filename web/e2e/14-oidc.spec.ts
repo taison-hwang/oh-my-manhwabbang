@@ -555,4 +555,31 @@ test.describe('E-74 oidc mode', () => {
     await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
     await expect(nav).toBeVisible()
   })
+
+  test('(i) a 400px touch viewer shows the logout after one tap on the page, and one more signs out', async ({
+    page,
+    browser,
+  }) => {
+    await signIn(page, 'alice')
+    const { cloverSid, cloverBook } = await facts(page)
+    const context = await browser.newContext({
+      baseURL: BASE,
+      viewport: { width: 400, height: 860 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    const phone = await context.newPage()
+    await signIn(phone, 'alice')
+    await openViewerDirect(phone, cloverSid, cloverBook, 1)
+    const bar = viewerTopBar(phone)
+    await expect(bar).toHaveAttribute('data-visible', 'false')
+    const box = await phone.locator('[data-role="viewer"]').first().boundingBox()
+    expect(box, 'the viewer is laid out').not.toBeNull()
+    await phone.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+    const logout = bar.getByRole('button', { name: '로그아웃', exact: true })
+    await expect(logout, 'one tap on the page wakes the bar, and the logout is in it').toBeVisible()
+    await logout.tap()
+    await expect(phone.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+    await context.close()
+  })
 })

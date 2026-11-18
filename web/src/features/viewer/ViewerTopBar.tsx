@@ -9,7 +9,7 @@ import {
   MoveHorizontal,
   MoveVertical,
 } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 import { Button } from '../../components/ds/Button'
 import { Seg, type SegOption } from '../../components/ds/Seg'
@@ -77,6 +77,8 @@ export interface ViewerTopBarProps {
   onModeChange: (mode: DisplayMode) => void
   onDirChange: (dir: ReadingDirection) => void
   onFitChange: (fit: FitMode) => void
+  /** The logout, which only an authenticated mode has: the viewer hides the sidebar that carries it. */
+  account?: ReactNode
 }
 
 /** E-33 §3: the product is 권 단위, so the chip says 권 — not the prototype's 시리즈. */
@@ -187,6 +189,7 @@ export function ViewerTopBar({
   onModeChange,
   onDirChange,
   onFitChange,
+  account,
 }: ViewerTopBarProps) {
   const barRef = useRef<HTMLDivElement | null>(null)
   // E-62 §2.1: hidden, the bar is `inert` — out of the Tab order and the
@@ -268,6 +271,7 @@ export function ViewerTopBar({
         <Library size={13} aria-hidden={true} />
         라이브러리
       </Button>
+      {account}
 
       {/* The screen's one level-1 heading — the viewer had none (10-23 a11y
           audit #5). A role rather than an <h1>: base.css styles `h1` (42px,

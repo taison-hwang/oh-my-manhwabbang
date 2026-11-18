@@ -376,3 +376,13 @@ describe('a hidden chrome bar is inert (E-62)', () => {
     expect(container.querySelector(`[data-role="${role}"]`)).not.toHaveAttribute('inert')
   })
 })
+
+describe('the account slot (L-1)', () => {
+  it('shows what the caller gives it, and nothing when it gives nothing', () => {
+    const { unmount } = renderTopBar({ account: <button type="button">로그아웃</button> })
+    expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+    unmount()
+    renderTopBar()
+    expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
+  })
+})

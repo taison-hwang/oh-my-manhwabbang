@@ -19,7 +19,9 @@ import { formatViewerCounter } from "../../lib/format";
 import { toggleFullscreen } from "../../lib/fullscreen";
 import { DARK_MEDIA_QUERY, resolveTheme } from "../../lib/theme";
 import { useMediaQuery } from "../../lib/useMediaQuery";
+import { useShellData } from "../../lib/shellData";
 import { useUiStore } from "../../store/ui";
+import { SidebarLogout } from "../auth/SidebarLogout";
 import {
   registerChromeFocusHold,
   selectStaleAckOwed,
@@ -198,6 +200,7 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export function ViewerPage() {
+  const { auth } = useShellData();
   // Kept whole, not only destructured: the object itself is the open effect's
   // "a navigation landed here" token — see `openedRef`.
   const params = useParams();
@@ -1282,6 +1285,7 @@ export function ViewerPage() {
         onModeChange={applyMode}
         onDirChange={applyDir}
         onFitChange={applyFit}
+        account={auth.mode === "oidc" ? <SidebarLogout rail={false} /> : undefined}
         onCover={
           detail !== undefined &&
           ((detail.status === "ok" && pageCount > 0) || detail.cover !== null)
