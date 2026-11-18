@@ -1,10 +1,11 @@
 import { LogOut } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
 
-type Phase = 'idle' | 'saving' | 'stalled'
+type Phase = 'idle' | 'saving' | 'stalled' | 'leaving'
 
 /**
  * The local logout where it can be found without opening 설정 — the sidebar, one
@@ -19,20 +20,25 @@ export function SidebarLogout({
   rail: boolean
   /**
    * What the session still has to authorise (the viewer's unsent page) must land
-   * before the POST ends it. 'timeout' means it has not: the POST waits for the
-   * reader to choose.
+   * before the POST ends it. 'timeout' means it has not yet: the reader is told,
+   * and the wait goes on until they choose to leave without it.
    */
   beforeSubmit?: () => Promise<'settled' | 'timeout'>
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
+  const [dismissed, setDismissed] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
+  const leaving = useRef(false)
 
   const settleThenSubmit = async (): Promise<void> => {
     if (beforeSubmit === undefined) return
     setPhase('saving')
-    const result = await beforeSubmit()
-    if (result === 'settled') formRef.current?.submit()
-    else setPhase('stalled')
+    let result = await beforeSubmit()
+    while (result === 'timeout' && !leaving.current) {
+      setPhase('stalled')
+      result = await beforeSubmit()
+    }
+    if (result === 'settled' && !leaving.current) formRef.current?.submit()
   }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -41,6 +47,7 @@ export function SidebarLogout({
     void settleThenSubmit()
   }
 
+  const stalled = phase === 'stalled' && !dismissed
   return (
     <form
       ref={formRef}
@@ -60,30 +67,39 @@ export function SidebarLogout({
         <LogOut size={rail ? 16 : 14} aria-hidden={true} />
         {!rail && (phase === 'idle' ? '로그아웃' : '저장 중…')}
       </Button>
-      {phase === 'stalled' && (
-        <div role="alertdialog" aria-label="읽은 위치 저장 지연" className="flex flex-col gap-1 text-sm">
-          <span>읽은 위치 저장이 아직 끝나지 않았습니다.</span>
-          <Button
-            type="button"
-            variant="primary"
-            autoFocus
-            onClick={() => {
-              void settleThenSubmit()
-            }}
+      {stalled &&
+        // Outside the form's bar: the viewer's top bar fades out and goes inert on its own.
+        createPortal(
+          <div
+            role="alertdialog"
+            aria-label="읽은 위치 저장 지연"
+            className="fixed inset-x-4 bottom-4 z-overlay mx-auto flex max-w-sm flex-col gap-2 rounded-md bg-bg p-4 text-sm text-ink shadow-lg"
           >
-            계속 기다리기
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => {
-              formRef.current?.submit()
-            }}
-          >
-            저장 없이 로그아웃
-          </Button>
-        </div>
-      )}
+            <span>읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.</span>
+            <Button
+              type="button"
+              variant="primary"
+              autoFocus
+              onClick={() => {
+                setDismissed(true)
+              }}
+            >
+              계속 기다리기
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                leaving.current = true
+                setPhase('leaving')
+                formRef.current?.submit()
+              }}
+            >
+              저장 없이 로그아웃
+            </Button>
+          </div>,
+          document.body,
+        )}
     </form>
   )
 }

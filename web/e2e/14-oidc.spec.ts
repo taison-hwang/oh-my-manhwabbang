@@ -599,7 +599,7 @@ test.describe('E-74 oidc mode', () => {
     await bob.context.close()
   })
 
-  test('(k) a page write that outlasts the wait asks first; waiting keeps the page', async ({ browser }) => {
+  test('(k) a page write that outlasts the wait tells the reader, waits on its own, and keeps the page', async ({ browser }) => {
     test.setTimeout(120_000)
     const bob = await otherUser(browser, 'bob')
     const { cloverSid, cloverBook } = await facts(bob.page)
@@ -622,7 +622,15 @@ test.describe('E-74 oidc mode', () => {
     const ask = bob.page.getByRole('alertdialog', { name: '읽은 위치 저장 지연' })
     await expect(ask, 'the 30 s wait ran out').toBeVisible({ timeout: 45_000 })
     expect(logoutPosts, 'no logout without the reader choosing').toBe(0)
-    await ask.getByRole('button', { name: '계속 기다리기' }).click()
+    await expect(
+      bob.page.locator('[data-role="viewer-top-bar"] [role="alertdialog"]'),
+      'not inside the bar that fades out and goes inert',
+    ).toHaveCount(0)
+    // Space on the focused default answers the dialog and does not turn the page.
+    await expect(ask.getByRole('button', { name: '계속 기다리기' })).toBeFocused()
+    await bob.page.keyboard.press('Space')
+    await expect(ask).toHaveCount(0)
+    expect(logoutPosts).toBe(0)
     await expect(bob.page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible({
       timeout: 30_000,
     })
