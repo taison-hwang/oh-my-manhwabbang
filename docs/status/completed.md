@@ -37,3 +37,4 @@
 - H-1 저장소 정리(사용자 승인 11-12) — 11-12 실행, 11-19 재확인: push origin/main e57774f, 옛 worktree 5·damaged-zip-salvage·백업 3 없음. 커밋 없음. main 3d605e4 전체 검사 PASS(1750초). 이후 쌓인 main 커밋 push는 승인 밖.
 - F-1 start.sh sub 변경 롤백 테스트 수정 — main 76795c8(11-19 00:28). 원인 1ea034b(U-R5 보완 1)의 binary_check가 가짜 shelf die 모드를 통과시킴, 테스트 픽스처 reject 모드 추가. 독립 검증 PASS f9924fb(verify/F-1-f9924fbab691-1.md), 검사 PASS 76795c8.
 - U-R3c books.betterax.net 공개 검증 기록 — main 044d395(11-19 01:58). 비인증 차단·우회 없음·허용 목록·기존 서비스 무변경 PASS, 재시작 뒤 로그인은 U-R3c-login으로 분리. 독립 검증 PASS 1f01de5(verify/U-R3c-1f01de580bb3-1.md), 검사 PASS 044d395.
+- IMG-1 이미지 표시 보정 제안 보관 — main df0c1bb(11-22 01:53, ff-only). docs/progress/2026-11-22T01-50-13+0900--image-display-correction-proposal.md 한 파일(+66), 가벼운 검사 PASS df0c1bb(경량, 문서만이라 독립 검증 없음). 제안 보관일 뿐 E-77 확정·착수 승인 아님.
