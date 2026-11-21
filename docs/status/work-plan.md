@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-22T02:21:37+09:00 (Orchestrator t143, MW-1 병합·MW-2 배정·C3·C4 상신)
+갱신: 2026-11-22T02:24:44+09:00 (Orchestrator t143, C3·C4 상신을 거두고 MW-3·MW-4 측정 배정)
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
@@ -18,7 +18,7 @@
   - MW-A(조사): MW-1 — 경량, 문서 한 파일, 독립 검증 없음, worker-1. 바꿀 파일 `docs/progress/<시각>--modern-web-guidance-audit.md`. 수용 기준은 handoff `assign/worker-1/MW-1.txt`.
   - MW-A 결과(11-22 02:20): MW-1 병합 main acec5fa. 기록 `docs/progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md`, 참조 SHA 64a6d708(v1.0.1). 후보 4건.
   - MW-B(구현, 계약 영향 없음): MW-2 = C1(명령 팔레트의 조합 중 Enter) + C2(뷰어 현재 쪽 fetchpriority high·선읽기 low) — 일반, 독립 검증, worker-1(이어서), `.worktrees/mw-2`. 두 후보는 파일이 겹치지 않지만 관문(전체 검사·독립 검증)을 한 번으로 줄이려고 한 [배정]으로 묶었다. 바꿀 파일: `web/src/features/overlays/CommandPalette.tsx`, `web/src/features/viewer/PageFrame.tsx`·`PageStage.tsx`·`usePrefetch.ts`, 각 테스트, `web/e2e/02-palette.spec.ts`·`04-viewer.spec.ts`. 수용 기준 8개는 handoff `assign/worker-1/MW-2.txt`(조합 중 Enter 무선택, 일반 Enter 유지, 실제 브라우저 확인, 모드별 fetchpriority, 선읽기 low, 실제 요청 우선순위 값, 화면 변화 없음, 범위).
-  - MW-C(사용자 승인 대기, 배정 안 함): C3 네이티브 `<dialog>` 전환(`docs/ui-spec.md:759` 변경·픽셀 기준선 가능성, work/l-1의 Sidebar와 인접), C4 CSP `require-trusted-types-for 'script'`(`docs/arch-backend.md` §8.4 CSP 문자열 변경). 11-22 Commander에 상신.
+  - MW-C(측정 먼저, Commander 02:22 지시: 승인을 묻기 전에 가역적인 조사·검증으로 구체적 결과를 만든다): MW-3 = C4 Trusted Types CSP의 report-only 측정(임시 합성 환경, 양성 대조, 0건이면 강제 실행 1회, 제안 diff), MW-4 = C3 네이티브 dialog의 현재 동작 재현·계약 유지 대안·전환 비용 — 경량(병합 산출물은 docs/progress 기록 두 파일, 프로토타입은 병합 안 함), 독립 검증 없음, worker-2 t147, `.worktrees/mw-3`. 수용 기준 12개는 handoff `assign/worker-2/MW-3.txt`. 결과에 따라 후보별로 닫는다: 반영 제안이면 방향 문서 변경 직전에 상신, 계약을 유지하는 대안이면 구현 작업으로 배정, 아니면 미적용. 이 측정은 CSP 변경·dialog 전환·L-1의 승인이 아니다.
   - 미적용 항목과 사유는 조사 기록의 "적용하지 않을 항목" 표에 있다.
 
 ## 시작 계약 9 (이미지 표시 보정 제안 보관, 2026-11-22)
