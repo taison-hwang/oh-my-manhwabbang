@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-22T02:13:30+09:00 (Orchestrator t143, 시작 계약 10 추가·MW-1 배정)
+갱신: 2026-11-22T02:21:37+09:00 (Orchestrator t143, MW-1 병합·MW-2 배정·C3·C4 상신)
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
@@ -16,7 +16,10 @@
 - 탈출 조건: 후보가 계약·요구사항·브라우저 지원 축소·새 의존성·크기 예산 64 MiB를 건드리면 그 건만 멈추고 상신. 같은 작업이 재배정 2번과 재계획 뒤에도 수용 기준을 통과하지 못하면 [차단].
 - 묶음:
   - MW-A(조사): MW-1 — 경량, 문서 한 파일, 독립 검증 없음, worker-1. 바꿀 파일 `docs/progress/<시각>--modern-web-guidance-audit.md`. 수용 기준은 handoff `assign/worker-1/MW-1.txt`.
-  - 구현 묶음은 MW-1의 [완료]를 받아들인 뒤 후보의 바꿀 파일로 의존을 나눠 여기에 적는다. `work/l-1`이 바꾼 파일(`web/src/App.tsx`, `web/src/components/shell/Sidebar.tsx`, `web/src/features/viewer/ViewerPage.tsx`·`ViewerTopBar.tsx` 등 12개)과 겹치는 후보는 L-1 rebase 충돌을 만들므로 따로 표시한다.
+  - MW-A 결과(11-22 02:20): MW-1 병합 main acec5fa. 기록 `docs/progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md`, 참조 SHA 64a6d708(v1.0.1). 후보 4건.
+  - MW-B(구현, 계약 영향 없음): MW-2 = C1(명령 팔레트의 조합 중 Enter) + C2(뷰어 현재 쪽 fetchpriority high·선읽기 low) — 일반, 독립 검증, worker-1(이어서), `.worktrees/mw-2`. 두 후보는 파일이 겹치지 않지만 관문(전체 검사·독립 검증)을 한 번으로 줄이려고 한 [배정]으로 묶었다. 바꿀 파일: `web/src/features/overlays/CommandPalette.tsx`, `web/src/features/viewer/PageFrame.tsx`·`PageStage.tsx`·`usePrefetch.ts`, 각 테스트, `web/e2e/02-palette.spec.ts`·`04-viewer.spec.ts`. 수용 기준 8개는 handoff `assign/worker-1/MW-2.txt`(조합 중 Enter 무선택, 일반 Enter 유지, 실제 브라우저 확인, 모드별 fetchpriority, 선읽기 low, 실제 요청 우선순위 값, 화면 변화 없음, 범위).
+  - MW-C(사용자 승인 대기, 배정 안 함): C3 네이티브 `<dialog>` 전환(`docs/ui-spec.md:759` 변경·픽셀 기준선 가능성, work/l-1의 Sidebar와 인접), C4 CSP `require-trusted-types-for 'script'`(`docs/arch-backend.md` §8.4 CSP 문자열 변경). 11-22 Commander에 상신.
+  - 미적용 항목과 사유는 조사 기록의 "적용하지 않을 항목" 표에 있다.
 
 ## 시작 계약 9 (이미지 표시 보정 제안 보관, 2026-11-22)
 
