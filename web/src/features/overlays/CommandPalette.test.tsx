@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -394,6 +394,28 @@ describe('keyboard (ui-spec §8.4)', () => {
     await screen.findByText('[만화] 군계 1~25')
     await userEvent.keyboard('{Enter}')
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  /**
+   * A Korean IME confirms the syllable being composed with the same ↵ keydown,
+   * flagged `isComposing` — or, in Safari, delivered after `compositionend`
+   * with only `keyCode` 229 left to tell (modern-web-guidance
+   * forms/ime-safe-enter-submit).
+   */
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229', { keyCode: 229 }],
+  ])('does not open a row on the ↵ that confirms IME composition (%s)', async (_, init) => {
+    const onClose = vi.fn()
+    renderPalette(false, onClose)
+    await screen.findByText('[만화] 군계 1~25')
+    const input = screen.getByPlaceholderText('시리즈로 이동…')
+
+    fireEvent.keyDown(input, { key: 'Enter', ...init })
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('landed')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '커맨드 팔레트' })).toBeInTheDocument()
   })
 })
 

@@ -53,3 +53,57 @@ test('6.4 · Ctrl+K → ㅁㅅ → ↵ opens the 미생 series', async ({ page }
 
   await shot(page, info, 'step-06-4c-palette-opened-series')
 })
+
+/**
+ * modern-web-guidance forms/ime-safe-enter-submit: the ↵ that confirms a
+ * Korean IME syllable is a keydown with `isComposing` set, and it must not open
+ * the selected row. Chrome's CDP composition is the closest thing to a real
+ * IME a headless browser has; the composing keydown it produces carries
+ * `isComposing: true` and `keyCode: 229`, which the first assertion pins so the
+ * test cannot pass on a plain ↵.
+ */
+test('6.4b · the ↵ that confirms IME composition opens nothing; the next ↵ does', async ({ page }) => {
+  const sid = await seriesId(page, SERIES.misaeng)
+
+  await gotoLibrary(page)
+  const before = page.url()
+  await page.keyboard.press('Control+k')
+  const field = page.getByLabel('시리즈로 이동…')
+  await expect(field).toBeVisible()
+  // Recorded on <html>, which outlives the palette the second ↵ closes.
+  const root = page.locator('html')
+  await page.evaluate(() => {
+    const html = document.documentElement
+    document.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- 229 is the IME marker under test
+        if (e.key === 'Enter') html.dataset.enterKeydowns = `${html.dataset.enterKeydowns ?? ''}${String(e.isComposing)}/${String(e.keyCode)};`
+      },
+      { capture: true },
+    )
+  })
+
+  await field.fill('ㅁ')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'ㅅ', selectionStart: 1, selectionEnd: 1 })
+  await expect(field).toHaveValue('ㅁㅅ')
+  const options = page.getByRole('listbox', { name: '검색 결과' }).getByRole('option')
+  await expect(options).toHaveCount(1)
+  await expect(options.first()).toContainText('미생')
+
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 })
+
+  await expect(root).toHaveAttribute('data-enter-keydowns', 'true/229;')
+  await expect(field).toBeVisible()
+  expect(page.url()).toBe(before)
+
+  await cdp.send('Input.insertText', { text: 'ㅅ' })
+  await expect(field).toHaveValue('ㅁㅅ')
+  await field.press('Enter')
+
+  await expect(root).toHaveAttribute('data-enter-keydowns', 'true/229;false/13;')
+  await expect(page).toHaveURL(new RegExp(`/series/${sid}$`))
+  await expect(page.getByLabel('시리즈로 이동…')).toHaveCount(0)
+})

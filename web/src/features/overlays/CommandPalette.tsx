@@ -163,6 +163,11 @@ export function CommandPalette({
     }
     if (e.key === 'Enter') {
       e.preventDefault()
+      // Safari reports the IME-confirming ↵ after compositionend, so only the
+      // deprecated keyCode 229 still marks it — no standard property does
+      // (modern-web-guidance forms/ime-safe-enter-submit).
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       const item = items[selected]
       if (item !== undefined) pick(item)
     }
