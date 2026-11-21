@@ -98,6 +98,7 @@ export function usePrefetch(input: PrefetchInput): void {
       if (requested.current.has(url)) continue
       requested.current.add(url)
       const image = createImage()
+      image.fetchPriority = 'low'
       inFlight.current.push(image)
       const done = (): void => {
         inFlight.current = inFlight.current.filter((held) => held !== image)

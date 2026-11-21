@@ -40,8 +40,14 @@ export interface PageFrameProps {
   onLoaded?: (page: number, width: number, height: number) => void
   /** Fired when the image fails, so the caller can stop the loading indicator. */
   onFailed?: (page: number) => void
+  /** On the stage now, so its image is the viewer's LCP and fetched first. */
+  onScreen: boolean
   className?: string
 }
+
+// React 18 renders only the lowercase spelling without an unknown-prop warning,
+// and @types/react types only the camelCase one.
+const HIGH_PRIORITY = { fetchpriority: 'high' } as Record<string, string>
 
 interface FrameState {
   src: string
@@ -71,6 +77,7 @@ export function PageFrame({
   cause,
   onLoaded,
   onFailed,
+  onScreen,
   className,
 }: PageFrameProps) {
   // The retry counter is scoped to the page it was pressed on. The frame now
@@ -149,6 +156,7 @@ export function PageFrame({
         style={ready ? fitStyle : hiddenStyle}
         onLoad={handleLoad}
         onError={handleError}
+        {...(onScreen ? HIGH_PRIORITY : undefined)}
       />
       {failed && (
         <PageError

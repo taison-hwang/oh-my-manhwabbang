@@ -266,6 +266,7 @@ export function PageStage({
             cause={cause ?? null}
             onLoaded={onPageLoaded}
             onFailed={onPageFailed}
+            onScreen={n === page}
             className="max-w-full"
           />,
         )
@@ -328,6 +329,7 @@ export function PageStage({
           cause={cause ?? null}
           onLoaded={onPageLoaded}
           onFailed={onPageFailed}
+          onScreen
         />
       ))}
     </div>

@@ -31,6 +31,8 @@
  * finding; this suite asserts the product as specified, not as convenient.
  */
 
+import type { Request } from '@playwright/test'
+
 import {
   booksOf,
   clearProgress,
@@ -849,4 +851,78 @@ test.describe('6.6 (E-61) · the shell behind the viewer', () => {
       await restoreProgress(page, bid, before, inFlight)
     }
   })
+})
+
+/**
+ * modern-web-guidance performance/optimize-image-priority, read off the wire:
+ * Chrome's own `initialPriority` for each page request, not the attribute. The
+ * page on the stage is requested High; everything `usePrefetch` warms around
+ * it is Low, so a page turn on a slow link fetches what the reader sees first.
+ */
+test('page requests: the page on the stage is High, prefetched pages are Low', async ({ page }, info) => {
+  const sid = await seriesId(page, SERIES.suicide)
+  const book = (await booksOf(page, sid)).find((candidate) => candidate.status === 'ok')
+  expect(book, '§6.3 row 3: 자살도 is one openable book of loose images').toBeDefined()
+  const bid = book?.id ?? ''
+  expect(book?.page_count ?? 0, 'a page behind and pages ahead need at least four').toBeGreaterThan(3)
+  await resetLibraryState(page)
+  await resetBookPrefs(page, bid)
+
+  // Opening the book writes a progress row, and the viewer flushes a debounced
+  // write on unmount — so leave in-app, let those writes answer, then delete
+  // the row. Left behind, it is a third 이어보기 card in every library frame
+  // later projects photograph (shelf.ts rule 2).
+  const pendingWrites = new Set<Request>()
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes(`/api/books/${bid}/progress`)) {
+      pendingWrites.add(request)
+    }
+  })
+  page.on('requestfinished', (request) => pendingWrites.delete(request))
+  page.on('requestfailed', (request) => pendingWrites.delete(request))
+  try {
+    const priorities = new Map<number, string>()
+    const pagePath = new RegExp(`/api/books/${bid}/pages/(\\d+)(?:\\?|$)`)
+    const cdp = await page.context().newCDPSession(page)
+    cdp.on('Network.requestWillBeSent', (event) => {
+      const n = pagePath.exec(event.request.url)?.[1]
+      if (n !== undefined && !priorities.has(Number(n))) {
+        priorities.set(Number(n), event.request.initialPriority)
+      }
+    })
+    await cdp.send('Network.enable')
+
+    const start = 2
+    await openViewerDirect(page, sid, bid, start)
+    await waitForPage(page)
+    await expect(page.locator('[data-role="stage"]')).toHaveAttribute('data-mode', 'single')
+    await expect.poll(() => priorities.has(start + 1) && priorities.has(start - 1)).toBe(true)
+    const opened = Object.fromEntries(priorities)
+
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(async () => currentPage(page)).toBe(start + 1)
+    await expect.poll(() => priorities.size).toBeGreaterThan(Object.keys(opened).length)
+    const turned = Object.fromEntries(priorities)
+    await info.attach('page-request-priorities.json', {
+      body: JSON.stringify({ start, opened, turned }, null, 2),
+      contentType: 'application/json',
+    })
+    console.log(`page request initialPriority: ${JSON.stringify({ start, opened, turned })}`)
+
+    expect(priorities.get(start), `page ${String(start)} is on the stage`).toBe('High')
+    for (const [n, priority] of priorities) {
+      if (n !== start) expect(priority, `page ${String(n)} was prefetched`).toBe('Low')
+    }
+  } finally {
+    if ((await viewer(page).count()) > 0) {
+      await page.evaluate(() => {
+        history.pushState(null, '', '/')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      await expect(viewer(page)).toHaveCount(0)
+    }
+    await page.waitForTimeout(300)
+    await expect.poll(() => pendingWrites.size, { message: 'the viewer’s progress writes must have answered' }).toBe(0)
+    await clearProgress(page, bid)
+  }
 })
