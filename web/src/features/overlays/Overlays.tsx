@@ -1,3 +1,6 @@
+import { useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
+
 import { useUiStore } from '../../store/ui'
 import { CommandPalette } from './CommandPalette'
 import { SettingsDialog } from './SettingsDialog'
@@ -18,6 +21,18 @@ export function Overlays() {
   const closeOverlay = useUiStore((s) => s.closeOverlay)
   const paletteQuery = useUiStore((s) => s.paletteQuery)
   const setPaletteQuery = useUiStore((s) => s.setPaletteQuery)
+  const closeForScreenChange = useUiStore((s) => s.closeForScreenChange)
+
+  // MW-5: the browser's back/forward buttons change the screen without going
+  // through any of the overlays' own close paths. A screen is the pathname; a
+  // query or hash change (the viewer's `?page=`) stays on the same screen.
+  const { pathname } = useLocation()
+  const shownPathname = useRef(pathname)
+  useEffect(() => {
+    if (shownPathname.current === pathname) return
+    shownPathname.current = pathname
+    closeForScreenChange()
+  }, [pathname, closeForScreenChange])
 
   return (
     <>

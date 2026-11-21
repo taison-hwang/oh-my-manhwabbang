@@ -142,6 +142,8 @@ export interface UiState {
   toggleOverlay: (overlay: Overlay) => void
   /** Pops the topmost overlay. Returns it, or `null` when none was open. */
   closeTopOverlay: () => Overlay | null
+  /** Closes everything the reader opened over the screen they are leaving: the overlay stack and the drawer. */
+  closeForScreenChange: () => void
   /**
    * Server settings win once they arrive (arch §7.8 + A-5). No stale payload gets
    * here: `api/settingsWriter.ts` keeps them out of the settings cache.
@@ -245,6 +247,10 @@ export const useUiStore = create<UiState>()(
         const top = overlays.at(-1) ?? null
         if (top !== null) set({ overlays: overlays.slice(0, -1) })
         return top
+      },
+
+      closeForScreenChange: () => {
+        set({ overlays: [], drawerOpen: false })
       },
 
       hydrateFromSettings: (settings) => {

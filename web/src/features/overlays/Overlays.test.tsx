@@ -5,7 +5,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router-dom'
 import {
   afterAll,
   afterEach,
@@ -17,8 +17,11 @@ import {
   onTestFinished,
 } from 'vitest'
 
+import { getSettings } from '../../api/client'
 import {
+  authStatus,
   cacheUsage,
+  errorEnvelope,
   continueResponse,
   ORIGIN,
   rootsResponse,
@@ -26,10 +29,12 @@ import {
   scanStatusIdle,
   settings,
 } from '../../api/fixtures'
-import type { Settings } from '../../api/types'
+import { queryKeys } from '../../api/queries'
+import type { AuthStatus, Settings } from '../../api/types'
 import { resetBasePath } from '../../api/urls'
 import { useGlobalHotkeys } from '../../lib/useHotkeys'
 import { useUiStore } from '../../store/ui'
+import { AuthFlowHost } from '../auth/AuthFlowHost'
 import { Overlays } from './Overlays'
 import { failUnhandled } from '../../test/msw'
 
@@ -380,5 +385,127 @@ describe('Overlays', () => {
     expect(inertWhenFocused).toBeNull()
     expect(background.closest('[inert]')).not.toBeNull()
     expect(intoInert).toEqual([])
+  })
+})
+
+/**
+ * MW-5: a screen change — the router's pathname — closes what the reader opened
+ * over the screen they left. The browser's back and forward buttons are the
+ * reason (modern-web-guidance platform-controls-dismiss-dialog).
+ */
+describe('Overlays across navigation', () => {
+  let navigate: NavigateFunction = () => {
+    throw new Error('navigate before mount')
+  }
+
+  function NavProbe() {
+    navigate = useNavigate()
+    return null
+  }
+
+  function renderAt(path: string, client = new QueryClient()): void {
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <NavProbe />
+          <Overlays />
+          <AuthFlowHost assign={() => undefined} reload={() => undefined} returnTo={() => path} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  beforeEach(() => {
+    useUiStore.setState({ drawerOpen: false })
+  })
+
+  it('closes every overlay on the stack and the drawer when the pathname changes', async () => {
+    renderAt('/series/s1')
+    act(() => {
+      useUiStore.getState().openOverlay('cover')
+      useUiStore.getState().openOverlay('shortcuts')
+      useUiStore.getState().setDrawerOpen(true)
+    })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => {
+      await navigate('/')
+    })
+
+    expect(useUiStore.getState().overlays).toEqual([])
+    expect(useUiStore.getState().drawerOpen).toBe(false)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes on history traversal too, and does not reopen going forward', async () => {
+    renderAt('/')
+    await act(async () => {
+      await navigate('/series/s1')
+    })
+    act(() => {
+      useUiStore.getState().openOverlay('shortcuts')
+    })
+    await act(async () => {
+      await navigate(-1)
+    })
+    expect(useUiStore.getState().overlays).toEqual([])
+    await act(async () => {
+      await navigate(1)
+    })
+    expect(useUiStore.getState().overlays).toEqual([])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps overlays open when only the query or hash changes on the same screen', async () => {
+    renderAt('/series/s1/books/b1?page=1')
+    act(() => {
+      useUiStore.getState().openOverlay('shortcuts')
+      useUiStore.getState().setDrawerOpen(true)
+    })
+
+    await act(async () => {
+      await navigate('/series/s1/books/b1?page=2', { replace: true })
+    })
+    await act(async () => {
+      await navigate('/series/s1/books/b1?page=3#x')
+    })
+
+    expect(useUiStore.getState().overlays).toEqual(['shortcuts'])
+    expect(useUiStore.getState().drawerOpen).toBe(true)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('leaves an overlay that was already open when the shell mounted', () => {
+    useUiStore.setState({ overlays: ['shortcuts'] })
+    renderAt('/')
+    expect(useUiStore.getState().overlays).toEqual(['shortcuts'])
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('does not close the auth notice: the reader did not open it and it is not about the screen', async () => {
+    server.use(
+      http.get(`${ORIGIN}/api/settings`, () =>
+        HttpResponse.json(errorEnvelope('forbidden', 'x', { reason: 'reauth_required' }), {
+          status: 403,
+        }),
+      ),
+    )
+    const client = new QueryClient()
+    const oidc: AuthStatus = {
+      ...authStatus,
+      authenticated: true,
+      mode: 'oidc',
+      user: { sub: 'u1', is_admin: true },
+    }
+    client.setQueryData(queryKeys.auth.status, oidc)
+    renderAt('/series/s1', client)
+    await getSettings().catch(() => undefined)
+    expect(await screen.findByText(/다시 로그인해야 합니다/)).toBeInTheDocument()
+
+    await act(async () => {
+      await navigate('/')
+    })
+
+    expect(screen.getByText(/다시 로그인해야 합니다/)).toBeInTheDocument()
   })
 })

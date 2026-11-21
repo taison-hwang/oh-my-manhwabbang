@@ -15,8 +15,10 @@ import type { Locator, Page } from '@playwright/test'
 import {
   booksOf,
   clearProgress,
+  EXPECTED_SERIES,
   expect,
   gotoLibrary,
+  openSeries,
   openSettings,
   resetLibraryState,
   ROOT_EDITING_ENABLED,
@@ -464,5 +466,46 @@ test('E-68 · 읽기 기록 — export saves the history, and a merge of it back
     await page.keyboard.press('Escape')
   } finally {
     if (seeded !== null) await clearProgress(page, seeded)
+  }
+})
+
+// MW-5 (modern-web-guidance platform-controls-dismiss-dialog): the browser's back
+// button left the dialog or drawer open over the screen it went back to.
+test('MW-5 · back and forward close every open overlay and never reopen one', async ({ page }) => {
+  const mobile = (page.viewportSize()?.width ?? 0) < 768
+  const drawer = page.getByRole('dialog', { name: '라이브러리 탐색' })
+  const settings = page.getByRole('dialog', { name: '설정' })
+  const name = EXPECTED_SERIES[0]
+  if (name === undefined) throw new Error('no series to open')
+
+  const routes: { label: string; open: () => Promise<void>; shown: Locator }[] = [
+    { label: '설정', open: () => openSettings(page), shown: settings },
+  ]
+  if (mobile) {
+    routes.push({
+      label: '서랍',
+      open: async () => {
+        await page.getByRole('button', { name: '라이브러리 탐색 열기' }).click()
+      },
+      shown: drawer,
+    })
+  }
+
+  for (const { label, open, shown } of routes) {
+    await gotoLibrary(page)
+    await openSeries(page, name)
+    const seriesUrl = page.url()
+    await open()
+    await expect(shown, `${label} is open before going back`).toBeVisible()
+
+    await page.goBack()
+    await expect(page.locator('[data-testid="library-scroller"]')).toBeVisible()
+    expect(new URL(page.url()).pathname, `${label}: back lands on the library`).toBe('/')
+    await expect(page.getByRole('dialog'), `${label}: no overlay survives going back`).toHaveCount(0)
+
+    await page.goForward()
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    expect(page.url(), `${label}: forward returns to the series`).toBe(seriesUrl)
+    await expect(page.getByRole('dialog'), `${label}: going forward reopens nothing`).toHaveCount(0)
   }
 })
