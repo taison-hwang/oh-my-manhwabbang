@@ -6,6 +6,7 @@
   herdr-usage --by role,day --since 2026-11-09
   herdr-usage --tsv                   # 기계용 출력
   herdr-usage --errors --since 2026-11-09   # 세션 3개 이상에서 되풀이된 도구 오류(정산 때)
+  herdr-usage --audit [역할]          # 역할 경계 위반(기본 orchestrator): 범위 밖 편집·검사 실행·이력 변경, 코드 직접 읽기
 
 세션 장부(session-start hook이 남김)로 session_id를 역할에 잇고, 대화 기록에서 usage를 읽는다.
   Claude: transcript jsonl과 <세션>/subagents/*.jsonl, message.id로 중복 제거(응답 하나가 줄 여러 개로 남는다)
@@ -217,6 +218,106 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
         print("막을 수단(구조·타입·린트·테스트·hook)을 찾아 작업으로 배정한다. 규칙 문구를 더하는 것은 마지막 수단이다.")
 
 
+AUDIT_KINDS = (("edit", "범위 밖 편집(코드·문서)"), ("check", "검사·테스트·빌드 실행"), ("git", "병합·이력 변경"))
+
+
+def load_role_rules():
+    """역할 경계 규칙은 role-guard hook 한 곳에 있다. 같은 규칙으로 센다."""
+    import importlib.machinery
+    import importlib.util
+    sys.dont_write_bytecode = True  # hook 디렉터리에 __pycache__를 남기지 않는다(sync가 프로젝트로 옮긴다)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks", "role-guard.py")
+    loader = importlib.machinery.SourceFileLoader("role_guard", path)
+    spec = importlib.util.spec_from_loader("role_guard", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def claude_tool_calls(path):
+    """(시각, 도구, 입력, cwd). 서브에이전트 기록은 그 세션이 아니라 맡긴 일이므로 보지 않는다."""
+    for d in jsonl(path):
+        msg = d.get("message") if d.get("type") == "assistant" else None
+        for c in (msg.get("content") if isinstance(msg, dict) else None) or []:
+            if isinstance(c, dict) and c.get("type") == "tool_use":
+                yield parse_ts(d.get("timestamp", "")), c.get("name", "?"), c.get("input") or {}, d.get("cwd")
+
+
+CODEX_CMD = re.compile(r'exec_command\(\s*\{\s*cmd\s*:\s*("(?:[^"\\]|\\.)*")')
+CODEX_PATCH = re.compile(r'apply_patch\(\s*("(?:[^"\\]|\\.)*")')
+
+
+def codex_tool_calls(path):
+    """Codex rollout: exec 도구의 tools.exec_command·tools.apply_patch, 예전 형식의 exec_command·shell·apply_patch."""
+    cwd = None
+    for d in jsonl(path):
+        payload = d.get("payload") or {}
+        if d.get("type") == "turn_context":
+            cwd = payload.get("cwd") or cwd
+            continue
+        if d.get("type") != "response_item" or payload.get("type") not in ("function_call", "custom_tool_call"):
+            continue
+        ts, name = parse_ts(d.get("timestamp", "")), payload.get("name", "")
+        text = payload.get("arguments") or payload.get("input") or ""
+        text = text if isinstance(text, str) else json.dumps(text)
+        if name in ("exec_command", "shell", "local_shell"):
+            try:
+                args = json.loads(text)
+            except ValueError:
+                args = {}
+            cmd = args.get("cmd") or args.get("command") or ""
+            yield ts, "Bash", {"command": " ".join(cmd) if isinstance(cmd, list) else cmd}, args.get("workdir") or cwd
+        elif name == "apply_patch":
+            yield ts, "apply_patch", {"command": text}, cwd
+        else:
+            for rx, tool in ((CODEX_CMD, "Bash"), (CODEX_PATCH, "apply_patch")):
+                for lit in rx.findall(text):
+                    try:
+                        yield ts, tool, {"command": json.loads(lit)}, cwd
+                    except ValueError:
+                        continue
+
+
+def audit_report(by_sid, codex_home, since, role, tsv):
+    rules = load_role_rules()
+    events, calls, reads, sessions, seen = [], 0, {}, set(), set()
+    for sid, sess in by_sid.items():
+        if sess.get("role") != role:
+            continue
+        path = find_transcript(sess, codex_home)
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        sessions.add(sid)
+        codex = sess.get("tool") == "codex" or "/.codex/" in path
+        for ts, tool, ti, cwd in (codex_tool_calls(path) if codex else claude_tool_calls(path)):
+            if since and (ts is None or ts < since):
+                continue
+            calls += 1
+            if rules.is_code_read(tool, ti):
+                reads[sid] = reads.get(sid, 0) + 1
+            found = rules.classify_edit(tool, ti, cwd)
+            if not found and tool in ("Bash", "shell") and isinstance(ti.get("command"), str):
+                found = rules.classify_command(ti["command"], cwd)
+            for kind, what in found[:1]:
+                events.append((ts, sid, kind, what))
+    if tsv:
+        print("time\tsession\tkind\tdetail")
+        for ts, sid, kind, what in sorted(events, key=lambda e: e[0] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
+            print(f"{ts.isoformat(timespec='seconds') if ts else ''}\t{sid}\t{kind}\t{what}")
+        return
+    print(f"{role} 역할 경계 측정: 세션 {len(sessions)}개 · 도구 호출 {calls}번"
+          + (f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""))
+    for kind, label in AUDIT_KINDS:
+        hit = [e for e in events if e[2] == kind]
+        print(f"  {label}: {len(hit)}번 · 세션 {len({e[1] for e in hit})}개")
+        for ts, sid, _, what in hit[-3:]:
+            print(f"    {ts.strftime('%m-%d %H:%M') if ts else '?'} {sid[:8]} {what[:120]}")
+    print(f"  (참고) 코드 파일 직접 읽기: {sum(reads.values())}번 · 세션 {len(reads)}개 — 막지 않는다. 판단에 코드 확인이 필요하면 검색 서브에이전트를 쓴다")
+    if events:
+        print("위반은 role-guard hook이 막는다(HERDR_ROLE_GUARD=0이면 끔). hook 설치 전 기록이면 설치 뒤 기간(--since)으로 다시 잰다.")
+
+
 def load_prices(path):
     prices = {}
     for d in read_tsv(path):
@@ -241,6 +342,8 @@ def main():
     ap.add_argument("--since", help="이 시각 이후만(ISO, 시간대가 없으면 현지 시각). 예: 2026-11-09T13:00")
     ap.add_argument("--prices", help="단가표 TSV(USD/MTok). 기본: .agents/config/usage-prices.tsv")
     ap.add_argument("--tsv", action="store_true", help="탭 구분 출력(머리글 포함, 비용은 단가 없으면 빈칸)")
+    ap.add_argument("--audit", nargs="?", const="orchestrator", metavar="역할",
+                    help="사용량 대신 그 역할(기본 orchestrator)의 역할 경계 위반을 role-guard hook 규칙으로 센다")
     ap.add_argument("--errors", nargs="?", const=3, type=int, metavar="N",
                     help="사용량 대신 도구 오류를 모양별로 세고, 세션 N개(기본 3) 이상에서 되풀이된 것만 낸다(Claude 기록만)")
     a = ap.parse_args()
@@ -273,6 +376,8 @@ def main():
             cur["transcript"] = s["transcript"]
     if a.errors is not None:
         return errors_report(by_sid, codex_home, since, a.errors, a.tsv)
+    if a.audit:
+        return audit_report(by_sid, codex_home, since, a.audit, a.tsv)
     reports = {}
     for r in read_tsv(os.path.join(handoff, "reports.tsv")):
         try:
