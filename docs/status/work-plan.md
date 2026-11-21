@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-22T02:24:44+09:00 (Orchestrator t143, C3·C4 상신을 거두고 MW-3·MW-4 측정 배정)
+갱신: 2026-11-22T05:21:10+09:00 (Orchestrator t143, MW-3·MW-4 결과 검토, C4 상신, MW-5 계획)
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
@@ -19,6 +19,8 @@
   - MW-A 결과(11-22 02:20): MW-1 병합 main acec5fa. 기록 `docs/progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md`, 참조 SHA 64a6d708(v1.0.1). 후보 4건.
   - MW-B(구현, 계약 영향 없음): MW-2 = C1(명령 팔레트의 조합 중 Enter) + C2(뷰어 현재 쪽 fetchpriority high·선읽기 low) — 일반, 독립 검증, worker-1(이어서), `.worktrees/mw-2`. 두 후보는 파일이 겹치지 않지만 관문(전체 검사·독립 검증)을 한 번으로 줄이려고 한 [배정]으로 묶었다. 바꿀 파일: `web/src/features/overlays/CommandPalette.tsx`, `web/src/features/viewer/PageFrame.tsx`·`PageStage.tsx`·`usePrefetch.ts`, 각 테스트, `web/e2e/02-palette.spec.ts`·`04-viewer.spec.ts`. 수용 기준 8개는 handoff `assign/worker-1/MW-2.txt`(조합 중 Enter 무선택, 일반 Enter 유지, 실제 브라우저 확인, 모드별 fetchpriority, 선읽기 low, 실제 요청 우선순위 값, 화면 변화 없음, 범위).
   - MW-C(측정 먼저, Commander 02:22 지시: 승인을 묻기 전에 가역적인 조사·검증으로 구체적 결과를 만든다): MW-3 = C4 Trusted Types CSP의 report-only 측정(임시 합성 환경, 양성 대조, 0건이면 강제 실행 1회, 제안 diff), MW-4 = C3 네이티브 dialog의 현재 동작 재현·계약 유지 대안·전환 비용 — 경량(병합 산출물은 docs/progress 기록 두 파일, 프로토타입은 병합 안 함), 독립 검증 없음, worker-2 t147, `.worktrees/mw-3`. 수용 기준 12개는 handoff `assign/worker-2/MW-3.txt`. 결과에 따라 후보별로 닫는다: 반영 제안이면 방향 문서 변경 직전에 상신, 계약을 유지하는 대안이면 구현 작업으로 배정, 아니면 미적용. 이 측정은 CSP 변경·dialog 전환·L-1의 승인이 아니다.
+  - MW-C 결과(11-22 05:20, work/mw-3 ebe780b 검토): C4 — Chrome 157 report-only 위반 0건(양성 대조 4/4), 강제 헤더 합성 라운드 286 통과 → 조건부 반영 제안. `docs/arch-backend.md` §8.4 변경이라 사용자 승인 요청(05:2x 상신). 승인되면 MW-6(일반, 독립 검증: middleware.go·api_test.go·arch-backend §8.4, 제안 diff는 측정 기록)로 배정. C3 — 사용자 결함은 '오버레이를 연 채 뒤로 가기 하면 주소만 바뀌고 오버레이가 남음' 하나, dialog 전환은 이것을 고치지 않고 안드로이드 제스처 이점은 미확인 → 전환은 미적용으로 닫음.
+  - MW-D(구현, 계약 유지): MW-5 = 경로가 바뀌면 열린 오버레이를 닫는다 — 일반, 독립 검증, worker-2(MW-3 [완료]를 받아들인 뒤 이어서), `.worktrees/mw-5`. 바꿀 파일: `web/src/store/ui.ts`, 경로 구독 컴포넌트 하나, 테스트, e2e spec 하나. work/l-1 파일(App.tsx 등)과 MW-2 파일은 건드리지 않는다. 수용 기준 6개는 handoff `assign/worker-2/MW-5.txt`(뒤로 가기 뒤 오버레이 0개, 인증 흐름 오버레이 유지, 같은 화면 안 주소 변화에는 유지, 앞으로 가기에서 안 열림, 화면 변화 없음, 범위). MW-2와 파일이 겹치지 않아 의존 없음.
   - 미적용 항목과 사유는 조사 기록의 "적용하지 않을 항목" 표에 있다.
 
 ## 시작 계약 9 (이미지 표시 보정 제안 보관, 2026-11-22)
