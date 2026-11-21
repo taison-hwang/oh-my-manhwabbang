@@ -69,13 +69,13 @@ check_orchestrator() {
   if [[ "${recent:-0}" -ge "$HERDR_WATCH_MAX_RESTARTS" ]]; then
     : >"$state/handled.$addr"
     log "Orchestrator($addr) $why — 한 시간 재기동 상한(${HERDR_WATCH_MAX_RESTARTS})이라 띄우지 않음"
-    "$BIN/herdr-notify" "Orchestrator 자동 재기동 중단" "Orchestrator($addr)가 $why로 끝났다. 한 시간에 ${recent}번 다시 띄워 더 띄우지 않는다. 메모리·부하를 확인하고 Commander에서 다시 띄운다." >/dev/null
+    "$BIN/herdr-notify" "Orchestrator 자동 재기동 중단" "Orchestrator($addr)가 ${why}로 끝났다. 한 시간에 ${recent}번 다시 띄워 더 띄우지 않는다. 메모리·부하를 확인하고 Commander에서 다시 띄운다." >/dev/null
     return 0
   fi
   local lost task new
   lost="$(hc ls --all --json --label "project=$PROJECT" 2>/dev/null | jq -c '{terminals: [.terminals[]? | select(.state == "finished")]}' | enrich |
     jq -r --argjson f "$(jq '.finished_ms // 0' <<<"$last")" '[.[] | select((.reason == "holder_lost" or (.signal | tostring | test("^(9|KILL|SIGKILL)$"))) and ((.finished_ms // 0) - $f | fabs) < 60000) | "\(.labels.role // "?")(\(.address))"] | join(", ")' 2>/dev/null)"
-  task="재개 — 이전 Orchestrator($addr)가 $why로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: ${lost:-없음}. 상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, 보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다."
+  task="재개 — 이전 Orchestrator($addr)가 ${why}로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: ${lost:-없음}. 상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, 보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다."
   # 도구 설정이 비어 있으면 이전 Orchestrator의 도구로 띄운다. 감시자가 띄우는 세션은 감시자를 다시 띄우지 않는다
   local args=(--no-commander --task "$task" orchestrator) prev_tool
   if [[ -z "${HERDR_ORCHESTRATOR_TOOL:-}" ]]; then
@@ -89,10 +89,10 @@ check_orchestrator() {
     # 이전 Orchestrator의 [CLEAR 요청]은 새 세션에 해당하지 않는다(재기동 메시지를 지우지 않게)
     rm -f "$dir/.orchestrator.clear-request"
     log "Orchestrator($addr) $why — 다시 띄움: $new"
-    "$BIN/herdr-notify" "Orchestrator 자동 재기동" "$why로 끝난 Orchestrator($addr)를 다시 띄웠다(${new##*$'\n'}). 같이 끝난 세션: ${lost:-없음}" >/dev/null
+    "$BIN/herdr-notify" "Orchestrator 자동 재기동" "${why}로 끝난 Orchestrator($addr)를 다시 띄웠다(${new##*$'\n'}). 같이 끝난 세션: ${lost:-없음}" >/dev/null
   else
     log "Orchestrator($addr) $why — 다시 띄우지 못함: $new"
-    "$BIN/herdr-notify" "Orchestrator 재기동 실패" "$why로 끝난 Orchestrator($addr)를 다시 띄우지 못했다: ${new:0:200}" >/dev/null
+    "$BIN/herdr-notify" "Orchestrator 재기동 실패" "${why}로 끝난 Orchestrator($addr)를 다시 띄우지 못했다: ${new:0:200}" >/dev/null
   fi
 }
 
@@ -123,6 +123,11 @@ check_clear() {
   local req="$dir/.orchestrator.clear-request" since now out
   [[ -f "$req" ]] || return 0
   since="$(head -n 1 "$req" 2>/dev/null)"; since="${since:-0}"; now=$(date +%s)
+  # 요청 뒤에 Orchestrator가 /clear(또는 새로 시작)된 기록이 있으면 이미 처리된 요청이다. Commander가 herdr-clear 대신
+  # 직접 /clear를 쳤으면 표시가 남는다. /clear는 터미널을 새로 만들지 않아 아래 "더 나중에 뜬" 판단으로는 걸러지지 않는다
+  if awk -F'\t' -v s="$since" '$3 == "orchestrator" && ($7 == "clear" || $7 == "startup") && $1 + 0 >= s { f = 1 } END { exit !f }' "$dir/sessions.tsv" 2>/dev/null; then
+    rm -f "$req"; log "[CLEAR 요청]은 요청 뒤 Orchestrator가 이미 정리돼 지움"; return 0
+  fi
   if [[ "$(live_count commander)" -gt 0 && $((now - since)) -lt "$HERDR_CLEAR_TIMEOUT" ]]; then return 0; fi
   [[ "$(live_count orchestrator)" -gt 0 ]] || { rm -f "$req"; return 0; }
   # 요청보다 나중에 뜬 Orchestrator(재기동·교체)에는 해당하지 않는다
@@ -153,8 +158,9 @@ once() {
 case "${1:-}" in
   --once) once ;;
   --loop)
-    exec 9>"$state/lock"
-    command -v flock >/dev/null && { flock -n 9 || { echo "감시자가 이미 돈다" >&2; exit 0; }; }
+    . "$BIN/herdr-lock.sh"
+    herdr_lock "$state/lock" try || { echo "감시자가 이미 돈다" >&2; exit 0; }
+    trap 'herdr_unlock "$state/lock"' EXIT
     log "감시 시작(pid $$)"
     idle_since=$(date +%s)
     while :; do
@@ -180,7 +186,10 @@ case "${1:-}" in
     fi
     if [[ -f "$state/pid" ]] && kill -0 "$(cat "$state/pid")" 2>/dev/null; then echo "감시자: 이미 돈다(pid $(cat "$state/pid"))"; exit 0; fi
     detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup)
-    (cd "$ROOT" && HERDR_PROJECT="$PROJECT" "${detach[@]}" "$SELF" --loop >>"$dir/watch.log" 2>&1 </dev/null & echo $! >"$state/pid")
+    # 리디렉션을 subshell 전체에 걸고 exec로 바꾼다. 중간 셸이 남아 부른 쪽의 출력 파이프를 쥐면 $(herdr-session …)이 끝나지 않는다.
+    # 비대화형 셸의 뒤 작업은 프로세스 그룹 리더가 아니라 setsid가 fork하지 않으므로 $!가 감시 루프의 번호다
+    (cd "$ROOT" || exit 1; HERDR_PROJECT="$PROJECT" exec "${detach[@]}" "$SELF" --loop) >>"$dir/watch.log" 2>&1 </dev/null &
+    echo $! >"$state/pid"
     echo "감시자: 띄움(setsid, hc holder와 같이 끝날 수 있다)" ;;
   --stop)
     has_systemd && systemctl --user stop "$unit" >/dev/null 2>&1
