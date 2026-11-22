@@ -1,13 +1,15 @@
 # 상태판
 
-갱신: 2026-11-22T14:08:00+09:00 (MW-5 병합, 최종 합성 검증 준비)
+갱신: 2026-11-23T01:35:00+09:00 (재부팅 뒤 재개: MW-F 실패 확인, MW-7 배정, 사용자 결정 2건 다시 상신)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | L-1 | L | 없음(worker-3 t10t는 11-21 재부팅으로 끝남, 결정 오면 새로 띄움) | 차단: 03:50 배정의 독립 검증 3회 소진(5f91fdc ISSUES — 400px에서 상한 뒤 상단바와 함께 포기 버튼 숨음·지연 문구 없음, 포커스된 버튼의 Space가 쪽 넘김). 11-19 06:35 Commander에 결정 요청(추천: 새 [배정]으로 Space 수정+터치 재탭 허용을 수용 기준에 명문화). 5f91fdc는 .worktrees/l-1에 그대로(11-22 확인: 미커밋 0, main보다 7커밋 앞·32커밋 뒤) | M-C2 뒤 rebase | verify/L-1-5f91fdc3eb34-3.md, assign/worker-3/L-1.txt |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | MW-2 | MW-B | worker-1(t146) | 완료: main 58b9f5f, 판정 45b6fbd와 patch-id 일치, 검사 PASS. 합성 285 통과·감시 픽셀 113장 일치 | MW-1(병합됨) | work-plan 시작 계약 10, [조사 기록](../progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md) |
-| MW-5 | MW-D | worker-2(t147) | 진행: 경로가 바뀌면 열린 오버레이를 닫는다(일반, 독립 검증). 11-22 05:22 배정. 완료: main 16f4a74, 판정 cbb0288과 patch-id 일치, 검사 PASS 2106초. 최종 합성 검증 대기 | 없음(MW-2와 파일 안 겹침) | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
+| MW-5 | MW-D | worker-2(t147, 11-22 재부팅으로 끝남) | 병합됨 main 16f4a74(판정 cbb0288과 patch-id 일치, 검사 PASS 2106초, 11-22 14:07 [병합완료]) | 없음 | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
+| MW-F | MW-E | worker-1(t146, 11-22 재부팅으로 끝남) | 닫음(실패 확인): main aee5e7d 합성 라운드 2회 모두 끝 코드 2 — Playwright 289 통과·19 건너뜀·0 실패, 픽셀 기준선 step-06-6c-viewer-rtl-spread-mobile-400 한 장이 회차마다 다른 해시. 11-22 16:23 [차단], 재부팅으로 미처리 → MW-7로 이어감 | MW-2, MW-5 | handoff evidence/mw-f-*.log·png |
+| MW-7 | MW-E | worker-1(t15h) | 진행: 6c 모바일 썸네일 띠 촬영 시점 비결정의 원인 확인·수정(일반, 독립 검증), 고친 SHA에서 합성 라운드 PASS까지. 11-23 01:27 배정, `.worktrees/mw-7` | MW-F 결과 | work-plan 시작 계약 10 MW-E, handoff orchestrator-drafts/assign-MW-7.txt |
 | MW-6(C4) | MW-C | 없음 | 차단: 사용자 승인 대기 — CSP에 require-trusted-types-for 'script' 추가(arch-backend §8.4 변경). 11-22 05:21 상신(추천 A 승인), 05:20 Commander가 사용자에게 물었고 답 없음 | 사용자 결정 | [측정 기록](../progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md) |
 | U-R3c-login | L | 없음(worker-1 t117은 11-21 재부팅으로 끝남) | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 기록 재확인(읽기 전용) | L-1 병합, 사용자 운영 반영 | 사용자 정보 11-12 |
 
@@ -15,9 +17,9 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| MW-2 | 세션 worker-1(t146)의 [병합완료] | 11-22 08:48 | [병합완료] MW-2 | 11-22 12:00 (05:25 다시 예측: 수정 후 합성 라운드가 대기열 4번, 그 뒤 관문이 한 바퀴 더. 한 바퀴 실측 2~2.5h. 04:12 [진행]으로 정상 진행 확인) | hc read t146과 herdr-queue list로 진행 확인 뒤 연장 |
-| MW-6(C4) | 사용자 결정(Commander t142): CSP·arch-backend §8.4 변경 승인 | 11-22 05:21 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: MW-2, MW-5, 최종 검증. 끝나면 Commander에 다시 알림) | 승인이면 MW-6 배정, 아니면 미적용으로 닫음 |
-| L-1 | 사용자 결정(Commander t142, 요청은 옛 Commander t10p에 11-19 06:35): 지적 처리 방법과 새 검증 회차 | 11-19 06:35 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: M-C2 먼저 병합, worker-3은 5f91fdc 보존) | 결정 오면 새 [배정] |
+| MW-7 | 세션 worker-1(t15h)의 [완료] | 11-23 01:27 | [완료] MW-7(검사 PASS·독립 검증 PASS) | 11-23 07:30 (예측 4h: 조사·수정 1.5h + 합성 라운드 1회 약 1h(MW-F 실측 74분·58분) + 관문 검사 약 35분(실측 1621~2106초)·독립 검증 약 33분(실측 1909~1976초), 1.5배) | hc read t15h와 herdr-queue list로 진행 확인 뒤 연장 |
+| MW-6(C4) | 사용자 결정(Commander t15f, 11-23 01:3x 다시 상신): CSP·arch-backend §8.4 변경 승인 | 11-22 05:21 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: MW-7, 계약 10 최종 검증·정산. 끝나면 Commander에 다시 알림) | 승인이면 MW-6 배정, 아니면 미적용으로 닫음 |
+| L-1 | 사용자 결정(Commander t15f, 11-23 01:3x 다시 상신. 첫 요청 11-19 06:35): 30초 넘는 저장 지연의 처리 설계와 새 검증 회차 | 11-19 06:35 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: 없음 — rebase는 새 [배정]의 첫 단계로 둔다, decisions.tsv 11-23. `.worktrees/l-1` 5f91fdc 보존) | 결정 오면 worker-3을 띄워 새 [배정] |
 
 ## 미확정 사항
 
@@ -28,5 +30,6 @@
 - 하네스: 11-22 03:22 main에 65fc393(하네스 826661e 동기화, Orchestrator 역할 경계 hook role-guard, herdr-usage --audit)이 들어왔다. 완료 선언 때 `herdr-usage --audit --since <시작 계약 시각>`을 본다.
 - 운영 메모: 무거운 검사는 herdr-queue·heavy.lock 아래. 다른 프로젝트 세션이 메모리를 흔든다. 11-22 08:39 가용 8.4 GB·스왑 가득, harness.env `HERDR_HEAVY_MIN_MEM_GB=0`이라 대기열 메모리 가드는 꺼져 있다(값은 사용자 설정). 08:38 worker-2의 대기 명령이 Claude Code 메모리 보호로 강제 종료됨.
 - 세션: 11-21 17:40 재부팅으로 11-18~19의 세션(t10p·t10q·t117·t10t)은 모두 finished. 11-22 Commander t142, t143 사용량 한도 오류로 종료 후 Orchestrator t14x(codex) 교체. worker-1 t146·worker-2 t147 보존. 사용자 지속 지시(11-22 01:50): 실제 작업은 워커에게, Orchestrator는 계획·배정·검토·상태만.
-- 운영 서버: 11-22 01:28 `:9909` 리스너 없음(재부팅 뒤 꺼진 상태). 기동은 사용자만 한다(`scripts/start.sh`). M-C2 운영 반영 요청(11-19 09:05)의 답은 기록에 없다.
+- 세션(11-23): 11-22 20:16 재부팅으로 t142·t14x·t146·t147이 모두 끝났다. 11-23 01:19 Commander t15f(codex), Orchestrator t15g(claude·fable), 01:27 worker-1 t15h(claude·opus). 사용자 지시(11-23 01:23, Commander 경유): 중단된 기존 작업을 재개하고 기존 승인 범위에서 최종 검증까지 자율 진행. CSP·계약 변경과 L-1 선택지는 이 지시로 정해진 것이 아니다. `:9909`와 `:9910`이 쓰는 바이너리는 건드리지 않는다.
+- 운영 서버(11-23 01:25 읽기 전용 확인, 요청 안 함): `:9909` 리스너 없음. `127.0.0.1:9910`에 메인 체크아웃의 `dist/shelf --config shelf.books.yaml`(pid 612604)이 11-23 00:44부터 돈다. 그 바이너리는 vcs.revision aee5e7d·11-22 15:56 빌드(MW-F 합성 라운드가 메인 체크아웃에서 다시 빌드한 것으로 보임, 추론). 그래서 빌드·합성 라운드는 worktree에서만 돌린다. 기동·재시작은 사용자만 한다. M-C2 운영 반영 요청(11-19 09:05)의 답은 기록에 없다.
 - 환경(11-22 확인): go1.26.10(GOTOOLCHAIN=auto, go.mod 1.25.0), node v24.16.0, pnpm 10.30.2(packageManager 전환), Chrome 157 채널. main d3a0bc7의 전체 검사 기록은 없다(마지막 전체 PASS 69ff55a, 그 뒤 변경은 하네스·상태 파일뿐).

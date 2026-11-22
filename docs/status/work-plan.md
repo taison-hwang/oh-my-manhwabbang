@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-22T05:21:10+09:00 (Orchestrator t143, MW-3·MW-4 결과 검토, C4 상신, MW-5 계획)
+갱신: 2026-11-23T01:35:00+09:00 (Orchestrator t15g, 재부팅 뒤 재개: MW-2·MW-5 병합 확인, MW-E 추가)
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
@@ -21,6 +21,8 @@
   - MW-C(측정 먼저, Commander 02:22 지시: 승인을 묻기 전에 가역적인 조사·검증으로 구체적 결과를 만든다): MW-3 = C4 Trusted Types CSP의 report-only 측정(임시 합성 환경, 양성 대조, 0건이면 강제 실행 1회, 제안 diff), MW-4 = C3 네이티브 dialog의 현재 동작 재현·계약 유지 대안·전환 비용 — 경량(병합 산출물은 docs/progress 기록 두 파일, 프로토타입은 병합 안 함), 독립 검증 없음, worker-2 t147, `.worktrees/mw-3`. 수용 기준 12개는 handoff `assign/worker-2/MW-3.txt`. 결과에 따라 후보별로 닫는다: 반영 제안이면 방향 문서 변경 직전에 상신, 계약을 유지하는 대안이면 구현 작업으로 배정, 아니면 미적용. 이 측정은 CSP 변경·dialog 전환·L-1의 승인이 아니다.
   - MW-C 결과(11-22 05:20, work/mw-3 ebe780b 검토): C4 — Chrome 157 report-only 위반 0건(양성 대조 4/4), 강제 헤더 합성 라운드 286 통과 → 조건부 반영 제안. `docs/arch-backend.md` §8.4 변경이라 사용자 승인 요청(05:2x 상신). 승인되면 MW-6(일반, 독립 검증: middleware.go·api_test.go·arch-backend §8.4, 제안 diff는 측정 기록)로 배정. C3 — 사용자 결함은 '오버레이를 연 채 뒤로 가기 하면 주소만 바뀌고 오버레이가 남음' 하나, dialog 전환은 이것을 고치지 않고 안드로이드 제스처 이점은 미확인 → 전환은 미적용으로 닫음.
   - MW-D(구현, 계약 유지): MW-5 = 경로가 바뀌면 열린 오버레이를 닫는다 — 일반, 독립 검증, worker-2(MW-3 [완료]를 받아들인 뒤 이어서), `.worktrees/mw-5`. 바꿀 파일: `web/src/store/ui.ts`, 경로 구독 컴포넌트 하나, 테스트, e2e spec 하나. work/l-1 파일(App.tsx 등)과 MW-2 파일은 건드리지 않는다. 수용 기준 6개는 handoff `assign/worker-2/MW-5.txt`(뒤로 가기 뒤 오버레이 0개, 인증 흐름 오버레이 유지, 같은 화면 안 주소 변화에는 유지, 앞으로 가기에서 안 열림, 화면 변화 없음, 범위). MW-2와 파일이 겹치지 않아 의존 없음.
+  - MW-B·MW-D 결과(11-22): MW-2 병합 main 58b9f5f(판정 45b6fbd PASS, 검사 PASS), MW-5 병합 main 16f4a74(판정 cbb0288 PASS, 검사 PASS).
+  - MW-E(최종 검증, 완료 조건 3): MW-F = main aee5e7d 합성 라운드 확인(검증만) — 2회 모두 픽셀 기준선 한 장(step-06-6c-viewer-rtl-spread-mobile-400)이 회차마다 다른 해시로 실패(11-22 16:23 [차단]). MW-7 = 그 비결정의 원인 확인·수정 — 일반, 독립 검증, worker-1(11-23 새로 띄움 t15h), `.worktrees/mw-7`. 바꿀 파일: `web/e2e/04-viewer.spec.ts`·`web/e2e/shelf.ts`, 제품 결함일 때만 `web/src/features/viewer/ThumbnailStrip.tsx`와 테스트, `docs/progress` 기록 한 파일. 기준선 파일(`docs/pixel-baseline`)은 바꾸지 않는다. 수용 기준 5개는 handoff `assign/worker-1/MW-7.txt`(재현과 원인 판정, 고정 대기 없는 수정, 연속 10회 기준 일치, 고친 SHA에서 `make e2e-synthetic` 끝 코드 0, 범위). MW-7의 합성 라운드 PASS를 완료 조건 3의 근거로 쓴다. 의존: MW-F 결과. 진행 중인 다른 작업과 파일 겹침 없음.
   - 미적용 항목과 사유는 조사 기록의 "적용하지 않을 항목" 표에 있다.
 
 ## 시작 계약 9 (이미지 표시 보정 제안 보관, 2026-11-22)
