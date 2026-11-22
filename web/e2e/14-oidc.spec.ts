@@ -528,7 +528,7 @@ test.describe('E-74 oidc mode', () => {
     await m.close()
   })
 
-  test('(h) the logout entry is one click from the library and two from the viewer; the 로그아웃됨 page signs in again', async ({
+  test('(i) the logout entry is one click from the library and two from the viewer; the 로그아웃됨 page signs in again', async ({
     page,
     context,
   }) => {
@@ -557,7 +557,7 @@ test.describe('E-74 oidc mode', () => {
     await expect(nav).toBeVisible()
   })
 
-  test('(i) a 400px touch viewer shows the logout after one tap on the page, and one more signs out', async ({
+  test('(j) a 400px touch viewer shows the logout after one tap on the page, and one more signs out', async ({
     page,
     browser,
   }) => {
@@ -584,7 +584,7 @@ test.describe('E-74 oidc mode', () => {
     await context.close()
   })
 
-  test('(j) logging out from the viewer keeps the page just turned to', async ({ browser }) => {
+  test('(k) logging out from the viewer keeps the page just turned to', async ({ browser }) => {
     const bob = await otherUser(browser, 'bob')
     const { cloverSid, cloverBook } = await facts(bob.page)
     const first = waitForProgressWrite(bob.page, cloverBook)
@@ -600,19 +600,24 @@ test.describe('E-74 oidc mode', () => {
     await bob.context.close()
   })
 
-  // The wait runs out (30 s) with the write still held: the one button turns into
-  // 저장 없이 로그아웃, nothing posts by itself, and the write landing logs out.
-  for (const phone of [false, true]) {
-    test(`(k) a held page write: the logout button offers to leave without it, then logs out by itself (${phone ? '400px touch' : 'fullscreen'})`, async ({
-      browser,
-    }) => {
-      test.setTimeout(120_000)
+  // The wait runs out (30 s) with the write still held and nobody touching
+  // anything: the notice and 저장 없이 로그아웃 are on screen and under the
+  // pointer, the top bar's auto-hide notwithstanding.
+  const HELD = [
+    { name: '400px touch, one tap', touch: true, fullscreen: false, finish: 'leave' },
+    { name: '1440px fullscreen, one click', touch: false, fullscreen: true, finish: 'leave' },
+    { name: '1440px, one click', touch: false, fullscreen: false, finish: 'leave' },
+    { name: '1440px, untouched for 60 s, then the write lands', touch: false, fullscreen: false, finish: 'land' },
+  ] as const
+  for (const c of HELD) {
+    test(`(l) a held page write past the limit: ${c.name}`, async ({ browser }) => {
+      test.setTimeout(150_000)
       const base = await otherUser(browser, 'bob')
       const { cloverSid, cloverBook } = await facts(base.page)
       await base.context.close()
       const context = await browser.newContext({
         baseURL: BASE,
-        ...(phone ? { viewport: { width: 400, height: 860 }, hasTouch: true, isMobile: true } : {}),
+        ...(c.touch ? { viewport: { width: 400, height: 860 }, hasTouch: true, isMobile: true } : {}),
       })
       const page = await context.newPage()
       await signIn(page, 'bob')
@@ -620,39 +625,116 @@ test.describe('E-74 oidc mode', () => {
       await openViewerDirect(page, cloverSid, cloverBook, 1)
       await first
 
-      const wake = async (): Promise<void> => {
-        if (!phone) return wakeChrome(page)
-        const box = await viewer(page).boundingBox()
-        await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
-      }
       let logoutPosts = 0
       page.on('request', (r) => {
         if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') logoutPosts += 1
       })
+      let release: () => void = () => undefined
+      const gate = new Promise<void>((resolve) => (release = resolve))
       await page.route(`**/api/books/${cloverBook}/progress`, async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 33_000))
-        await route.continue()
+        await gate
+        await route.continue().catch(() => undefined)
       })
-      if (!phone) await page.keyboard.press('f')
+      if (c.fullscreen) await page.keyboard.press('f')
       await page.keyboard.press('ArrowRight')
       const bar = viewerTopBar(page)
-      await wake()
-      await bar.getByRole('button', { name: '로그아웃', exact: true }).click()
-      await expect(bar.getByRole('button', { name: '저장 중…' })).toBeDisabled()
+      const box = await viewer(page).boundingBox()
+      const centre = { x: (box?.x ?? 0) + (box?.width ?? 0) / 2, y: (box?.y ?? 0) + (box?.height ?? 0) / 2 }
+      if (c.touch) await page.touchscreen.tap(centre.x, centre.y)
+      else await wakeChrome(page)
+      const logout = bar.getByRole('button', { name: '로그아웃', exact: true })
+      if (c.touch) await logout.tap()
+      else await logout.click()
+      await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+      // Off the bar, so no pointer rests on it to hold it up.
+      if (!c.touch) await page.mouse.move(centre.x, centre.y)
 
       const leave = bar.getByRole('button', { name: '저장 없이 로그아웃' })
       await expect(leave, 'the wait ran out').toBeAttached({ timeout: 45_000 })
-      await wake()
-      await leave.click({ trial: true, timeout: 5_000 })
-      expect(logoutPosts, 'no logout without the reader choosing').toBe(0)
-
-      await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible({
-        timeout: 30_000,
+      // Two more auto-hide deadlines (2.6 s each) with no input.
+      await page.waitForTimeout(6_000)
+      const screen = async () =>
+        page.evaluate(() => {
+          const button = [...document.querySelectorAll('button')].find(
+            (b) => b.getAttribute('aria-label') === '저장 없이 로그아웃',
+          )
+          const r = button?.getBoundingClientRect()
+          const hit = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          return {
+            fullscreen: document.fullscreenElement !== null,
+            leaveHit: button !== undefined && hit !== null && button.contains(hit),
+          }
+        })
+      await expect(bar).toHaveAttribute('data-visible', 'true')
+      await expect(bar).not.toHaveAttribute('inert')
+      await expect(page.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
+      await expect(leave).toBeVisible()
+      expect(await screen(), 'the button centre is what a tap or click lands on').toEqual({
+        fullscreen: c.fullscreen,
+        leaveHit: true,
       })
+      expect(logoutPosts, 'no logout without the reader choosing').toBe(0)
+      expect(await page.getByRole('button', { name: '계속 기다리기' }).count(), 'the approved design has no wait button').toBe(0)
+
+      let expectedPage: number
+      if (c.finish === 'leave') {
+        if (c.touch) await leave.tap()
+        else await leave.click()
+        await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+        expect(logoutPosts, 'one tap or click, one POST').toBe(1)
+        expectedPage = 1
+      } else {
+        await page.waitForTimeout(60_000 - 30_000 - 6_000)
+        expect(logoutPosts, 'still nothing at 60 s').toBe(0)
+        await expect(leave).toBeVisible()
+        release()
+        await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible({
+          timeout: 15_000,
+        })
+        expect(logoutPosts, 'the write landing logs out, once').toBe(1)
+        expectedPage = 2
+      }
+      release()
       await page.getByRole('link', { name: '다시 로그인' }).click()
       await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
-      expect((await book(page, cloverBook)).progress?.last_page, 'the held write landed').toBe(2)
+      expect((await book(page, cloverBook)).progress?.last_page).toBe(expectedPage)
       await context.close()
     })
   }
+
+  test('(m) Space on the focused logout button signs out and does not turn the page', async ({ browser }) => {
+    const bob = await otherUser(browser, 'bob')
+    const page = bob.page
+    const { cloverSid, cloverBook } = await facts(page)
+    const first = waitForProgressWrite(page, cloverBook)
+    await openViewerDirect(page, cloverSid, cloverBook, 1)
+    await first
+    const second = waitForProgressWrite(page, cloverBook)
+    await page.keyboard.press('ArrowRight')
+    await second
+
+    const writes: number[] = []
+    page.on('request', (r) => {
+      if (r.method() === 'PUT' && r.url().includes(`/api/books/${cloverBook}/progress`)) {
+        writes.push((r.postDataJSON() as { page: number }).page)
+      }
+    })
+    let logoutPosts = 0
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') logoutPosts += 1
+    })
+    await page.keyboard.press('h')
+    const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)
+    for (let i = 0; i < 20 && (await focusedName()) !== '로그아웃'; i += 1) await page.keyboard.press('Tab')
+    expect(await focusedName(), 'Tab reaches the logout').toBe('로그아웃')
+    await expect(page.locator('[data-role="page-counter"]')).toHaveText(/^2 \//)
+    await page.keyboard.press('Space')
+    await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+    expect(logoutPosts, 'Space is the button’s: one POST').toBe(1)
+    expect(writes.filter((p) => p > 2), 'no page turn, so no write past page 2').toEqual([])
+    await page.getByRole('link', { name: '다시 로그인' }).click()
+    await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    expect((await book(page, cloverBook)).progress?.last_page, 'still page 2').toBe(2)
+    await bob.context.close()
+  })
 })

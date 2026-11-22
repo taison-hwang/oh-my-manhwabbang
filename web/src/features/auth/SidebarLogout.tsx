@@ -1,5 +1,5 @@
 import { LogOut } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
@@ -21,8 +21,11 @@ const LABEL: Readonly<Record<Phase, string>> = {
  * With `beforeSubmit` the one button carries the state, with no dialog to place:
  * 저장 중… while the viewer's unsent page lands (the POST ends the session that
  * write needs), then the logout follows by itself. If the wait outlasts the
- * limit the same button reads 저장 없이 로그아웃, and only a click on it posts
- * before the write is done; the wait goes on behind it.
+ * limit the same button reads 저장 없이 로그아웃 under a notice, and only a click
+ * on it posts before the write is done; the wait goes on behind it.
+ *
+ * Space and Enter on the button are the button's: the viewer listens for Space
+ * on the window to turn the page.
  */
 export function SidebarLogout({
   rail,
@@ -53,8 +56,14 @@ export function SidebarLogout({
       return
     }
     event.preventDefault()
-    void settleThenSubmit()
+    if (phase === 'idle') void settleThenSubmit()
   }
+
+  const keepKey = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key === ' ' || event.key === 'Enter') event.stopPropagation()
+  }
+
+  const noticeId = useId()
 
   return (
     <form
@@ -70,11 +79,19 @@ export function SidebarLogout({
         icon={rail}
         className={rail ? 'text-sm' : 'w-full justify-start gap-[7px] text-sm'}
         aria-label={LABEL[phase]}
-        disabled={phase === 'saving'}
+        // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page, where Space turns it.
+        aria-disabled={phase === 'saving'}
+        aria-describedby={phase === 'stalled' ? noticeId : undefined}
+        onKeyDown={keepKey}
       >
         <LogOut size={rail ? 16 : 14} aria-hidden={true} />
         {!rail && LABEL[phase]}
       </Button>
+      {phase === 'stalled' && (
+        <p id={noticeId} role="status" className="text-xs text-ink">
+          읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.
+        </p>
+      )}
     </form>
   )
 }

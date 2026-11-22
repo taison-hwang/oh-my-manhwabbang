@@ -546,11 +546,17 @@ export function ViewerPage() {
   });
 
   // The logout ends the session the page write needs: send the pending page and
-  // wait for it before the POST.
+  // wait for it before the POST. Its button lives in the top bar, so the bar
+  // stays up for the wait — the auto-hide would take the 저장 없이 로그아웃 the
+  // reader is offered after the limit (it is asked again then, in case a tap
+  // had put the bar away).
+  const loggingOut = useRef(false);
   const settleProgress = useCallback(async (): Promise<Settled> => {
+    loggingOut.current = true;
+    wake();
     progress.flush();
     return settleMutations(queryClient);
-  }, [progress, queryClient]);
+  }, [progress, queryClient, wake]);
 
   /**
    * The acknowledgement (**E-45 §2**).
@@ -766,7 +772,9 @@ export function ViewerPage() {
     () =>
       registerChromeFocusHold(
         () =>
-          lastInput.current === "keyboard" && inChrome(document.activeElement),
+          loggingOut.current ||
+          (lastInput.current === "keyboard" &&
+            inChrome(document.activeElement)),
       ),
     [],
   );
