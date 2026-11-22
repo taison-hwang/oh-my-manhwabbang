@@ -594,6 +594,11 @@ func TestSeriesProgress_percentCountsPagesNotFinishedBooks(t *testing.T) {
 // arch §8.4 — the security headers are on every response, whatever it is.
 func TestSecurityHeaders_onEveryResponse(t *testing.T) {
 	e := newEnv(t, withStatic())
+	// Spelled out rather than compared to the constant, so dropping a
+	// directive from the constant fails here.
+	const wantCSP = "default-src 'self'; img-src 'self' data: blob:; " +
+		"style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; " +
+		"require-trusted-types-for 'script'"
 
 	targets := []string{
 		"/api/health",
@@ -613,8 +618,8 @@ func TestSecurityHeaders_onEveryResponse(t *testing.T) {
 			if got := h.Get("Referrer-Policy"); got != referrerPolicy {
 				t.Errorf("Referrer-Policy = %q, want %q", got, referrerPolicy)
 			}
-			if got := h.Get("Content-Security-Policy"); got != contentSecurityPolicy {
-				t.Errorf("Content-Security-Policy = %q, want the arch §8.4 policy", got)
+			if got := h.Get("Content-Security-Policy"); got != wantCSP {
+				t.Errorf("Content-Security-Policy = %q, want %q (arch §8.4)", got, wantCSP)
 			}
 			if h.Get(requestIDHeader) == "" {
 				t.Error("X-Request-Id is missing; arch §7.1 requires it on every response")

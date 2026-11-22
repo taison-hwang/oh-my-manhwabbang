@@ -3222,7 +3222,7 @@ The base path is injected into the served `index.html` as `<base href="{base_pat
 
 ### 8.4 Miscellaneous hardening
 
-* `X-Content-Type-Options: nosniff` on every response; `Referrer-Policy: same-origin`; `Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'` (`unsafe-inline` only until the Vite build is verified to emit no inline styles).
+* `X-Content-Type-Options: nosniff` on every response; `Referrer-Policy: same-origin`; `Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'` (`unsafe-inline` only until the Vite build is verified to emit no inline styles; Trusted Types: no policy is created, so any DOM XSS sink fed a string throws — measured 0 sinks in the synthetic and oidc rounds, Chrome 157, [docs/progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md](progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md)).
 * `server.read_header_timeout` guards slowloris. There is deliberately **no** `WriteTimeout` — it would truncate large page streams.
 * Request bodies are capped with `http.MaxBytesReader` (1 MiB for JSON, 32 MiB for `progress/import`).
 * Error messages returned to the client never contain absolute filesystem paths outside the `roots[].path` already visible in `GET /api/roots`.

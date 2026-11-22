@@ -26,9 +26,11 @@ const (
 	// needed for `img-src` because the viewer prefetches through `new Image()`
 	// and the DS renders inline SVG data URIs. `'unsafe-inline'` on style-src
 	// is a stated temporary allowance (arch §8.4) until the Vite build is
-	// verified to emit no inline styles.
+	// verified to emit no inline styles. `require-trusted-types-for 'script'`
+	// with no policy defined makes every string-fed DOM XSS sink throw.
 	contentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob:; " +
-		"style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'"
+		"style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; " +
+		"require-trusted-types-for 'script'"
 	referrerPolicy = "same-origin"
 )
 
