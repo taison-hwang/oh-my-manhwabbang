@@ -1,13 +1,13 @@
 # 상태판
 
-갱신: 2026-11-22T08:48:39+09:00 (Orchestrator t14x 복구, MW-2 병합 지시, MW-5 합성 대기, C4·L-1 사용자 결정 대기)
+갱신: 2026-11-22T09:42:00+09:00 (MW-2 병합, MW-5 검사·독립 검증 중, C4·L-1 사용자 결정 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | L-1 | L | 없음(worker-3 t10t는 11-21 재부팅으로 끝남, 결정 오면 새로 띄움) | 차단: 03:50 배정의 독립 검증 3회 소진(5f91fdc ISSUES — 400px에서 상한 뒤 상단바와 함께 포기 버튼 숨음·지연 문구 없음, 포커스된 버튼의 Space가 쪽 넘김). 11-19 06:35 Commander에 결정 요청(추천: 새 [배정]으로 Space 수정+터치 재탭 허용을 수용 기준에 명문화). 5f91fdc는 .worktrees/l-1에 그대로(11-22 확인: 미커밋 0, main보다 7커밋 앞·32커밋 뒤) | M-C2 뒤 rebase | verify/L-1-5f91fdc3eb34-3.md, assign/worker-3/L-1.txt |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
-| MW-2 | MW-B | worker-1(t146) | 리뷰: 08:46 [완료], 검사·독립 검증 PASS 45b6fbd, 합성 285 통과·감시 픽셀 113장 일치. 08:48 병합 지시 | MW-1(병합됨) | work-plan 시작 계약 10, [조사 기록](../progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md) |
-| MW-5 | MW-D | worker-2(t147) | 진행: 경로가 바뀌면 열린 오버레이를 닫는다(일반, 독립 검증). 11-22 05:22 배정. 커밋 75d1170(07:08). 08:38 합성 라운드 대기 명령이 메모리 부족으로 강제 종료돼 [차단], 08:40 다시 대기열에 넣으라고 답함(전달함) | 없음(MW-2와 파일 안 겹침) | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
+| MW-2 | MW-B | worker-1(t146) | 완료: main 58b9f5f, 판정 45b6fbd와 patch-id 일치, 검사 PASS. 합성 285 통과·감시 픽셀 113장 일치 | MW-1(병합됨) | work-plan 시작 계약 10, [조사 기록](../progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md) |
+| MW-5 | MW-D | worker-2(t147) | 진행: 경로가 바뀌면 열린 오버레이를 닫는다(일반, 독립 검증). 11-22 05:22 배정. 합성 281 통과·픽셀 일치 보고 후 rebase ec64881, 검사·독립 검증 중 | 없음(MW-2와 파일 안 겹침) | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
 | MW-6(C4) | MW-C | 없음 | 차단: 사용자 승인 대기 — CSP에 require-trusted-types-for 'script' 추가(arch-backend §8.4 변경). 11-22 05:21 상신(추천 A 승인), 05:20 Commander가 사용자에게 물었고 답 없음 | 사용자 결정 | [측정 기록](../progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md) |
 | U-R3c-login | L | 없음(worker-1 t117은 11-21 재부팅으로 끝남) | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 기록 재확인(읽기 전용) | L-1 병합, 사용자 운영 반영 | 사용자 정보 11-12 |
 
