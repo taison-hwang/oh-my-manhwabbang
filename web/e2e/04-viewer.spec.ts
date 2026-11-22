@@ -194,6 +194,40 @@ function stripRun(pages: readonly number[], step: number): number[] {
 }
 
 /**
+ * Resolves once `scroller` has no scroll in flight: at once if two frames pass
+ * without a `scroll` event, otherwise at the `scrollend` that closes the scroll.
+ *
+ * A short recentre is a `behavior:'smooth'` glide (ThumbnailStrip.tsx), and
+ * `shot()`'s `animations: 'disabled'` finishes CSS animations but not a smooth
+ * scroll. Measured on mobile-400 (MW-7): the R→L glide runs ~165 ms, `shot()`
+ * began with 1–18 px of it left, and two rounds photographed it 6 px and 2.5 px
+ * short of where it settles.
+ */
+async function scrollAtRest(scroller: import('@playwright/test').Locator): Promise<void> {
+  await scroller.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        let moved = false
+        const onScroll = (): void => {
+          moved = true
+        }
+        const finish = (): void => {
+          el.removeEventListener('scroll', onScroll)
+          el.removeEventListener('scrollend', finish)
+          resolve()
+        }
+        el.addEventListener('scroll', onScroll)
+        el.addEventListener('scrollend', finish)
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (!moved) finish()
+          })
+        })
+      }),
+  )
+}
+
+/**
  * The one book, read and then resumed. `serial` because 6.7's expectation is
  * whatever 6.6 left in `user.db`, and for no wider reason: 6.6b sits outside
  * this describe on purpose, so a flake here cannot skip it.
@@ -421,6 +455,7 @@ test.describe('6.6/6.7 · one volume, read then resumed', () => {
       'FR-VWR-008: R→L moves the current thumb to the mirrored slot, it does not lose it',
     ).toHaveAttribute('data-page', String(landed))
 
+    await scrollAtRest(strip)
     await shot(page, info, 'step-06-6c-viewer-rtl-spread')
 
     // Restore: reading direction and display mode are per-book server state
