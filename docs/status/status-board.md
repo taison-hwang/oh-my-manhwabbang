@@ -1,16 +1,16 @@
 # 상태판
 
-갱신: 2026-11-23T01:26:00+09:00 (재부팅 뒤 재개: MW-F 실패 확인, MW-7 배정, 사용자 결정 2건 다시 상신)
+갱신: 2026-11-23T01:34:00+09:00 (사용자 결정 2건 A 승인 → L-1·MW-6 배정, MW-7 진행 중)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| L-1 | L | 없음(worker-3 t10t는 11-21 재부팅으로 끝남, 결정 오면 새로 띄움) | 차단: 03:50 배정의 독립 검증 3회 소진(5f91fdc ISSUES — 400px에서 상한 뒤 상단바와 함께 포기 버튼 숨음·지연 문구 없음, 포커스된 버튼의 Space가 쪽 넘김). 11-19 06:35 Commander에 결정 요청(추천: 새 [배정]으로 Space 수정+터치 재탭 허용을 수용 기준에 명문화). 5f91fdc는 .worktrees/l-1에 그대로(11-22 확인: 미커밋 0, main보다 7커밋 앞·32커밋 뒤) | M-C2 뒤 rebase | verify/L-1-5f91fdc3eb34-3.md, assign/worker-3/L-1.txt |
+| L-1 | L | worker-3(t15s) | 진행: 11-23 01:33 새 [배정](검증 횟수 새로 셈). 사용자 결정 11-23 01:30 A — 단일 버튼 설계 유지, 30초 뒤 지연 안내와 '저장 없이 로그아웃'이 상단바 숨김과 무관하게 보이고 1탭, 버튼 포커스의 Space·Enter가 쪽 넘김으로 새지 않음, '계속 기다리기' 없음. `.worktrees/l-1`(work/l-1 5f91fdc)을 main에 rebase한 뒤 수정. 합성 라운드는 MW-7 병합 뒤 | MW-7 병합(합성 라운드만) | handoff orchestrator-drafts/assign-L-1-2026-11-23.txt, verify/L-1-5f91fdc3eb34-3.md |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | MW-2 | MW-B | worker-1(t146) | 완료: main 58b9f5f, 판정 45b6fbd와 patch-id 일치, 검사 PASS. 합성 285 통과·감시 픽셀 113장 일치 | MW-1(병합됨) | work-plan 시작 계약 10, [조사 기록](../progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md) |
 | MW-5 | MW-D | worker-2(t147, 11-22 재부팅으로 끝남) | 병합됨 main 16f4a74(판정 cbb0288과 patch-id 일치, 검사 PASS 2106초, 11-22 14:07 [병합완료]) | 없음 | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
 | MW-F | MW-E | worker-1(t146, 11-22 재부팅으로 끝남) | 닫음(실패 확인): main aee5e7d 합성 라운드 2회 모두 끝 코드 2 — Playwright 289 통과·19 건너뜀·0 실패, 픽셀 기준선 step-06-6c-viewer-rtl-spread-mobile-400 한 장이 회차마다 다른 해시. 11-22 16:23 [차단], 재부팅으로 미처리 → MW-7로 이어감 | MW-2, MW-5 | handoff evidence/mw-f-*.log·png |
 | MW-7 | MW-E | worker-1(t15h) | 진행: 6c 모바일 썸네일 띠 촬영 시점 비결정의 원인 확인·수정(일반, 독립 검증), 고친 SHA에서 합성 라운드 PASS까지. 11-23 01:23 배정, `.worktrees/mw-7` | MW-F 결과 | work-plan 시작 계약 10 MW-E, handoff orchestrator-drafts/assign-MW-7.txt |
-| MW-6(C4) | MW-C | 없음 | 차단: 사용자 승인 대기 — CSP에 require-trusted-types-for 'script' 추가(arch-backend §8.4 변경). 11-22 05:21 상신(추천 A 승인), 05:20 Commander가 사용자에게 물었고 답 없음 | 사용자 결정 | [측정 기록](../progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md) |
+| MW-6 | MW-C | worker-2(t15r) | 진행: 11-23 01:33 배정(일반, 독립 검증). 사용자 결정 11-23 01:30 A — CSP에 `require-trusted-types-for 'script'` 추가와 arch-backend §8.4 변경 승인. `.worktrees/mw-6`. 합성·oidc 라운드는 MW-7 병합 뒤 | MW-7 병합(합성 라운드만) | handoff orchestrator-drafts/assign-MW-6.txt, [측정 기록](../progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md) |
 | U-R3c-login | L | 없음(worker-1 t117은 11-21 재부팅으로 끝남) | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 기록 재확인(읽기 전용) | L-1 병합, 사용자 운영 반영 | 사용자 정보 11-12 |
 
 ## 대기
@@ -18,8 +18,8 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | MW-7 | 세션 worker-1(t15h)의 [완료] | 11-23 01:23 | [완료] MW-7(검사 PASS·독립 검증 PASS) | 11-23 07:30 (예측 4h: 조사·수정 1.5h + 합성 라운드 1회 약 1h(MW-F 실측 74분·58분) + 관문 검사 약 35분(실측 1621~2106초)·독립 검증 약 33분(실측 1909~1976초), 1.5배) | hc read t15h와 herdr-queue list로 진행 확인 뒤 연장 |
-| MW-6(C4) | 사용자 결정(Commander t15f, 11-23 01:25 다시 상신): CSP·arch-backend §8.4 변경 승인 | 11-22 05:21 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: MW-7, 계약 10 최종 검증·정산. 끝나면 Commander에 다시 알림) | 승인이면 MW-6 배정, 아니면 미적용으로 닫음 |
-| L-1 | 사용자 결정(Commander t15f, 11-23 01:25 다시 상신. 첫 요청 11-19 06:35): 30초 넘는 저장 지연의 처리 설계와 새 검증 회차 | 11-19 06:35 | 사용자 답 | 만료 없음(결정 없이 할 수 있는 일: 없음 — rebase는 새 [배정]의 첫 단계로 둔다, decisions.tsv 11-23. `.worktrees/l-1` 5f91fdc 보존) | 결정 오면 worker-3을 띄워 새 [배정] |
+| MW-6 | 세션 worker-2(t15r)의 [진행](MW-7 병합 대기) 또는 [완료] | 11-23 01:33 | [완료] MW-6(검사 PASS·독립 검증 PASS) | 11-23 09:30 (예측 5h: 구현·헤더 확인 1h, MW-7 병합까지 기다림(MW-7 예측 4h), 합성·oidc 라운드 1.5h, 관문·검증 1.2h — 일부 겹침. 1.5배) | hc read t15r와 herdr-queue list로 진행 확인 뒤 연장 |
+| L-1 | 세션 worker-3(t15s)의 [진행](MW-7 병합 대기) 또는 [완료] | 11-23 01:33 | [완료] L-1(검사 PASS·독립 검증 PASS) | 11-23 10:30 (예측 6h: rebase·수정 2h, oidc 라운드 0.5h, MW-7 병합 뒤 합성 라운드 1h, 관문·검증 1.2h, 검증 재회차 여유. 지난 L-1 회차는 회당 약 1h) | hc read t15s와 herdr-queue list로 진행 확인 뒤 연장 |
 
 ## 미확정 사항
 

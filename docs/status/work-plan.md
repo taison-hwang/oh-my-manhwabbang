@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-23T01:26:00+09:00 (Orchestrator t15g, 재부팅 뒤 재개: MW-2·MW-5 병합 확인, MW-E 추가)
+갱신: 2026-11-23T01:34:00+09:00 (Orchestrator t15g, 사용자 결정 2건 A 승인 → MW-6·L-1 배정)
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
@@ -23,6 +23,7 @@
   - MW-D(구현, 계약 유지): MW-5 = 경로가 바뀌면 열린 오버레이를 닫는다 — 일반, 독립 검증, worker-2(MW-3 [완료]를 받아들인 뒤 이어서), `.worktrees/mw-5`. 바꿀 파일: `web/src/store/ui.ts`, 경로 구독 컴포넌트 하나, 테스트, e2e spec 하나. work/l-1 파일(App.tsx 등)과 MW-2 파일은 건드리지 않는다. 수용 기준 6개는 handoff `assign/worker-2/MW-5.txt`(뒤로 가기 뒤 오버레이 0개, 인증 흐름 오버레이 유지, 같은 화면 안 주소 변화에는 유지, 앞으로 가기에서 안 열림, 화면 변화 없음, 범위). MW-2와 파일이 겹치지 않아 의존 없음.
   - MW-B·MW-D 결과(11-22): MW-2 병합 main 58b9f5f(판정 45b6fbd PASS, 검사 PASS), MW-5 병합 main 16f4a74(판정 cbb0288 PASS, 검사 PASS).
   - MW-E(최종 검증, 완료 조건 3): MW-F = main aee5e7d 합성 라운드 확인(검증만) — 2회 모두 픽셀 기준선 한 장(step-06-6c-viewer-rtl-spread-mobile-400)이 회차마다 다른 해시로 실패(11-22 16:23 [차단]). MW-7 = 그 비결정의 원인 확인·수정 — 일반, 독립 검증, worker-1(11-23 새로 띄움 t15h), `.worktrees/mw-7`. 바꿀 파일: `web/e2e/04-viewer.spec.ts`·`web/e2e/shelf.ts`, 제품 결함일 때만 `web/src/features/viewer/ThumbnailStrip.tsx`와 테스트, `docs/progress` 기록 한 파일. 기준선 파일(`docs/pixel-baseline`)은 바꾸지 않는다. 수용 기준 5개는 handoff `assign/worker-1/MW-7.txt`(재현과 원인 판정, 고정 대기 없는 수정, 연속 10회 기준 일치, 고친 SHA에서 `make e2e-synthetic` 끝 코드 0, 범위). MW-7의 합성 라운드 PASS를 완료 조건 3의 근거로 쓴다. 의존: MW-F 결과. 진행 중인 다른 작업과 파일 겹침 없음.
+  - MW-C 승인(11-23 01:30 사용자 결정 A): MW-6 = CSP 끝에 `; require-trusted-types-for 'script'` — 일반, 독립 검증, worker-2(새로 띄움 t15r), `.worktrees/mw-6`. 바꿀 파일: `internal/httpapi/middleware.go`, `api_test.go`(필요하면 `security_test.go`), `docs/arch-backend.md` §8.4 한 문장. 수용 기준 6개는 handoff `assign/worker-2/MW-6.txt`(헤더 문자열, 실바이너리 헤더, 양성 대조, MW-7 병합 뒤 합성·oidc 라운드, 문서 일치, 범위). 의존: 합성 라운드만 MW-7 병합 뒤. 병합 순서 MW-7 → MW-6. MW-6의 합성 라운드(main 끝 + MW-6)를 완료 조건 3의 최종 근거로 쓴다.
   - 미적용 항목과 사유는 조사 기록의 "적용하지 않을 항목" 표에 있다.
 
 ## 시작 계약 9 (이미지 표시 보정 제안 보관, 2026-11-22)
@@ -62,6 +63,7 @@
 - 허용 범위: U-R3c 읽기 전용(운영 변경 금지), H-1 승인된 4건만, M-C 문서만(구현은 스펙 승인 뒤). 금지: 운영 서버·cloudflared·uni-auth 쓰기, 강제 push, 승인 밖 삭제.
 - 탈출 조건: 공개 검증에서 데이터 노출·우회 발견 → [차단](운영 조치는 사용자). 정리 대상이 확인 조건과 다름 → 그 건만 보류·보고.
 - 묶음: U-R3c(worker-1 t9y) / H-1 → M-C1 스펙(worker-2 t9z, 이어서). 서로 파일 겹침 없음.
+- L-1 재배정(11-23 01:33, 사용자 결정 11-23 01:30 A: 단일 버튼 설계 유지): worker-3(새로 띄움 t15s), `.worktrees/l-1`을 main에 rebase한 뒤 두 지적(상단바 숨김과 무관한 지연 안내·버튼 1탭, 버튼 포커스의 Space·Enter)을 고친다. 수용 기준 9개는 handoff `assign/worker-3/L-1.txt`. MW-7·MW-6과 파일 겹침 없음(배정문 금지 목록으로 나눔). 합성 라운드만 MW-7 병합 뒤. 병합 순서는 MW-7 → MW-6 → L-1. 그 뒤 U-R3c-login(사용자 운영 반영 뒤).
 
 ## 시작 계약 (E-74 계정 기능, 2026-11-09)
 
