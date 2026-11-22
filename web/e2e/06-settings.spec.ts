@@ -31,8 +31,34 @@ import {
   waitForPage,
 } from './shelf'
 
+const MW5_TITLE = 'MW-5 · back and forward close every open overlay and never reopen one'
+
+// The MW-5 case only opens and navigates, so it must leave the reader's settings
+// exactly as it found them — the reset below would otherwise write `theme:
+// system` over whatever the previous test left, and the pixel baseline of every
+// later spec reads that. Saved before the reset (hooks run in declaration order)
+// and written back after the case.
+let savedForMw5: Record<string, unknown> | null = null
+
+test.beforeEach(async ({ page }, info) => {
+  if (info.title !== MW5_TITLE) return
+  const response = await page.request.get('/api/settings')
+  expect(response.ok(), 'GET /api/settings').toBe(true)
+  const settings = (await response.json()) as Record<string, unknown>
+  // `server.*` is read-only: PUT refuses the whole body if it is sent back.
+  savedForMw5 = Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'server'))
+})
+
 test.beforeEach(async ({ page }) => {
   await resetLibraryState(page)
+})
+
+test.afterEach(async ({ page }, info) => {
+  if (info.title !== MW5_TITLE || savedForMw5 === null) return
+  const saved = savedForMw5
+  savedForMw5 = null
+  const response = await page.request.put('/api/settings', { data: saved })
+  expect(response.ok(), 'PUT /api/settings restores what the MW-5 case found').toBe(true)
 })
 
 test('6.10 · cache, theme, read-only roots and the scan log', async ({ page }, info) => {
@@ -471,7 +497,7 @@ test('E-68 · 읽기 기록 — export saves the history, and a merge of it back
 
 // MW-5 (modern-web-guidance platform-controls-dismiss-dialog): the browser's back
 // button left the dialog or drawer open over the screen it went back to.
-test('MW-5 · back and forward close every open overlay and never reopen one', async ({ page }) => {
+test(MW5_TITLE, async ({ page }) => {
   const mobile = (page.viewportSize()?.width ?? 0) < 768
   const drawer = page.getByRole('dialog', { name: '라이브러리 탐색' })
   const settings = page.getByRole('dialog', { name: '설정' })
