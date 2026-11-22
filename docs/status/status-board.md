@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-11-23T04:27:06+09:00 (MW-7 [완료] 받아들임, 병합 지시)
+갱신: 2026-11-23T04:27:55+09:00 (MW-7 병합됨, MW-6·L-1 합성 라운드 단계로)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -9,7 +9,7 @@
 | MW-2 | MW-B | worker-1(t146) | 완료: main 58b9f5f, 판정 45b6fbd와 patch-id 일치, 검사 PASS. 합성 285 통과·감시 픽셀 113장 일치 | MW-1(병합됨) | work-plan 시작 계약 10, [조사 기록](../progress/2026-11-22T02-17-13+0900--modern-web-guidance-audit.md) |
 | MW-5 | MW-D | worker-2(t147, 11-22 재부팅으로 끝남) | 병합됨 main 16f4a74(판정 cbb0288과 patch-id 일치, 검사 PASS 2106초, 11-22 14:07 [병합완료]) | 없음 | work-plan 시작 계약 10 MW-D, [근거](../progress/2026-11-22T05-14-24+0900--native-dialog-evidence.md) |
 | MW-F | MW-E | worker-1(t146, 11-22 재부팅으로 끝남) | 닫음(실패 확인): main aee5e7d 합성 라운드 2회 모두 끝 코드 2 — Playwright 289 통과·19 건너뜀·0 실패, 픽셀 기준선 step-06-6c-viewer-rtl-spread-mobile-400 한 장이 회차마다 다른 해시. 11-22 16:23 [차단], 재부팅으로 미처리 → MW-7로 이어감 | MW-2, MW-5 | handoff evidence/mw-f-*.log·png |
-| MW-7 | MW-E | worker-1(t15h) | 병합 중: [완료] cef818f 받아들임(검사 PASS, 독립 검증 PASS, 합성 라운드 E2E PASSED 289 통과·감시 113/113). 원인은 테스트 결함 — R→L 전환의 smooth 재중앙(약 165ms) 도중에 촬영. 촬영 전 scroll/scrollend 관찰을 넣음(고정 대기 없음). 11-23 04:3x [병합] 지시 | MW-F 결과 | verify/MW-7-cef818fb09c9-1.md, [기록](../progress/2026-11-23T01-56-41+0900--mw7-6c-strip-shot-race.md)(병합 뒤 main에 있음), handoff evidence/mw-7-e2e-synthetic.log |
+| MW-7 | MW-E | worker-1(t15h) | 병합됨 main cef818f(판정 SHA 그대로 ff, 검사 PASS, 독립 검증 PASS 1회차, 합성 라운드 E2E PASSED 289 통과·감시 113/113). 원인은 테스트 결함 — R→L 전환의 smooth 재중앙 도중 촬영. 11-23 04:27 [병합완료] | MW-F 결과 | verify/MW-7-cef818fb09c9-1.md, [기록](../progress/2026-11-23T01-56-41+0900--mw7-6c-strip-shot-race.md), handoff evidence/mw-7-e2e-synthetic.log |
 | MW-6 | MW-C | worker-2(t15r) | 진행: 11-23 01:33 배정(일반, 독립 검증). 사용자 결정 11-23 01:30 A — CSP에 `require-trusted-types-for 'script'` 추가와 arch-backend §8.4 변경 승인. `.worktrees/mw-6`. 합성·oidc 라운드는 MW-7 병합 뒤 | MW-7 병합(합성 라운드만) | handoff orchestrator-drafts/assign-MW-6.txt, [측정 기록](../progress/2026-11-22T05-14-23+0900--trusted-types-report-only-measure.md) |
 | U-R3c-login | L | 없음(worker-1 t117은 11-21 재부팅으로 끝남) | 예약: L-1 병합·사용자 재빌드·재시작 뒤 운영 로그인 기록 재확인(읽기 전용) | L-1 병합, 사용자 운영 반영 | 사용자 정보 11-12 |
 
@@ -17,9 +17,8 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| MW-7 | 세션 worker-1(t15h)의 [병합완료] | 11-23 04:3x | [병합완료] MW-7 | 11-23 06:00 (예측 1h 이내: 상태판 커밋 위로 올려 병합, 영향 검사 설정이 없어 병합 SHA의 전체 검사 약 25~35분 + 대기열. 1.5배) | hc read t15h와 herdr-queue list로 진행 확인 뒤 연장 |
-| MW-6 | 세션 worker-2(t15r)의 [진행](MW-7 병합 대기) 또는 [완료] | 11-23 01:33 | [완료] MW-6(검사 PASS·독립 검증 PASS) | 11-23 09:30 (예측 5h: 구현·헤더 확인 1h, MW-7 병합까지 기다림(MW-7 예측 4h), 합성·oidc 라운드 1.5h, 관문·검증 1.2h — 일부 겹침. 1.5배) | hc read t15r와 herdr-queue list로 진행 확인 뒤 연장 |
-| L-1 | 세션 worker-3(t15s)의 [진행](MW-7 병합 대기) 또는 [완료] | 11-23 01:33 | [완료] L-1(검사 PASS·독립 검증 PASS) | 11-23 10:30 (예측 6h: rebase·수정 2h, oidc 라운드 0.5h, MW-7 병합 뒤 합성 라운드 1h, 관문·검증 1.2h, 검증 재회차 여유. 지난 L-1 회차는 회당 약 1h) | hc read t15s와 herdr-queue list로 진행 확인 뒤 연장 |
+| MW-6 | 세션 worker-2(t15r)의 [완료] | 11-23 04:3x('MW-7 병합됨' 전달) | [완료] MW-6(검사 PASS·독립 검증 PASS) | 11-23 09:30 (예측 3.3h: 합성 라운드 약 25분 + oidc 라운드 약 10분 + 관문 검사 약 25~35분 + 독립 검증 약 30분, 대기열에 다른 프로젝트 줄이 늘 5건 안팎이라 줄마다 30분 넘게 기다림(11-23 실측). 1.5배) | hc read t15r와 herdr-queue list로 진행 확인, 임계 경로면 급함 표시 |
+| L-1 | 세션 worker-3(t15s)의 [완료] | 11-23 04:3x('MW-7 병합됨' 전달) | [완료] L-1(검사 PASS·독립 검증 PASS) | 11-23 10:30 (예측 4h: 합성 라운드 약 25분 + 관문 검사·독립 검증 각 30분 안팎 + 대기열 대기, 검증 재회차 여유. 1.5배) | hc read t15s와 herdr-queue list로 진행 확인 뒤 연장 |
 
 ## 미확정 사항
 
