@@ -1,11 +1,11 @@
 # 상태판
 
-갱신: 2026-11-26T10:01:52+09:00 (CF-1: 기존 인증된 접근 없음 확인 → 사용자 대시보드 조작 대기. L-2 진행 중)
+갱신: 2026-11-26T11:10:38+09:00 (L-2 독립 검증 1회째 ISSUES → queries.ts를 담당에 넣어 다시 배정. CF-1 사용자 조작 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
-| L-2 | L(계약 7 후속) | worker-3(t15s) | 배정(11-26 09:5x). 서재 사이드바 로그아웃에 진행률 쓰기 대기(뷰어 계약 재사용). 일반·독립 검증, `.worktrees/l-2` | 없음(L-1 병합됨) | handoff assign/worker-3/L-2.txt, 사본 orchestrator-drafts/assign-L-2-2026-11-26.txt |
+| L-2 | L(계약 7 후속) | worker-3(t15s) | 다시 배정(11-26 11:1x, 판정 7687b82 ISSUES: 재스캔 등 다른 mutation도 기다림 → queries.ts에 mutationKey, 기준 11·12 추가). 첫 배정 09:5x. 서재 사이드바 로그아웃에 진행률 쓰기 대기(뷰어 계약 재사용). 일반·독립 검증, `.worktrees/l-2` | 없음(L-1 병합됨) | handoff assign/worker-3/L-2.txt, 사본 orchestrator-drafts/assign-L-2-2026-11-26.txt |
 | CF-1 | 운영 환경 | worker-2(t15r) | [차단](11-26 09:59): 이 기계의 자격 증명(~/.cloudflared/cert.pem 터널 토큰)은 Web Analytics 설정에 403. 바꾼 것 없음(쓰기 요청 0건). 변경 전 상태와 문서 확인은 끝남. 사용자 조작(대시보드 제외 규칙) 또는 API 토큰 대기 | 사용자 | handoff evidence/cf-1/(1a·1b-before·1c-csp-before·1d-before·2-docs·3-access) |
 
 ## 대기
