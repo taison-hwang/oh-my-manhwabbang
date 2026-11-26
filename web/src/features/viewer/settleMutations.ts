@@ -25,12 +25,10 @@ export async function settleMutations(
 
 /**
  * The page writes alone, for a caller with none of its own left to send: what
- * a logout from the library would cut off. With none in flight it answers at
- * once, so a logout with nothing to save posts on the click.
+ * a logout from the library would cut off. `null` when none is in flight, so
+ * that logout is the click's own POST.
  */
-export function settleWrites(client: QueryClient, limitMs = SETTLE_LIMIT_MS): Promise<Settled> {
+export function settleWrites(client: QueryClient, limitMs = SETTLE_LIMIT_MS): Promise<Settled> | null {
   const pageWrites: MutationFilters = { mutationKey: SAVE_PROGRESS_MUTATION_KEY }
-  return client.isMutating(pageWrites) === 0
-    ? Promise.resolve('settled')
-    : settleMutations(client, limitMs, pageWrites)
+  return client.isMutating(pageWrites) === 0 ? null : settleMutations(client, limitMs, pageWrites)
 }

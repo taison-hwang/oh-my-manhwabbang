@@ -14,6 +14,26 @@ afterEach(() => {
   resetBasePath()
 })
 
+/** Whether each form submit that reached the document had been held back by the component. */
+function submitsPrevented(): boolean[] {
+  const seen: boolean[] = []
+  const record = (event: Event): void => {
+    seen.push(event.defaultPrevented)
+    event.preventDefault()
+  }
+  document.addEventListener('submit', record)
+  afterCleanup.push(() => {
+    document.removeEventListener('submit', record)
+  })
+  return seen
+}
+const afterCleanup: (() => void)[] = []
+afterEach(() => {
+  afterCleanup.splice(0).forEach((undo) => {
+    undo()
+  })
+})
+
 describe('SidebarLogout', () => {
   it('is a top-level urlencoded POST to the local logout', () => {
     setBasePath('/reader')
@@ -33,6 +53,16 @@ describe('SidebarLogout', () => {
     type Result = 'settled' | 'timeout'
     const open = () => vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
     const never = () => new Promise<Result>(() => undefined)
+
+    it('with nothing to wait for (null) leaves the click to the form POST and keeps its label', () => {
+      const beforeSubmit = vi.fn(() => null)
+      render(<SidebarLogout rail={false} beforeSubmit={beforeSubmit} />)
+      const prevented = submitsPrevented()
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(beforeSubmit).toHaveBeenCalledOnce()
+      expect(prevented).toEqual([false])
+      expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+    })
 
     it('posts at once when nothing is in flight', async () => {
       const submit = open()
@@ -114,42 +144,23 @@ describe('SidebarLogout', () => {
         </QueryClientProvider>,
       )
 
-    it('posts on the click with no write in flight, no timer in between', async () => {
-      vi.useFakeTimers()
-      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-      try {
-        inShell(new QueryClient())
-        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-        await act(async () => {
-          await Promise.resolve()
-        })
-        expect(submit).toHaveBeenCalledOnce()
-      } finally {
-        submit.mockRestore()
-        vi.useRealTimers()
-      }
-    })
-
-    it('posts on the click with only a rescan in flight: it waits for page writes, nothing else', async () => {
-      vi.useFakeTimers()
-      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-      try {
-        const client = new QueryClient()
+    it.each([
+      ['nothing in flight', false],
+      ['only a rescan in flight: it waits for page writes, nothing else', true],
+    ] as const)('leaves the click to the form POST with %s, and never says 저장 중…', (_, rescan) => {
+      const client = new QueryClient()
+      if (rescan) {
         void client
           .getMutationCache()
           .build(client, { mutationFn: () => new Promise<void>(() => undefined) })
           .execute(undefined)
-        inShell(client)
-        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-        await act(async () => {
-          await Promise.resolve()
-        })
-        expect(submit).toHaveBeenCalledOnce()
-        expect(client.isMutating(), 'the rescan is still in flight').toBe(1)
-      } finally {
-        submit.mockRestore()
-        vi.useRealTimers()
       }
+      inShell(client)
+      const prevented = submitsPrevented()
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(prevented, 'one submit, not held back').toEqual([false])
+      expect(screen.queryByRole('button', { name: '저장 중…' })).toBeNull()
+      expect(screen.getByRole('button', { name: '로그아웃' })).not.toHaveAttribute('aria-disabled', 'true')
     })
 
     it.each(['lands', 'fails'] as const)('waits for the write left in flight, and posts once when it %s', async (end) => {

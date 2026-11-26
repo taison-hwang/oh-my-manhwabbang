@@ -901,6 +901,28 @@ test.describe('E-74 oidc mode', () => {
       if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') logoutPosts += 1
     })
     await startHeldRescan(page, context, cloverSid)
+    // Every label the button shows from before the click to the logout page,
+    // reported from inside the library: a 저장 중… lasting only until the POST
+    // is answered is still on screen for that long.
+    const labels = new Set<string>()
+    page.on('console', (m) => {
+      const label = /^logout-label:(.*)$/.exec(m.text())?.[1]
+      if (label !== undefined) labels.add(label)
+    })
+    await page.evaluate(() => {
+      const report = (): void => {
+        for (const b of document.querySelectorAll('nav[aria-label="라이브러리 탐색"] form button')) {
+          console.log(`logout-label:${b.getAttribute('aria-label') ?? ''}`)
+        }
+      }
+      new MutationObserver(report).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['aria-label'],
+      })
+      report()
+    })
     const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
     await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
     const outcome = await page
@@ -908,12 +930,10 @@ test.describe('E-74 oidc mode', () => {
       .waitFor({ timeout: 5_000 })
       .then(() => 'logged out')
       .catch(() => 'still on the shell')
-    const saving = await page.getByRole('button', { name: '저장 중…' }).count()
-    expect({ outcome, logoutPosts, saving }, 'one click posts with the rescan still held').toEqual({
-      outcome: 'logged out',
-      logoutPosts: 1,
-      saving: 0,
-    })
+    expect(
+      { labels: [...labels], outcome, logoutPosts },
+      'one click posts with the rescan still held, and nothing says 저장 중…',
+    ).toEqual({ labels: ['로그아웃'], outcome: 'logged out', logoutPosts: 1 })
     await context.close()
   })
 

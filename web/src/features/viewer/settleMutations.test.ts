@@ -69,10 +69,8 @@ describe('settleWrites', () => {
   const otherWrite = (client: QueryClient) =>
     void client.getMutationCache().build(client, { mutationFn: () => new Promise<void>(() => undefined) }).execute(undefined)
 
-  it('answers settled at once with no page write in flight, without waiting a tick', async () => {
-    vi.useFakeTimers()
-    const client = new QueryClient()
-    await expect(settleWrites(client)).resolves.toBe('settled')
+  it('answers null with no page write in flight: nothing to wait for', () => {
+    expect(settleWrites(new QueryClient())).toBeNull()
   })
 
   it('does not wait for a mutation that is not a page write, such as a rescan', async () => {
@@ -81,7 +79,7 @@ describe('settleWrites', () => {
     otherWrite(client)
     await vi.advanceTimersByTimeAsync(0)
     expect(client.isMutating()).toBe(1)
-    await expect(settleWrites(client)).resolves.toBe('settled')
+    expect(settleWrites(client)).toBeNull()
   })
 
   it('waits for a page write in flight, says timeout past the limit, and settles when it lands with another still pending', async () => {
@@ -90,12 +88,13 @@ describe('settleWrites', () => {
     otherWrite(client)
     const write = pageWrite(client)
     let result: string | null = null
-    void settleWrites(client).then((r) => (result = r))
+    void settleWrites(client)?.then((r) => (result = r))
     await vi.advanceTimersByTimeAsync(1000)
     expect(result, 'still waiting').toBeNull()
     await vi.advanceTimersByTimeAsync(29_100)
     expect(result).toBe('timeout')
-    void settleWrites(client).then((r) => (result = r))
+    void settleWrites(client)?.then((r) => (result = r))
+    expect(settleWrites(client), 'still a page write to wait for').not.toBeNull()
     write.land()
     await write.done
     await vi.advanceTimersByTimeAsync(100)

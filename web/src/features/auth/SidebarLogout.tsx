@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'rea
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
-import { settleWrites } from '../viewer/settleMutations'
+import { settleWrites, type Settled } from '../viewer/settleMutations'
 
 type Phase = 'idle' | 'saving' | 'stalled'
 
@@ -34,19 +34,19 @@ export function SidebarLogout({
   beforeSubmit,
 }: {
   rail: boolean
-  beforeSubmit?: () => Promise<'settled' | 'timeout'>
+  /** `null`: nothing to wait for, and the click is the POST as it is without one. */
+  beforeSubmit?: () => Promise<Settled> | null
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const formRef = useRef<HTMLFormElement>(null)
   const leaving = useRef(false)
 
-  const settleThenSubmit = async (): Promise<void> => {
-    if (beforeSubmit === undefined) return
+  const settleThenSubmit = async (wait: Promise<Settled>): Promise<void> => {
     setPhase('saving')
-    let result = await beforeSubmit()
+    let result = await wait
     while (result === 'timeout' && !leaving.current) {
       setPhase('stalled')
-      result = await beforeSubmit()
+      result = (await beforeSubmit?.()) ?? 'settled'
     }
     if (!leaving.current) formRef.current?.submit()
   }
@@ -57,8 +57,14 @@ export function SidebarLogout({
       leaving.current = true
       return
     }
+    if (phase === 'saving') {
+      event.preventDefault()
+      return
+    }
+    const wait = beforeSubmit()
+    if (wait === null) return
     event.preventDefault()
-    if (phase === 'idle') void settleThenSubmit()
+    void settleThenSubmit(wait)
   }
 
   const keepKey = (event: KeyboardEvent<HTMLButtonElement>): void => {
