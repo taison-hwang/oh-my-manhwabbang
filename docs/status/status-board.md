@@ -1,19 +1,19 @@
 # 상태판
 
-갱신: 2026-11-26T09:58:35+09:00 (L-2·CF-1 진행 중. OPS-2 운영 반영은 Commander 정리(11-26 09:57)에 따라 L-2 병합 뒤 진행)
+갱신: 2026-11-26T10:00:01+09:00 (CF-1 [차단]: 이 기계에 Cloudflare 권한 없음 → 사용자 조작 대기. L-2 진행 중)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | L-2 | L(계약 7 후속) | worker-3(t15s) | 배정(11-26 09:5x). 서재 사이드바 로그아웃에 진행률 쓰기 대기(뷰어 계약 재사용). 일반·독립 검증, `.worktrees/l-2` | 없음(L-1 병합됨) | handoff assign/worker-3/L-2.txt, 사본 orchestrator-drafts/assign-L-2-2026-11-26.txt |
-| CF-1 | 운영 환경 | worker-2(t15r) | 배정(11-26 09:5x). Cloudflare에서 books의 Web Analytics 자동 삽입만 끄기. 일반, 코드 변경 없음(독립 검증 없음), 기록만 `.worktrees/cf-1`. 접근 없으면 [차단]으로 필요한 접근 보고 | 없음 | handoff assign/worker-2/CF-1.txt, 사본 orchestrator-drafts/assign-CF-1-2026-11-26.txt |
+| CF-1 | 운영 환경 | worker-2(t15r) | [차단](11-26 09:59): 이 기계의 자격 증명(~/.cloudflared/cert.pem 터널 토큰)은 Web Analytics 설정에 403. 바꾼 것 없음(쓰기 요청 0건). 변경 전 상태와 문서 확인은 끝남. 사용자 조작(대시보드 제외 규칙) 또는 API 토큰 대기 | 사용자 | handoff evidence/cf-1/(1a·1b-before·1c-csp-before·1d-before·2-docs·3-access) |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | L-2 | 세션: worker-3(t15s) [완료] | 11-26 09:5x | [완료] L-2(검사 PASS + 독립 검증 PASS) | 11-26 16:00 (예측 4h: 구현 2h + oidc 라운드 + 합성 라운드 24분 + 검사 25분 + 독립 검증 16~52분, 11-23 실측) | hc read t15s와 herdr-queue list로 진행 확인 뒤 다시 예측 |
-| CF-1 | 세션: worker-2(t15r) [완료] 또는 [차단] | 11-26 09:5x | [완료] CF-1 또는 접근 없음 [차단] | 11-26 12:30 (예측 1.5h: 확인·문서 45분 + 전파 15분 + 검사 25분) | hc read t15r로 진행 확인 뒤 다시 예측 |
+| CF-1 | 사용자 조작: Cloudflare 대시보드 > Web Analytics > betterax.net > Manage site > Advanced options > Add rule(제외, Hostname books.betterax.net, Path *) — 또는 Account Settings Read·Write 권한의 API 토큰을 넘김 | 11-26 10:0x | 사용자가 했다고 알림(또는 토큰) | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음(변경 전 상태 기록은 끝남) | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다 |
 | OPS-2(미배정) | 병합: L-2 [병합완료]. 승인 근거는 Commander 정리(11-26 09:57): 사용자 원문은 11-23 "운영반영해줘요"와 11-26 "진행해주세요"이고 재시작을 따로 말한 문장은 없다. "이 운영 반영에 한해"는 사용자 말이 아니라 Commander가 붙였던 제한이며 철회됨. Commander가 연속 지시의 후속 실행으로 판단하고 다시 묻지 말라고 함 | 11-26 09:58 | L-2 [병합완료]와 main 전체 검사 PASS | L-2 만료(16:00)를 따른다 | OPS-1과 같은 대상·절차로 worker-3에 배정(대상 재확인, build.sh, start.sh --restart 1회, revision·공개 응답·로그·사이드바 로그아웃 확인, 기록) |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
