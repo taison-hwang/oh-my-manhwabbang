@@ -1,13 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resetBasePath, setBasePath } from '../../api/urls'
 import { settleMutations } from '../viewer/settleMutations'
 import { useViewerKeys } from '../viewer/useViewerKeys'
-import { SidebarLogout } from './SidebarLogout'
+import { ShellLogout, SidebarLogout } from './SidebarLogout'
 
 afterEach(() => {
   resetBasePath()
@@ -101,6 +101,94 @@ describe('SidebarLogout', () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(submit, 'the programmatic submit is not used for the click').not.toHaveBeenCalled()
       submit.mockRestore()
+    })
+  })
+
+
+  describe('in the shell (ShellLogout)', () => {
+    const inShell = (client: QueryClient) =>
+      render(
+        <QueryClientProvider client={client}>
+          <ShellLogout rail={false} />
+        </QueryClientProvider>,
+      )
+
+    it('posts on the click with no write in flight, no timer in between', async () => {
+      vi.useFakeTimers()
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+      try {
+        inShell(new QueryClient())
+        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(submit).toHaveBeenCalledOnce()
+      } finally {
+        submit.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['lands', 'fails'] as const)('waits for the write left in flight, and posts once when it %s', async (end) => {
+      vi.useFakeTimers()
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+      try {
+        const client = new QueryClient()
+        let finish: () => void = () => undefined
+        const write = client
+          .getMutationCache()
+          .build(client, {
+            mutationFn: () =>
+              new Promise<void>((resolve, reject) => (finish = end === 'lands' ? resolve : () => { reject(new Error('500')); })),
+          })
+          .execute(undefined)
+          .catch(() => undefined)
+        inShell(client)
+        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_000)
+        })
+        expect(screen.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+        expect(submit, 'nothing posted while the write is in flight').not.toHaveBeenCalled()
+        finish()
+        await write
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100)
+        })
+        expect(submit).toHaveBeenCalledOnce()
+      } finally {
+        submit.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it('posts nothing when it unmounts while waiting, as the viewer’s does', async () => {
+      vi.useFakeTimers()
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+      try {
+        const client = new QueryClient()
+        let land: () => void = () => undefined
+        const write = client
+          .getMutationCache()
+          .build(client, { mutationFn: () => new Promise<void>((resolve) => (land = resolve)) })
+          .execute(undefined)
+        const view = inShell(client)
+        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1_000)
+        })
+        expect(screen.getByRole('button', { name: '저장 중…' })).toBeInTheDocument()
+        view.unmount()
+        land()
+        await write
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(31_000)
+        })
+        expect(submit).not.toHaveBeenCalled()
+      } finally {
+        submit.mockRestore()
+        vi.useRealTimers()
+      }
     })
   })
 

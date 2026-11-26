@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { settleMutations } from './settleMutations'
+import { settleMutations, settleWrites } from './settleMutations'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -50,5 +50,34 @@ describe('settleMutations', () => {
     const done = settleMutations(client, 1000)
     await vi.advanceTimersByTimeAsync(1100)
     await expect(done).resolves.toBe('timeout')
+  })
+})
+
+describe('settleWrites', () => {
+  it('answers settled at once with no write in flight, without waiting a tick', async () => {
+    vi.useFakeTimers()
+    const client = new QueryClient()
+    await expect(settleWrites(client)).resolves.toBe('settled')
+  })
+
+  it('waits for a write in flight like settleMutations, and says timeout past the limit', async () => {
+    vi.useFakeTimers()
+    const client = new QueryClient()
+    let land: () => void = () => undefined
+    const write = client
+      .getMutationCache()
+      .build(client, { mutationFn: () => new Promise<void>((resolve) => (land = resolve)) })
+      .execute(undefined)
+    let result: string | null = null
+    void settleWrites(client).then((r) => (result = r))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(result, 'still waiting').toBeNull()
+    await vi.advanceTimersByTimeAsync(29_100)
+    expect(result).toBe('timeout')
+    void settleWrites(client).then((r) => (result = r))
+    land()
+    await write
+    await vi.advanceTimersByTimeAsync(100)
+    expect(result).toBe('settled')
   })
 })

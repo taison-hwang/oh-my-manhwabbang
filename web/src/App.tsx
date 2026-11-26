@@ -12,7 +12,7 @@ import { useIsMobile, useIsRail } from './lib/useMediaQuery'
 import { useUiStore } from './store/ui'
 import { LoginScreen } from './features/auth/LoginScreen'
 import { OidcSignIn } from './features/auth/OidcSignIn'
-import { SidebarLogout } from './features/auth/SidebarLogout'
+import { ShellLogout } from './features/auth/SidebarLogout'
 
 /**
  * The application shell (ui-spec §3).
@@ -129,7 +129,11 @@ export function App() {
   const sidebar = (variant: 'full' | 'rail') => (
     <Sidebar
       variant={variant}
-      account={shell.auth.mode === 'oidc' ? <SidebarLogout rail={variant === 'rail'} /> : null}
+      account={
+        // Keyed on the route: the viewer's button unmounts with the viewer, so a
+        // wait left behind by moving on posts nothing. This one does the same.
+        shell.auth.mode === 'oidc' ? <ShellLogout key={location.pathname} rail={variant === 'rail'} /> : null
+      }
       roots={shell.roots}
       counts={shell.counts}
       scope={scope}

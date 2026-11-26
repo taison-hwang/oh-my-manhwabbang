@@ -1,8 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { LogOut } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
 import { authLogoutUrl } from '../../api/urls'
 import { Button } from '../../components/ds/Button'
+import { settleWrites } from '../viewer/settleMutations'
 
 type Phase = 'idle' | 'saving' | 'stalled'
 
@@ -94,4 +96,14 @@ export function SidebarLogout({
       )}
     </form>
   )
+}
+
+/**
+ * The sidebar's logout. A reader who leaves the viewer for the library leaves
+ * its last page write in flight, and the POST ends the session that write
+ * needs, so this one waits for it as the viewer's does.
+ */
+export function ShellLogout({ rail }: { rail: boolean }) {
+  const client = useQueryClient()
+  return <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
 }

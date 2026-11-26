@@ -16,3 +16,12 @@ export async function settleMutations(client: QueryClient, limitMs = SETTLE_LIMI
   } while (client.isMutating() > 0 && Date.now() < until)
   return client.isMutating() > 0 ? 'timeout' : 'settled'
 }
+
+/**
+ * For a caller with no pending write of its own to send: with nothing in
+ * flight it answers at once, so a logout with nothing to save posts on the
+ * click instead of a poll later.
+ */
+export function settleWrites(client: QueryClient): Promise<Settled> {
+  return client.isMutating() === 0 ? Promise.resolve('settled') : settleMutations(client)
+}

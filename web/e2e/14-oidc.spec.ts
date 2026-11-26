@@ -702,6 +702,164 @@ test.describe('E-74 oidc mode', () => {
     })
   }
 
+  /**
+   * Bob in a fresh context with the page-2 write held: viewer at page 1, one page
+   * turn, 라이브러리 (whose unmount sends the write), and the sidebar logout in
+   * view — in the drawer on a 400px touch screen.
+   */
+  async function heldWriteInLibrary(browser: Browser, touch: boolean, outcome: 'land' | 'fail' = 'land') {
+    const base = await otherUser(browser, 'bob')
+    const { cloverSid, cloverBook } = await facts(base.page)
+    await base.context.close()
+    const context = await browser.newContext({
+      baseURL: BASE,
+      ...(touch ? { viewport: { width: 400, height: 860 }, hasTouch: true, isMobile: true } : {}),
+    })
+    const page = await context.newPage()
+    await signIn(page, 'bob')
+    const first = waitForProgressWrite(page, cloverBook)
+    await openViewerDirect(page, cloverSid, cloverBook, 1)
+    await first
+
+    const posts = { logout: 0 }
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') posts.logout += 1
+    })
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    await page.route(`**/api/books/${cloverBook}/progress`, async (route) => {
+      await gate
+      if (outcome === 'fail') await route.fulfill({ status: 500, body: '' }).catch(() => undefined)
+      else await route.continue().catch(() => undefined)
+    })
+    await page.keyboard.press('ArrowRight')
+    const sent = page.waitForRequest(
+      (r) =>
+        r.method() === 'PUT' &&
+        r.url().includes(`/api/books/${cloverBook}/progress`) &&
+        (r.postDataJSON() as { page: number }).page === 2,
+    )
+    const bar = viewerTopBar(page)
+    if (touch) {
+      const box = await viewer(page).boundingBox()
+      await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+      await bar.getByRole('button', { name: '라이브러리', exact: true }).tap()
+    } else {
+      await wakeChrome(page)
+      await bar.getByRole('button', { name: '라이브러리', exact: true }).click()
+    }
+    await sent
+    await expect(viewer(page)).toHaveCount(0)
+    if (touch) await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+    const nav = page.locator('[aria-label="라이브러리 탐색"]')
+    const logout = nav.getByRole('button', { name: '로그아웃', exact: true })
+    await expect(logout).toBeVisible()
+    const relogin = async (): Promise<number | undefined> => {
+      await page.getByRole('link', { name: '다시 로그인' }).click()
+      await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+      return (await book(page, cloverBook)).progress?.last_page
+    }
+    return { context, page, nav, logout, posts, release, relogin }
+  }
+
+  const LOGGED_OUT = '로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.'
+
+  const SIDEBAR_WAIT = [
+    { name: '1440px sidebar, the write lands', touch: false, outcome: 'land' },
+    { name: '1440px sidebar, the write fails', touch: false, outcome: 'fail' },
+    { name: '400px drawer, the write lands', touch: true, outcome: 'land' },
+  ] as const
+  for (const c of SIDEBAR_WAIT) {
+    test(`(n) the sidebar logout waits for the page write: ${c.name}`, async ({ browser }) => {
+      const h = await heldWriteInLibrary(browser, c.touch, c.outcome)
+      if (c.touch) await h.logout.tap()
+      else await h.logout.click()
+      await h.page.waitForTimeout(3_000)
+      const held = {
+        logoutPosts: h.posts.logout,
+        saving: await h.page.evaluate(
+          () =>
+            [...document.querySelectorAll('button')]
+              .find((b) => b.getAttribute('aria-label') === '저장 중…')
+              ?.getAttribute('aria-disabled') ?? null,
+        ),
+      }
+      h.release()
+      await expect(h.page.getByText(LOGGED_OUT)).toBeVisible({ timeout: 15_000 })
+      const after = { logoutPosts: h.posts.logout, lastPage: await h.relogin() }
+      expect(
+        { held, after },
+        'held: 저장 중… and no POST; ended: one POST, and the page the write carried if it landed',
+      ).toEqual({
+        held: { logoutPosts: 0, saving: 'true' },
+        after: { logoutPosts: 1, lastPage: c.outcome === 'land' ? 2 : 1 },
+      })
+      await h.context.close()
+    })
+  }
+
+  for (const c of [
+    { name: '1440px sidebar, one click', touch: false },
+    { name: '400px drawer, one tap', touch: true },
+  ] as const) {
+    test(`(o) a held write past the limit from the sidebar: ${c.name}`, async ({ browser }) => {
+      test.setTimeout(120_000)
+      const h = await heldWriteInLibrary(browser, c.touch)
+      if (c.touch) await h.logout.tap()
+      else await h.logout.click()
+      const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
+      await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
+      await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
+      const hit = await h.page.evaluate(() => {
+        const button = [...document.querySelectorAll('button')].find(
+          (b) => b.getAttribute('aria-label') === '저장 없이 로그아웃',
+        )
+        const r = button?.getBoundingClientRect()
+        const at = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        return button !== undefined && at !== null && button.contains(at)
+      })
+      expect(hit, 'the button centre is what a tap or click lands on').toBe(true)
+      expect(h.posts.logout, 'no logout without the reader choosing').toBe(0)
+      expect(await h.page.getByRole('button', { name: '계속 기다리기' }).count()).toBe(0)
+      expect(await h.page.getByRole('dialog').count(), 'no dialog: the one button carries it').toBe(0)
+      if (c.touch) await leave.tap()
+      else await leave.click()
+      await expect(h.page.getByText(LOGGED_OUT)).toBeVisible()
+      expect(h.posts.logout, 'one tap or click, one POST').toBe(1)
+      h.release()
+      expect(await h.relogin()).toBe(1)
+      await h.context.close()
+    })
+  }
+
+  // The viewer's logout lives in the viewer, so leaving the viewer drops its
+  // wait: no POST follows. The sidebar's does the same when its drawer closes or
+  // the route changes.
+  for (const c of [
+    { name: 'the drawer closes', touch: true },
+    { name: 'another library route opens', touch: false },
+  ] as const) {
+    test(`(p) a sidebar wait is dropped when ${c.name}`, async ({ browser }) => {
+      const h = await heldWriteInLibrary(browser, c.touch)
+      if (c.touch) await h.logout.tap()
+      else await h.logout.click()
+      await expect(h.nav.getByRole('button', { name: '저장 중…' })).toBeVisible()
+      if (c.touch) {
+        await h.page.keyboard.press('Escape')
+        await expect(h.nav).toHaveCount(0)
+      } else {
+        await seriesTile(h.page, SERIES.clover).click()
+        await h.page.waitForURL((url) => url.pathname.startsWith('/series/'))
+        await expect(h.nav.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible()
+      }
+      h.release()
+      await h.page.waitForTimeout(3_000)
+      expect(h.posts.logout, 'no logout the reader did not ask for again').toBe(0)
+      expect((await api(h.page, 'GET', '/api/series?limit=1')).status, 'still signed in').toBe(200)
+      await h.context.close()
+    })
+  }
+
   test('(m) Space on the focused logout button signs out and does not turn the page', async ({ browser }) => {
     const bob = await otherUser(browser, 'bob')
     const page = bob.page
