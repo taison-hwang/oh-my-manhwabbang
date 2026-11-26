@@ -703,11 +703,31 @@ test.describe('E-74 oidc mode', () => {
   }
 
   /**
+   * Alice (an admin, re-authenticated just now) on the series page with its
+   * 이 시리즈 재스캔 POST sent and held: a mutation that is not a page write and
+   * never ends while the test looks.
+   */
+  async function startHeldRescan(page: Page, context: BrowserContext, sid: string): Promise<void> {
+    await signIn(page, 'alice')
+    setReauthAgo(await sessionHash(context), 0)
+    await page.route(`**/api/series/${sid}/rescan`, () => new Promise<void>(() => undefined))
+    await page.goto(`/series/${sid}`)
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/series/${sid}/rescan`))
+    await page.getByRole('button', { name: '이 시리즈 재스캔' }).click()
+    await sent
+  }
+
+  /**
    * Bob in a fresh context with the page-2 write held: viewer at page 1, one page
    * turn, 라이브러리 (whose unmount sends the write), and the sidebar logout in
    * view — in the drawer on a 400px touch screen.
    */
-  async function heldWriteInLibrary(browser: Browser, touch: boolean, outcome: 'land' | 'fail' = 'land') {
+  async function heldWriteInLibrary(
+    browser: Browser,
+    touch: boolean,
+    outcome: 'land' | 'fail' = 'land',
+    rescanHeld = false,
+  ) {
     const base = await otherUser(browser, 'bob')
     const { cloverSid, cloverBook } = await facts(base.page)
     await base.context.close()
@@ -716,9 +736,16 @@ test.describe('E-74 oidc mode', () => {
       ...(touch ? { viewport: { width: 400, height: 860 }, hasTouch: true, isMobile: true } : {}),
     })
     const page = await context.newPage()
-    await signIn(page, 'bob')
     const first = waitForProgressWrite(page, cloverBook)
-    await openViewerDirect(page, cloverSid, cloverBook, 1)
+    if (rescanHeld) {
+      await startHeldRescan(page, context, cloverSid)
+      await page.getByRole('button', { name: '처음부터 읽기' }).click()
+      await expect(viewer(page)).toBeVisible()
+      expect(new URL(page.url()).pathname).toBe(`/series/${cloverSid}/books/${cloverBook}`)
+    } else {
+      await signIn(page, 'bob')
+      await openViewerDirect(page, cloverSid, cloverBook, 1)
+    }
     await first
 
     const posts = { logout: 0 }
@@ -860,6 +887,54 @@ test.describe('E-74 oidc mode', () => {
       await h.context.close()
     })
   }
+
+  // Only a page write holds the logout: the wait is for the session that write
+  // needs, and nothing else the reader started is lost by signing out.
+  test('(q) a held rescan does not hold the sidebar logout', async ({ browser }) => {
+    const base = await otherUser(browser, 'alice')
+    const { cloverSid } = await facts(base.page)
+    await base.context.close()
+    const context = await browser.newContext({ baseURL: BASE })
+    const page = await context.newPage()
+    let logoutPosts = 0
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/auth/logout') logoutPosts += 1
+    })
+    await startHeldRescan(page, context, cloverSid)
+    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
+    const outcome = await page
+      .getByText(LOGGED_OUT)
+      .waitFor({ timeout: 5_000 })
+      .then(() => 'logged out')
+      .catch(() => 'still on the shell')
+    const saving = await page.getByRole('button', { name: '저장 중…' }).count()
+    expect({ outcome, logoutPosts, saving }, 'one click posts with the rescan still held').toEqual({
+      outcome: 'logged out',
+      logoutPosts: 1,
+      saving: 0,
+    })
+    await context.close()
+  })
+
+  test('(r) with a rescan held too, the page write landing is what logs out', async ({ browser }) => {
+    const h = await heldWriteInLibrary(browser, false, 'land', true)
+    await h.logout.click()
+    await expect(h.nav.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+    expect(h.posts.logout, 'nothing while the page write is held').toBe(0)
+    h.release()
+    const outcome = await h.page
+      .getByText(LOGGED_OUT)
+      .waitFor({ timeout: 10_000 })
+      .then(() => 'logged out')
+      .catch(() => 'still waiting')
+    expect({ outcome, logoutPosts: h.posts.logout }, 'the rescan is still held').toEqual({
+      outcome: 'logged out',
+      logoutPosts: 1,
+    })
+    expect(await h.relogin(), 'the page write landed').toBe(2)
+    await h.context.close()
+  })
 
   test('(m) Space on the focused logout button signs out and does not turn the page', async ({ browser }) => {
     const bob = await otherUser(browser, 'bob')

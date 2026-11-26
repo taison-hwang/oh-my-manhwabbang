@@ -63,6 +63,7 @@ import {
   useResetBookCover,
   useRoots,
   useSaveProgress,
+  SAVE_PROGRESS_MUTATION_KEY,
   useScanLog,
   useScanStatus,
   useSeries,
@@ -665,6 +666,31 @@ describe('useSaveProgress', () => {
     result.current.flush()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(bodies).toHaveLength(1)
+  })
+
+  it('marks the write in flight with SAVE_PROGRESS_MUTATION_KEY, and only it', async () => {
+    let answer: () => void = () => undefined
+    server.use(
+      http.put(`${ORIGIN}/api/books/${BOOK_ID}/progress`, async () => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        return HttpResponse.json(progress)
+      }),
+    )
+    const client = makeClient()
+    void client.getMutationCache().build(client, { mutationFn: () => new Promise<void>(() => undefined) }).execute(undefined)
+    const { result } = renderHook(() => useSaveProgress(BOOK_ID, { debounceMs: 60_000 }), {
+      wrapper: makeWrapper(client),
+    })
+    result.current.save(9)
+    result.current.flush()
+    await waitFor(() => {
+      expect(client.isMutating({ mutationKey: SAVE_PROGRESS_MUTATION_KEY })).toBe(1)
+    })
+    expect(client.isMutating(), 'the unkeyed one is counted only without the key').toBe(2)
+    answer()
+    await waitFor(() => {
+      expect(client.isMutating({ mutationKey: SAVE_PROGRESS_MUTATION_KEY })).toBe(0)
+    })
   })
 
   it('lands a pending write on the book it was made for when bid changes (FR-VWR-010)', async () => {

@@ -581,11 +581,15 @@ export interface SaveProgressApi {
   mutation: UseMutationResult<Progress, Error, SaveProgressVariables>
 }
 
+/** Marks the progress write in flight, for a wait that is about that write alone. */
+export const SAVE_PROGRESS_MUTATION_KEY = ['progress', 'save'] as const
+
 /** FR-STT-001 / FR-VWR-009: `PUT /api/books/{bid}/progress`, debounced 1 s. */
 export function useSaveProgress(bid: ID, options: SaveProgressOptions = {}): SaveProgressApi {
   const debounceMs = options.debounceMs ?? PROGRESS_DEBOUNCE_MS
   const queryClient = useQueryClient()
   const mutation = useMutation({
+    mutationKey: SAVE_PROGRESS_MUTATION_KEY,
     mutationFn: (variables: SaveProgressVariables) => putProgress(variables.bid, variables.update),
     onSuccess: (progress, variables) => {
       queryClient.setQueryData<BookDetail>(queryKeys.books.detail(variables.bid), (old) =>

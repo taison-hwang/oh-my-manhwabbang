@@ -1,4 +1,6 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { MutationFilters, QueryClient } from '@tanstack/react-query'
+
+import { SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
 
 /**
  * Waits for the writes in flight, failed or not. Past the limit it says so
@@ -9,19 +11,26 @@ export const SETTLE_LIMIT_MS = 30_000
 
 export type Settled = 'settled' | 'timeout'
 
-export async function settleMutations(client: QueryClient, limitMs = SETTLE_LIMIT_MS): Promise<Settled> {
+export async function settleMutations(
+  client: QueryClient,
+  limitMs = SETTLE_LIMIT_MS,
+  filters?: MutationFilters,
+): Promise<Settled> {
   const until = Date.now() + limitMs
   do {
     await new Promise((resolve) => setTimeout(resolve, 25))
-  } while (client.isMutating() > 0 && Date.now() < until)
-  return client.isMutating() > 0 ? 'timeout' : 'settled'
+  } while (client.isMutating(filters) > 0 && Date.now() < until)
+  return client.isMutating(filters) > 0 ? 'timeout' : 'settled'
 }
 
 /**
- * For a caller with no pending write of its own to send: with nothing in
- * flight it answers at once, so a logout with nothing to save posts on the
- * click instead of a poll later.
+ * The page writes alone, for a caller with none of its own left to send: what
+ * a logout from the library would cut off. With none in flight it answers at
+ * once, so a logout with nothing to save posts on the click.
  */
-export function settleWrites(client: QueryClient): Promise<Settled> {
-  return client.isMutating() === 0 ? Promise.resolve('settled') : settleMutations(client)
+export function settleWrites(client: QueryClient, limitMs = SETTLE_LIMIT_MS): Promise<Settled> {
+  const pageWrites: MutationFilters = { mutationKey: SAVE_PROGRESS_MUTATION_KEY }
+  return client.isMutating(pageWrites) === 0
+    ? Promise.resolve('settled')
+    : settleMutations(client, limitMs, pageWrites)
 }

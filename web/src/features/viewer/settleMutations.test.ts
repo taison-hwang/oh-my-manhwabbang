@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
 import { settleMutations, settleWrites } from './settleMutations'
 
 afterEach(() => {
@@ -54,20 +55,40 @@ describe('settleMutations', () => {
 })
 
 describe('settleWrites', () => {
-  it('answers settled at once with no write in flight, without waiting a tick', async () => {
+  const pageWrite = (client: QueryClient) => {
+    let land: () => void = () => undefined
+    const done = client
+      .getMutationCache()
+      .build(client, {
+        mutationKey: SAVE_PROGRESS_MUTATION_KEY,
+        mutationFn: () => new Promise<void>((resolve) => (land = resolve)),
+      })
+      .execute(undefined)
+    return { done, land: () => { land(); } }
+  }
+  const otherWrite = (client: QueryClient) =>
+    void client.getMutationCache().build(client, { mutationFn: () => new Promise<void>(() => undefined) }).execute(undefined)
+
+  it('answers settled at once with no page write in flight, without waiting a tick', async () => {
     vi.useFakeTimers()
     const client = new QueryClient()
     await expect(settleWrites(client)).resolves.toBe('settled')
   })
 
-  it('waits for a write in flight like settleMutations, and says timeout past the limit', async () => {
+  it('does not wait for a mutation that is not a page write, such as a rescan', async () => {
     vi.useFakeTimers()
     const client = new QueryClient()
-    let land: () => void = () => undefined
-    const write = client
-      .getMutationCache()
-      .build(client, { mutationFn: () => new Promise<void>((resolve) => (land = resolve)) })
-      .execute(undefined)
+    otherWrite(client)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.isMutating()).toBe(1)
+    await expect(settleWrites(client)).resolves.toBe('settled')
+  })
+
+  it('waits for a page write in flight, says timeout past the limit, and settles when it lands with another still pending', async () => {
+    vi.useFakeTimers()
+    const client = new QueryClient()
+    otherWrite(client)
+    const write = pageWrite(client)
     let result: string | null = null
     void settleWrites(client).then((r) => (result = r))
     await vi.advanceTimersByTimeAsync(1000)
@@ -75,9 +96,10 @@ describe('settleWrites', () => {
     await vi.advanceTimersByTimeAsync(29_100)
     expect(result).toBe('timeout')
     void settleWrites(client).then((r) => (result = r))
-    land()
-    await write
+    write.land()
+    await write.done
     await vi.advanceTimersByTimeAsync(100)
     expect(result).toBe('settled')
+    expect(client.isMutating(), 'the other one is still in flight').toBe(1)
   })
 })

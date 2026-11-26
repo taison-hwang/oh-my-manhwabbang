@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
 import { resetBasePath, setBasePath } from '../../api/urls'
 import { settleMutations } from '../viewer/settleMutations'
 import { useViewerKeys } from '../viewer/useViewerKeys'
@@ -129,6 +130,28 @@ describe('SidebarLogout', () => {
       }
     })
 
+    it('posts on the click with only a rescan in flight: it waits for page writes, nothing else', async () => {
+      vi.useFakeTimers()
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+      try {
+        const client = new QueryClient()
+        void client
+          .getMutationCache()
+          .build(client, { mutationFn: () => new Promise<void>(() => undefined) })
+          .execute(undefined)
+        inShell(client)
+        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(submit).toHaveBeenCalledOnce()
+        expect(client.isMutating(), 'the rescan is still in flight').toBe(1)
+      } finally {
+        submit.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
     it.each(['lands', 'fails'] as const)('waits for the write left in flight, and posts once when it %s', async (end) => {
       vi.useFakeTimers()
       const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
@@ -138,6 +161,7 @@ describe('SidebarLogout', () => {
         const write = client
           .getMutationCache()
           .build(client, {
+            mutationKey: SAVE_PROGRESS_MUTATION_KEY,
             mutationFn: () =>
               new Promise<void>((resolve, reject) => (finish = end === 'lands' ? resolve : () => { reject(new Error('500')); })),
           })
@@ -170,7 +194,10 @@ describe('SidebarLogout', () => {
         let land: () => void = () => undefined
         const write = client
           .getMutationCache()
-          .build(client, { mutationFn: () => new Promise<void>((resolve) => (land = resolve)) })
+          .build(client, {
+            mutationKey: SAVE_PROGRESS_MUTATION_KEY,
+            mutationFn: () => new Promise<void>((resolve) => (land = resolve)),
+          })
           .execute(undefined)
         const view = inShell(client)
         fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
