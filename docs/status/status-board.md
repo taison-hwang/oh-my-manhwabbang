@@ -1,26 +1,27 @@
 # 상태판
 
-갱신: 2026-11-26T11:10:38+09:00 (L-2 독립 검증 1회째 ISSUES → queries.ts를 담당에 넣어 다시 배정. CF-1 사용자 조작 대기)
+갱신: 2026-11-26T13:16:12+09:00 (L-2 병합됨 0043f25 → OPS-2 운영 반영 배정. CF-1 사용자 대시보드 조작 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
-| L-2 | L(계약 7 후속) | worker-3(t15s) | 다시 배정(11-26 11:1x, 판정 7687b82 ISSUES: 재스캔 등 다른 mutation도 기다림 → queries.ts에 mutationKey, 기준 11·12 추가). 첫 배정 09:5x. 서재 사이드바 로그아웃에 진행률 쓰기 대기(뷰어 계약 재사용). 일반·독립 검증, `.worktrees/l-2` | 없음(L-1 병합됨) | handoff assign/worker-3/L-2.txt, 사본 orchestrator-drafts/assign-L-2-2026-11-26.txt |
+| L-2 | L(계약 7 후속) | worker-3(t15s) | 병합됨 main 0043f25(11-26 13:14, ff). 판정 0043f25 PASS(1·2회째 ISSUES 반영), 검사 PASS, oidc 25 통과·합성 289 통과 | 없음 | verify/L-2-0043f254611c-2.md, evidence/l-2-*-0043f25.log |
+| OPS-2 | 운영 | worker-3(t15s) | 배정(11-26 13:2x). 운영 빌드·재시작으로 L-2 반영, 일반·코드 변경 없음(독립 검증 없음), 기록만 `.worktrees/ops-2` | L-2 병합됨 | handoff assign/worker-3/OPS-2.txt, 사본 orchestrator-drafts/assign-OPS-2-2026-11-26.txt |
 | CF-1 | 운영 환경 | worker-2(t15r) | [차단](11-26 09:59): 이 기계의 자격 증명(~/.cloudflared/cert.pem 터널 토큰)은 Web Analytics 설정에 403. 바꾼 것 없음(쓰기 요청 0건). 변경 전 상태와 문서 확인은 끝남. 사용자 조작(대시보드 제외 규칙) 또는 API 토큰 대기 | 사용자 | handoff evidence/cf-1/(1a·1b-before·1c-csp-before·1d-before·2-docs·3-access) |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| L-2 | 세션: worker-3(t15s) [완료] | 11-26 09:5x | [완료] L-2(검사 PASS + 독립 검증 PASS) | 11-26 16:00 (예측 4h: 구현 2h + oidc 라운드 + 합성 라운드 24분 + 검사 25분 + 독립 검증 16~52분, 11-23 실측) | hc read t15s와 herdr-queue list로 진행 확인 뒤 다시 예측 |
 | CF-1 | 사용자 조작: Cloudflare 대시보드 > Web Analytics > betterax.net > Manage site > Advanced options > Add rule(제외, Hostname books.betterax.net, Path *) — 또는 Account Settings Read·Write 권한의 API 토큰을 넘김 | 11-26 10:0x | 사용자가 했다고 알림(또는 토큰) | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음(변경 전 상태 기록은 끝남) | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다 |
-| OPS-2(미배정) | 병합: L-2 [병합완료]. 승인 근거는 Commander 정리(11-26 09:57): 사용자 원문은 11-23 "운영반영해줘요"와 11-26 "진행해주세요"이고 재시작을 따로 말한 문장은 없다. "이 운영 반영에 한해"는 사용자 말이 아니라 Commander가 붙였던 제한이며 철회됨. Commander가 연속 지시의 후속 실행으로 판단하고 다시 묻지 말라고 함 | 11-26 09:58 | L-2 [병합완료]와 main 전체 검사 PASS | L-2 만료(16:00)를 따른다 | OPS-1과 같은 대상·절차로 worker-3에 배정(대상 재확인, build.sh, start.sh --restart 1회, revision·공개 응답·로그·사이드바 로그아웃 확인, 기록) |
+| OPS-2 | 세션: worker-3(t15s) [완료] 또는 [차단] | 11-26 13:2x | [완료] OPS-2(운영 재시작 확인 + 기록 커밋, 검사 PASS) | 11-26 15:30 (예측 1.3h: 사전 확인·빌드·재시작·확인 35분(OPS-1 실측) + 기록 + 검사 25분) | hc read t15s로 진행 확인. 재시작 뒤 서비스 상태는 Orchestrator가 읽기 전용으로 바로 본다 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 미확정 사항
 
 - 사용자 결정 대기: 3차 E-73·E-75~E-77은 승인 아님. 토큰 집계 Codex 단가(11-12 "코덱스를 더 쓸 수 있습니다"는 단가 답 아님, 필요할 때만 묻는다).
-- 후속 후보(배정 안 함): tunnel-apply.sh 단독 호출의 grep "이미 있음" 검사, oidc 중간 제거 403 화면에 sub 미표시(middleware.go:276)·빈 allowed_subs 전원 거부 직접 테스트 없음(회원관리 C 스펙에 흡수 검토), scripts/deploy/library/__pycache__/ gitignore, 11c laptop-1024 팔레트 4a·4b 흔들림, salvage 잘린 마지막 엔트리, docs/impl-plan.md:277 RAR 문장, 픽셀 기준 썸네일만, 13-gesture waitForTimeout(400)·양면 경계 영구 테스트, rar4 압축 경로 패닉 방어, Any.pick 8 B 추가 읽기, 응답 헤더 상한 분리, kbd 키 이름 monospace, U-C 실패·재시도 회귀 테스트, 스캔 정리 N+1, fontTools 버전 고정, uni-auth post_logout 투영 결함(사용자에게 보고함), 서재 사이드바 로그아웃은 진행률 쓰기를 기다리지 않아 쓰기가 느릴 때 마지막 쪽을 잃음(독립 검증에서 재현, 68889cd부터, L-1 수용 기준 3 밖 — verify/L-1-11d57f2a8e19-1-1795384460.md 후속 제안 1. 같은 기다림을 붙일지는 사용자 결정으로 올림), SidebarLogout.test의 jsdom requestSubmit 잡음(후속 제안 2), MW-7 뒤 6c mobile-400 해시를 이후 합성 라운드에서 계속 확인(다시 어긋나면 shot() 안에서 스크롤 요소 전체에 정착 기다림 — verify/MW-7-cef818fb09c9-1.md 후속 제안 1), MW-7 진행 기록의 'MW-2·MW-5는 닿지 않음' 표현 좁히기(후속 제안 2), server.base_path 설치에서 {base} 308 리다이렉트와 base 밖 JSON 404에 CSP·nosniff 등 보안 헤더가 붙지 않음(이미 있던 문제, router.go:282-301 — verify/MW-6-88c04550f26e-1.md 후속 제안 1), security_test.go:423 로그인 페이지 CSP 단언이 상수 비교.
+- 후속 후보(배정 안 함): tunnel-apply.sh 단독 호출의 grep "이미 있음" 검사, oidc 중간 제거 403 화면에 sub 미표시(middleware.go:276)·빈 allowed_subs 전원 거부 직접 테스트 없음(회원관리 C 스펙에 흡수 검토), scripts/deploy/library/__pycache__/ gitignore, 11c laptop-1024 팔레트 4a·4b 흔들림, salvage 잘린 마지막 엔트리, docs/impl-plan.md:277 RAR 문장, 픽셀 기준 썸네일만, 13-gesture waitForTimeout(400)·양면 경계 영구 테스트, rar4 압축 경로 패닉 방어, Any.pick 8 B 추가 읽기, 응답 헤더 상한 분리, kbd 키 이름 monospace, U-C 실패·재시도 회귀 테스트, 스캔 정리 N+1, fontTools 버전 고정, uni-auth post_logout 투영 결함(사용자에게 보고함), 서재 사이드바 로그아웃은 진행률 쓰기를 기다리지 않아 쓰기가 느릴 때 마지막 쪽을 잃음(독립 검증에서 재현, 68889cd부터, L-1 수용 기준 3 밖 — verify/L-1-11d57f2a8e19-1-1795384460.md 후속 제안 1. 같은 기다림을 붙일지는 사용자 결정으로 올림), SidebarLogout.test의 jsdom requestSubmit 잡음(후속 제안 2), MW-7 뒤 6c mobile-400 해시를 이후 합성 라운드에서 계속 확인(다시 어긋나면 shot() 안에서 스크롤 요소 전체에 정착 기다림 — verify/MW-7-cef818fb09c9-1.md 후속 제안 1), MW-7 진행 기록의 'MW-2·MW-5는 닿지 않음' 표현 좁히기(후속 제안 2), server.base_path 설치에서 {base} 308 리다이렉트와 base 밖 JSON 404에 CSP·nosniff 등 보안 헤더가 붙지 않음(이미 있던 문제, router.go:282-301 — verify/MW-6-88c04550f26e-1.md 후속 제안 1), security_test.go:423 로그인 페이지 CSP 단언이 상수 비교, 뷰어 로그아웃은 전체 mutation을 기다려 재스캔 중이면 늦을 수 있음(L-1 동작, L-2에서는 사이드바만 진행률 키로 좁힘 — verify/L-2-7687b82e2880-1.md).
+- 운영(11-26 13:1x): 디스크의 dist/shelf는 11-26 09:56 빌드(9e1f263-dirty, 사용자가 자기 터미널에서 scripts/build.sh — 셸 기록 시각 일치)이고 실행 중인 pid 2094928은 옛 파일 c64d036 그대로(코드는 같음, 차이는 docs뿐). OPS-2가 main으로 다시 빌드·재시작한다.
 - 운영(11-23 20:26 OPS-1): `127.0.0.1:9910` pid 2094928, 메인 체크아웃 dist/shelf c64d036(빌드 표시 dirty — 미커밋 harness.env), 11-23 19:59:45 기동. 되돌릴 바이너리 handoff evidence/ops-1/shelf.prev(aee5e7d). 발견(이미 있던 환경 문제, 사용자 결정): Cloudflare 엣지가 공개 HTML에 Web Analytics 비콘(static.cloudflareinsights.com)을 끼워 넣고 CSP `default-src 'self'`가 막아 콘솔에 CSP 위반 2건 — 앱 소스·로컬 응답에는 없음. 사용자 조작 필요: 실제 로그인 → 뷰어 → 로그아웃 → 다시 로그인. 미확인: 로그인 상태 화면의 Trusted Types 위반 여부(운영).
 - 보관한 제안(착수 승인 아님, 사용자 11-22 "다음에 구현"): 이미지 표시 보정 1차 범위 — [기록](../progress/2026-11-22T01-50-13+0900--image-display-correction-proposal.md). 착수하려면 E-77 판정과 브라우저 표시 보정만 허용하는 경계 승인이 먼저다.
 - 남의 작업(건드리지 않음): `.worktrees/svc-login-z`(work/svc-login-z 933fc17, 11-22 04:26 생성, "E-80 초안: oidc 자체 로그인 화면…사용자 확정 전")는 이 Orchestrator가 배정한 것이 아니다. 정산의 '남은 worktree 없음'에서 `.worktrees/l-1`과 함께 제외한다.
