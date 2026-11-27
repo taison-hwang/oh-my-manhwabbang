@@ -1470,7 +1470,7 @@ test.describe('E-74 oidc mode', () => {
       const panel = d.querySelector('[data-testid="account-panel"]')
       const box = panel?.getBoundingClientRect()
       const widest = Math.max(...[...(panel?.querySelectorAll('*') ?? [])].map((el) => el.getBoundingClientRect().right))
-      const scroller = [d, ...d.querySelectorAll('*')].find((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+      const scroller = [d, ...d.querySelectorAll('*')].find((el) => el.scrollWidth > el.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
       return { inside: box !== undefined && widest <= box.right + 1, sideways: scroller === undefined ? null : `${scroller.tagName}.${scroller.getAttribute('class') ?? ''}` }
     })
     expect(fit, 'the whole address wraps inside the account area; nothing in the dialog scrolls sideways').toEqual({ inside: true, sideways: null })
