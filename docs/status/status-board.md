@@ -12,7 +12,7 @@
 | MB-5 | MB-C | (미배정) | 대기: uni-auth가 정한 제공자 claim을 읽어 저장·표시 | uni-auth의 claim 계약(MB-U R2). MB-3은 병합됨 | handoff requests/uni-auth-profile-claims-2026-11-27.md |
 | SZ-1 | MB-D | (미배정) | 대기: 릴리스 크기 정식 측정(E-78 §2 조건)으로 MEASURED_* 갱신(MEASURED_TOOLCHAIN go1.26.9 ≠ 호스트 go1.26.10이라 make release가 rc=2인 상태), MB-4 뒤 예산을 넘으면 SIZE_BUDGET 조정(E-78 §5 행, Makefile·impl-plan·README 한 커밋 — 64 MiB 미만은 승인 불필요), docs/impl-plan.md 개정표의 E-80 행 | MB-4 병합 | decisions.tsv 11-27 |
 | OPS-4 | MB-D | (미배정) | 대기: user.db·auth.db·설정 백업 → 빌드·재시작 → (uni-auth 등록 scope가 운영에서 확인된 뒤) scope·사진 호스트 설정 활성화 → 실제 응답 확인. 사용자 승인 11-27 12:38 | MB-4 병합, SZ-1, MB-U R1(scope 활성화 단계만). 되돌리기는 바이너리와 함께 직전 shelf.books.yaml(scopes·picture_hosts 없는 설정) 복원 | work-plan 시작 계약 11 MB-D |
-| HX-1 | 하네스 | worker-1(t15h) | 작성 중(11-27 15:39 배정). 경량, 조사·보고서만, 커밋 없음. 공통 하네스 이관 요청서(실제 변경·제안·프로젝트 전용 설정·사용자 요구 두 건의 반영 상태·원본 동기화 상태) → Commander가 myharness에 전달(대상 세션은 사용자에게 확인 중) | 없음 | handoff orchestrator-drafts/assign-HX-1-2026-11-27.txt, 산출물 requests/myharness-transfer-2026-11-27.md |
+| HX-1 | 하네스 | worker-1(t15h) | 끝남(11-27 15:47, 조사·보고서만, 커밋 없음). 요청서를 Orchestrator가 읽고 Commander에 종료 보고(15:47). 원본 하네스 = taison-guideline 저장소(826661e로 식별), zip-viewer 드리프트 0건, 원본이 8커밋 앞섬, 제안 P1~P6·W(종료 보고 누락 감시)·연동 프로젝트 선언 키. myharness 세션으로의 전달은 Commander 몫(대상 확인 중) | 없음 | handoff requests/myharness-transfer-2026-11-27.md |
 | OPS-R1 | 운영 규칙 | worker-2(t15r) | 배정(11-27 15:5x). 경량, 문서. AGENTS.md 프로젝트 규칙에 종료 보고·연동 프로젝트 연락 두 줄(사용자 11-27 15:36·15:37) | 없음 | handoff end-report-rule-2026-11-27.md, decisions.tsv 11-27 15:3x |
 
 ## 대기
