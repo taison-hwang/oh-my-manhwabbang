@@ -1516,7 +1516,7 @@ test.describe('E-74 oidc mode', () => {
     await first.locator('nav[aria-label="라이브러리 탐색"]').getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(first.getByText(LOGGED_OUT)).toBeVisible()
     await expect(row2.getByTestId('self-name'), 'withdrawn as the other tab logs out').toHaveCount(0)
-    await expect(row2).not.toContainText(SUB.alice.slice(0, 8))
+    await expect(second.locator('body')).not.toContainText(SUB.alice.slice(0, 8))
     await context.clearCookies()
     await first.getByRole('link', { name: '다시 로그인' }).click()
     await chooseUser(first, 'bob')
