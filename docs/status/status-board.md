@@ -1,13 +1,16 @@
 # 상태판
 
-갱신: 2026-11-27T12:46:37+09:00 (시작 계약 11: MB-2 구현 중(worker-3), MB-3은 MB-2 병합 뒤, uni-auth 선행 변경 요청서는 Commander 경로 대기. CF-1은 사용자 보류(11-27 12:46). 사용자 실계정 확인 대기)
+갱신: 2026-11-27T12:50:39+09:00 (시작 계약 11: MB-2(worker-3, 화면 1단계)와 MB-3(worker-2, 서버 쪽 프로필 수집·저장·제공) 병렬 구현 중. MB-4(화면 표시)는 둘 다 병합된 뒤. uni-auth 선행 변경 요청서는 Commander 경로 대기. CF-1 사용자 보류. 사용자 실계정 확인 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | MB-2 | MB-B | worker-3(t15s) | 구현 중(11-27 12:4x 배정). 일반, 독립 검증, `.worktrees/mb-2`. 계약·스키마 불변 1단계 | 없음 | handoff assign/worker-3/MB-2.txt |
-| MB-3 | MB-C | (미배정) | 승인됨(11-27 12:38: D1 예·D2 b·D3 다). MB-2 병합 뒤 배정. uni-auth 쪽 R3 답(등록에 없는 scope 요청 시 동작, 제공자 claim 계약)을 받으면 설계에 반영, 없으면 claim 없이도 동작하게 | MB-2 병합(파일 겹침) | work-plan 시작 계약 11, handoff research/mb-1-member-identity.md 7-2, requests/uni-auth-profile-claims-2026-11-27.md |
+| MB-3 | MB-C | worker-2(t15r) | 구현 중(11-27 13:1x 배정). 일반, 독립 검증, `.worktrees/mb-3`. 서버 쪽: scope 설정화(기본 openid), userinfo, 표시용 프로필 저장(user.db 스키마 불변 — auth.db 쪽), 사진 다운로드·재인코딩·같은 출처 제공, status·members 응답 필드, fakeoidc·oidctest, E-74 개정·새 결정 항목·arch-backend §7. web/·14-oidc·loginpage.go는 건드리지 않음 | 없음(MB-2와 파일 겹침 없음) | handoff assign/worker-2/MB-3.txt(초안 orchestrator-drafts/assign-MB-3-2026-11-27.txt) |
+| MB-4 | MB-C | (미배정, worker-3 이어서 예정) | 대기: 회원 목록·본인 행에 이메일·이름·사진·제공자 표시(확인 불가 포함), ui-spec 계정 영역 절, 합성 e2e(수집 켠 구성, 사진 있음·없음·실패, 관리자·일반 회원, 1440×900·400×860) | MB-2 병합, MB-3 병합 | work-plan 시작 계약 11 |
+| MB-5 | MB-C | (미배정) | 대기: uni-auth가 정한 제공자 claim을 읽어 저장·표시 | uni-auth의 claim 계약(MB-U R2), MB-3 병합 | handoff requests/uni-auth-profile-claims-2026-11-27.md |
+| OPS-4 | MB-D | (미배정) | 대기: user.db·auth.db·설정 백업 → 빌드·재시작 → (uni-auth 등록 scope가 운영에서 확인된 뒤) scope·사진 호스트 설정 활성화 → 실제 응답 확인. 사용자 승인 11-27 12:38 | MB-4 병합(또는 MB-2·MB-3만 먼저), MB-U R1 | work-plan 시작 계약 11 MB-D |
 
 ## 대기
 

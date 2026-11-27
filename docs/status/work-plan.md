@@ -23,7 +23,10 @@
   - 사용자 결정(11-27 12:38): D1 예 · D2 b · D3 다 전체 승인. 승인 범위에 관련 방향 문서 개정, uni-auth 선행 변경(books 등록 scope email·profile, 제공자 claim 코드 변경) → books scope 활성화 순서의 운영 반영(빌드·재시작), DB·설정 백업이 들어 있다. 승인 아님: uni-auth 관리 API 권한 확대, 이메일 검색 추가.
   - MB-U(uni-auth 선행 변경, 다른 프로젝트): zip-viewer 세션은 uni-auth에 쓰지 않는다. 요청서 handoff `requests/uni-auth-profile-claims-2026-11-27.md`(R1 등록 scope, R2 '이번 로그인에 쓴 제공자' claim, R3 사실 확인 6건, R4 순서)를 Commander t15f 경로로 uni-auth Commander t15j에 넘긴다. books는 제공자 claim이 없어도 '확인 불가'로 동작하게 만들어 uni-auth 배포 일정이 books 반영을 막지 않게 한다. 운영 scope 활성화는 R1이 운영에서 확인된 뒤에만 한다.
   - MB-D(운영 반영): MB-2·MB-3 병합 뒤 user.db·설정 백업 → 빌드·재시작 → (R1 확인 뒤) shelf.books.yaml의 요청 scope 활성화 → 실제 응답 확인. 승인됨(11-27 12:38).
-  - MB-C(구현 2단계, 승인됨): MB-3 — 이메일·이름·사진·제공자. 결정 D1(scope 확대·user.db 스키마 6 저장·uni-auth 등록 변경), D2(제공자 표기: amr 구분 / uni-auth에 제공자 claim 추가), D3(아바타: CSP 허용 / 로그인 때 서버가 받아 저장 / 기본만)을 11-27 12:4x 상신 → 12:38 승인(위). MB-2 병합 뒤 배정한다. 추천 D1 예, D2 uni-auth claim 추가 승인 + 그 전까지 amr 구분, D3 로그인 때 받아 저장. 요청 scope는 설정으로 켜게 해 uni-auth 등록 변경이 운영 반영보다 먼저가 되게 한다(등록에 없는 scope 요청 시 로그인 거부 가능성 미실측). 이메일 검색으로 추가는 하지 않는다(관리 API 필요).
+  - MB-C(구현 2단계, 승인됨) — 셋으로 나눈다:
+    - MB-3 = 서버 쪽(프로필 수집·저장·제공). 일반, 독립 검증, worker-2 t15r(internal/httpapi 맥락, MW-6), `.worktrees/mb-3`, MB-2와 병렬(파일 겹침 없음: web/·web/e2e·loginpage.go를 건드리지 않는다). 요지: 요청 scope는 설정(기본 openid — 켜지 않으면 변경 전과 같다), userinfo(sub 일치 검사, 실패해도 로그인 성공), 저장은 표시용 캐시로 보고 **user.db 스키마를 올리지 않는다**(auth.db 쪽 — 옛 바이너리로 되돌릴 때 백업 복원이 필요 없게. 실행으로 확인 못 하면 [차단]), 사진은 허용 호스트 설정이 있을 때만 받아 재인코딩해 같은 출처로 제공(SSRF 방어 규칙별 실패 테스트, 원격 주소는 API에 안 나감), status·members 응답 필드, 제공자 필드는 자리만(읽는 코드는 MB-5), fakeoidc·oidctest 확장, E-74 Q7·§2.5·§2.13·§2.19·§2.6 개정과 새 결정 항목, arch-backend §7. 수용 기준 27개는 handoff `assign/worker-2/MB-3.txt`.
+    - MB-4 = 화면 표시(회원 목록·본인 행의 이메일·이름·사진·제공자, '확인 불가', ui-spec 계정 영역 절, 수집을 켠 구성의 합성 e2e). MB-2·MB-3 병합 뒤, worker-3 이어서.
+    - MB-5 = 제공자 claim 읽기. uni-auth의 claim 계약(MB-U R2)이 온 뒤. 그 전에는 '제공자 확인 불가'.
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
