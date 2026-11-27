@@ -87,6 +87,8 @@ export function AccountPanel() {
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   const { user } = status
   const shown = displayName(user)
+  // Status has no collection flag; a server that collects nothing sends none of these.
+  const hasProfile = user.email !== undefined || user.name !== undefined || user.avatar_url !== undefined
 
   return (
     <section className="flex flex-col gap-2" data-testid="account-panel">
@@ -96,8 +98,8 @@ export function AccountPanel() {
         {shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
         <SubId sub={user.sub} />
         {user.is_admin && <span>관리자</span>}
-        {user.login_provider !== undefined && (
-          <span className="basis-full" data-testid="account-provider">{`로그인 제공자 ${user.login_provider}`}</span>
+        {(user.login_provider !== undefined || hasProfile) && (
+          <span className="basis-full" data-testid="account-provider">{`로그인 제공자 ${user.login_provider ?? '확인 불가'}`}</span>
         )}
       </p>
       <div className="flex flex-wrap gap-2">

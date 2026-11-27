@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -141,8 +141,20 @@ describe('AccountPanel display profile (E-80)', () => {
     expect(line.querySelector('b')).toBeNull()
   })
 
-  it('has no provider line when the server names none — status cannot tell collection off from unknown', () => {
-    mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, name: '홍길동' } })
+  it('reads 확인 불가 when the server sent a profile but no provider', () => {
+    for (const user of [
+      { name: '홍길동' },
+      { email: 'hong@example.test' },
+      { avatar_url: '/api/auth/avatar' },
+    ]) {
+      mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, ...user } })
+      expect(screen.getByTestId('account-provider')).toHaveTextContent(/^로그인 제공자 확인 불가$/)
+      cleanup()
+    }
+  })
+
+  it('has no provider line without any profile — what a server that collects nothing sends', () => {
+    mount(oidc)
     expect(screen.queryByTestId('account-provider')).toBeNull()
     expect(screen.getByTestId('account-panel')).not.toHaveTextContent('로그인 제공자')
   })

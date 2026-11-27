@@ -1344,6 +1344,13 @@ test.describe('E-74 oidc mode', () => {
       expect(await alice.locator('code').textContent()).toBe(SUB.alice)
       expect(a.seen, where).toEqual({ faults: [], foreign: [] })
       await a.context.close()
+
+      // bob has a profile but his userinfo names no provider: 계정 says so.
+      const b = await signedInContext(browser, 'bob', opts)
+      await openSettings(b.page)
+      await expect(b.page.getByTestId('account-provider'), `${where}: bob's own 계정`).toHaveText('로그인 제공자 확인 불가')
+      expect(b.seen, where).toEqual({ faults: [], foreign: [] })
+      await b.context.close()
     }
   })
 

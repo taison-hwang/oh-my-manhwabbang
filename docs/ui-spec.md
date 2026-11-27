@@ -2221,8 +2221,11 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
 break opportunity stays inside the 400 px dialog. When `GET /api/auth/status` names a `login_provider`, a line
-`로그인 제공자 {login_provider}` follows; with none there is no provider line, since status does not say whether
-collection is on and `확인 불가` there would show on servers that collect nothing.
+`로그인 제공자 {login_provider}` follows. With none, the line reads `로그인 제공자 확인 불가` if `status.user` carries any
+profile field (`email`, `name` or `avatar_url`), and there is no line if it carries none — status has no collection
+flag, and a server that collects nothing sends none of those fields, so its 계정 stays as before E-80. The one case
+this leaves: on a collecting server, a member whose profile has no email, name or picture sees no provider line in
+계정, while their row in 설정 › **회원** (which has `profiles_collected`) reads `로그인 제공자 확인 불가`.
 
 **Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
 before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`

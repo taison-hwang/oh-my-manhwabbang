@@ -3196,7 +3196,7 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
   | `email_verified` | boolean | every profile row (`false` when no email) |
   | `name` | string | the provider gave one |
   | `avatar_url` | string | a re-encoded picture is stored; `{base_path}/api/members/{sub}/avatar` |
-  | `login_provider` | string | the last login's userinfo, under the `profile` scope, named a provider as a string matching `^[a-z0-9][a-z0-9_-]{0,31}$` (uni-auth's identifiers: `google`, `kakao`, `password`, …; the set is open). Each login overwrites it; an answer without the key, or with any other value, clears it (E-80 §2.9) |
+  | `login_provider` | string | the installation requests the `profile` scope and the last login's userinfo named a provider under the exact key `login_provider` as a string matching `^[a-z0-9][a-z0-9_-]{0,31}$` (uni-auth's identifiers: `google`, `kakao`, `password`, …; the set is open). Each login overwrites it; an answer without the key, or with any other value, clears it (E-80 §2.9) |
   | `profile_updated_at` | number (unix seconds) | every profile row |
 * Avatar responses are the server's own 256 px JPEG re-encoding, never the downloaded bytes, with
   `Content-Type: image/jpeg`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-cache`. The remote
