@@ -76,7 +76,7 @@ func TestUserinfo_valuesAreCleaned(t *testing.T) {
 	long := strings.Repeat("가", 200)
 	s, m, _ := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"sub":"sub-a","email":"a\u0000b@example.test","email_verified":true,` +
-			`"name":" Ev‮il\u0007 ` + long + `","picture":"https://x.example/p q","roles":["admin"],"amr":["fed"]}`))
+			`"name":" Ev\u202eil\u0007 ` + long + `","picture":"https://x.example/p q","roles":["admin"],"amr":["fed"]}`))
 	})
 	c, err := s.userinfo(context.Background(), m, "sub-a", "tok")
 	if err != nil {
@@ -85,7 +85,7 @@ func TestUserinfo_valuesAreCleaned(t *testing.T) {
 	if c.Email != "ab@example.test" || !c.EmailVerified {
 		t.Errorf("email = %q verified %v", c.Email, c.EmailVerified)
 	}
-	if strings.ContainsAny(c.Name, "‮\u0007") || len(c.Name) > maxNameBytes || !strings.HasPrefix(c.Name, "Evil 가") {
+	if strings.ContainsAny(c.Name, "\u202e\u0007") || len(c.Name) > maxNameBytes || !strings.HasPrefix(c.Name, "Evil 가") {
 		t.Errorf("name = %q (%d bytes)", c.Name, len(c.Name))
 	}
 	if c.Picture != "" {
