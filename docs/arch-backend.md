@@ -3252,21 +3252,23 @@ interface NotificationsSeenRequest {
   (A-22). `request_status` is `gone` once the request expired; a request decided and later replaced by a new one of the
   same sub keeps reading as `decided` with its action, decider and time.
 * **Approve** = the member add of A-21 plus the decision: the sub becomes a plain member (`members`, not admin) with a
-  `member_audit` row `add` whose `detail` is `signup`, the request turns `approved` with the decider and time, and the
-  applicant gets one `signup_approved` notification. A sub that is already a member (configuration or table) is not an
-  error: no row is added, no audit row is written (nothing in the allow list changed), and the request still turns
-  `approved`.
-* **Reject** turns the request `rejected` and writes a `member_audit` row `reject_signup` (`detail` empty); the
-  applicant gets one `signup_rejected` notification. `GET /api/members`'s audit list therefore can carry
+  `member_audit` row `add` whose `detail` is the request key `signup:<request id>:<requested_at>`, the request turns
+  `approved` with the decider and time, and the applicant gets one `signup_approved` notification. A sub that is already
+  a member (configuration or table) is not an error: no row is added, no audit row is written (nothing in the allow
+  list changed), and the request still turns `approved`.
+* **Reject** turns the request `rejected` and writes a `member_audit` row `reject_signup` with the same request key as
+  `detail`; the applicant gets one `signup_rejected` notification. `GET /api/members`'s audit list therefore can carry
   `reject_signup`, an action A-21's `MemberAuditEntry` union does not name yet.
-* **Write order across the two files.** auth.db and user.db are separate SQLite files, so approve is not one
-  transaction (§3.6). Approve checks the request is pending, then writes user.db (member and `add`), then auth.db (the
-  decision and the notification), all under the process's member lock. If the second write fails the sub is a member
-  whose request still reads `pending`; sending the same approve again finds the member, adds nothing and records the
-  decision, so it ends with one member row, one `add` row, the request approved and one notification. The other order
-  could leave a request reading `approved` for a sub that is not a member, which a repeated approve refuses as
-  `already_decided`. Reject writes auth.db first and the audit row second; if the audit write fails the decision stands
-  in auth.db (decider and time) and the response is `500`.
+* **Write order across the two files.** auth.db and user.db are separate SQLite files, so a decision is not one
+  transaction (§3.6). Both decisions write auth.db first (the decision and the notification) and user.db second (the
+  member and `add`, or `reject_signup`), all under the process's member lock. The decision the list shows is therefore
+  the one that stands: once a request reads `approved` or `rejected`, the other decision answers `409
+  already_decided`. If the user.db write fails, the response is `500` and sending the same decision again finds the
+  request already carrying it, looks for its user.db half by the request key, writes what is missing and answers
+  `200`; it ends with one member row and one `add` row (or one `reject_signup` row), the request decided and one
+  notification. A request whose half is there answers `409`, so a member an admin removed after the approval is not
+  brought back. Between the failure and the retry an approved sub is not yet a member; it may also file a new request
+  (A-22 lets an approved sub ask again).
 
 ### 7.13 Endpoint summary against prd 6.3
 

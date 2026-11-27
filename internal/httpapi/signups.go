@@ -125,10 +125,18 @@ func (s *Server) handleListSignups(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// handleApproveSignup writes user.db before auth.db; arch §7.12 (A-23) gives
-// the reason: a failure between the two leaves a member whose request still
-// reads pending, which the same approve completes.
-func (s *Server) handleApproveSignup(w http.ResponseWriter, r *http.Request) error {
+// signupKey names one request in user.db's audit trail. The request id alone
+// could repeat after auth.db is deleted; the request time makes that moot.
+func signupKey(q signup.Request) string {
+	return "signup:" + strconv.FormatInt(q.ID, 10) + ":" + strconv.FormatInt(q.RequestedAt.Unix(), 10)
+}
+
+// decideSignup is approve and reject. auth.db and user.db are two files, so
+// the decision is written to auth.db first and its user.db half second; arch
+// §7.12 (A-23) gives the reason. A request already carrying the same decision
+// whose user.db half is missing gets that half now, which is how a failure
+// between the two writes is completed.
+func (s *Server) decideSignup(w http.ResponseWriter, r *http.Request, to signup.State) error {
 	me, err := caller(r)
 	if err != nil {
 		return err
@@ -146,45 +154,72 @@ func (s *Server) handleApproveSignup(w http.ResponseWriter, r *http.Request) err
 		return internalErr(err)
 	case !ok:
 		return signupError(signup.ErrNotFound)
-	case q.State != signup.Pending:
+	case q.State == signup.Pending:
+		decide := st.Approve
+		if to == signup.Rejected {
+			decide = st.Reject
+		}
+		if q, err = decide(r.Context(), sub, me); err != nil {
+			return signupError(err)
+		}
+	case q.State != to:
 		return signupError(signup.ErrAlreadyDecided)
-	}
-	if !s.oidc.BootstrapMember(sub) {
-		if err := s.members.AddSignupMember(r.Context(), me, sub); err != nil && !errors.Is(err, userdata.ErrMemberExists) {
+	default:
+		done, err := s.signupRecorded(r, q)
+		if err != nil {
 			return internalErr(err)
 		}
+		if done {
+			return signupError(signup.ErrAlreadyDecided)
+		}
 	}
-	q, err = st.Approve(r.Context(), sub, me)
-	if err != nil {
-		return signupError(err)
+	if err := s.recordSignup(r, me, q); err != nil {
+		s.log.Error("signup decided but not yet written to user.db; the same decision completes it",
+			"actor", me, "target", sub, "decision", string(to), "err", err)
+		return internalErr(err)
 	}
-	s.log.Info("signup approved", "actor", me, "target", sub)
+	s.log.Info("signup decided", "actor", me, "target", sub, "decision", string(to))
 	writeJSON(w, http.StatusOK, toSignupEntry(q))
 	return nil
 }
 
-func (s *Server) handleRejectSignup(w http.ResponseWriter, r *http.Request) error {
-	me, err := caller(r)
-	if err != nil {
+// signupRecorded reports whether q's user.db half is already there. A member
+// who is in the allow list now counts for an approval, and so does one who
+// was added and later removed: the add row carries the key.
+func (s *Server) signupRecorded(r *http.Request, q signup.Request) (bool, error) {
+	key := signupKey(q)
+	if q.State == signup.Rejected {
+		return s.members.HasAudit(r.Context(), "reject_signup", q.Sub, key)
+	}
+	if s.oidc.BootstrapMember(q.Sub) {
+		return true, nil
+	}
+	member, _, err := s.members.MemberRole(r.Context(), q.Sub)
+	if err != nil || member {
+		return member, err
+	}
+	return s.members.HasAudit(r.Context(), "add", q.Sub, key)
+}
+
+func (s *Server) recordSignup(r *http.Request, me string, q signup.Request) error {
+	if q.State == signup.Rejected {
+		return s.members.RecordSignupRejection(r.Context(), me, q.Sub, signupKey(q))
+	}
+	if s.oidc.BootstrapMember(q.Sub) {
+		return nil
+	}
+	if err := s.members.AddSignupMember(r.Context(), me, q.Sub, signupKey(q)); err != nil && !errors.Is(err, userdata.ErrMemberExists) {
 		return err
 	}
-	sub, err := signupSub(r)
-	if err != nil {
-		return err
-	}
-	s.memberMu.Lock()
-	defer s.memberMu.Unlock()
-	q, err := s.oidc.Signups().Reject(r.Context(), sub, me)
-	if err != nil {
-		return signupError(err)
-	}
-	if err := s.members.RecordSignupRejection(r.Context(), me, sub); err != nil {
-		s.log.Error("signup rejected but not written to the member audit", "actor", me, "target", sub, "err", err)
-		return internalErr(err)
-	}
-	s.log.Info("signup rejected", "actor", me, "target", sub)
-	writeJSON(w, http.StatusOK, toSignupEntry(q))
 	return nil
+}
+
+func (s *Server) handleApproveSignup(w http.ResponseWriter, r *http.Request) error {
+	return s.decideSignup(w, r, signup.Approved)
+}
+
+func (s *Server) handleRejectSignup(w http.ResponseWriter, r *http.Request) error {
+	return s.decideSignup(w, r, signup.Rejected)
 }
 
 func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) error {

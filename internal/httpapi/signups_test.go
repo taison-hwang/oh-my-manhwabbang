@@ -349,8 +349,8 @@ func TestSignups_approveMakesAPlainMemberAndTellsTheApplicant(t *testing.T) {
 		t.Fatalf("applicant = member %v admin %v err %v, want a plain member", m, a, err)
 	}
 	adds := auditActions(t, e, "add")
-	if len(adds) != 1 || adds[0].Actor != subAdmin || adds[0].Target != subApplicant || adds[0].Detail != "signup" {
-		t.Fatalf("add audit = %+v, want one add of the applicant by the admin, detail signup", adds)
+	if len(adds) != 1 || adds[0].Actor != subAdmin || adds[0].Target != subApplicant || adds[0].Detail != fmt.Sprintf("signup:1:%d", fixedNow.Unix()) {
+		t.Fatalf("add audit = %+v, want one add of the applicant by the admin, detail the request key", adds)
 	}
 	if list := signupsOf(t, e, admin); len(list) != 1 || list[0] != want {
 		t.Fatalf("GET /api/signups = %+v, want the decided request", list)
@@ -393,7 +393,7 @@ func TestSignups_rejectRecordsItAndCarriesNoProfile(t *testing.T) {
 		t.Fatalf("a rejected sub has %d member rows", n)
 	}
 	rej := auditActions(t, e, "reject_signup")
-	if len(rej) != 1 || rej[0].Actor != subAdmin || rej[0].Target != subApplicant || rej[0].Detail != "" {
+	if len(rej) != 1 || rej[0].Actor != subAdmin || rej[0].Target != subApplicant || !strings.HasPrefix(rej[0].Detail, "signup:") {
 		t.Fatalf("reject audit = %+v", rej)
 	}
 	if n := resultNotes(t, e, subApplicant, signup.SignupRejected); n != 1 {
@@ -480,9 +480,10 @@ func failWrites(t *testing.T, path, table string) func() {
 	}
 }
 
-// SGI-2 criterion 7: approve spans two files. Whichever write fails, the state
-// left behind is never "approved but not a member", and sending the same
-// approve again reaches the one end state.
+// SGI-2 criterion 7 and the independent check of 4ace486: a decision spans
+// two files. auth.db takes it first; whichever write fails, the decision the
+// list shows is the one that stands, no other decision can follow it, and
+// sending the same decision again completes the user.db half exactly once.
 func TestSignups_approveSurvivesAFailureOnEitherFile(t *testing.T) {
 	endState := func(t *testing.T, e *env, admin *browser) {
 		t.Helper()
@@ -495,44 +496,97 @@ func TestSignups_approveSurvivesAFailureOnEitherFile(t *testing.T) {
 			t.Fatalf("end state: %d member rows, %d add rows, list %+v, %d approved notifications",
 				memberRows(t, e, subApplicant), len(auditActions(t, e, "add")), list, resultNotes(t, e, subApplicant, signup.SignupApproved))
 		}
+		wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusConflict, CodeConflict, "already_decided")
+		if len(auditActions(t, e, "add")) != 1 {
+			t.Fatal("an approve after the end state wrote another add")
+		}
 	}
 
-	t.Run("auth.db fails after user.db", func(t *testing.T) {
-		e, f := newSignupEnv(t)
-		submit(t, e, subApplicant)
-		admin := freshAdmin(t, e, f, subAdmin)
-		heal := failWrites(t, authDBPath(e), "signup_requests")
-		errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusInternalServerError, CodeInternal)
-		heal()
-
-		// What the half-done approve looks like: a member whose request still
-		// reads pending, so it can be approved again.
-		if memberRows(t, e, subApplicant) != 1 || len(auditActions(t, e, "add")) != 1 {
-			t.Fatal("the user.db half of the approve did not stay")
-		}
-		if list := signupsOf(t, e, admin); len(list) != 1 || list[0].State != "pending" {
-			t.Fatalf("the half-done request reads %+v, want pending", list)
-		}
-		applicant := signedIn(t, e, f, subApplicant)
-		if w := applicant.get(e, "/api/books/"+e.bookZipID); w.Code != http.StatusOK {
-			t.Fatalf("the member with a pending request reads /api/books/{bid} = %d", w.Code)
-		}
-		endState(t, e, admin)
-	})
-
-	t.Run("user.db fails first", func(t *testing.T) {
+	t.Run("auth.db fails first", func(t *testing.T) {
 		e, f := newSignupEnv(t)
 		submit(t, e, subApplicant)
 		admin := freshAdmin(t, e, f, subAdmin)
 		before := dumpRows(t, e)
-		heal := failWrites(t, e.user.Path(), "members")
+		heal := failWrites(t, authDBPath(e), "signup_requests")
 		errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusInternalServerError, CodeInternal)
 		heal()
 		if after := dumpRows(t, e); after != before {
-			t.Fatalf("a failed user.db write left a change:\nbefore %s\nafter  %s", before, after)
+			t.Fatalf("a failed auth.db write left a change:\nbefore %s\nafter  %s", before, after)
 		}
 		endState(t, e, admin)
 	})
+
+	t.Run("user.db fails after auth.db", func(t *testing.T) {
+		e, f := newSignupEnv(t)
+		submit(t, e, subApplicant)
+		admin := freshAdmin(t, e, f, subAdmin)
+		heal := failWrites(t, e.user.Path(), "members")
+		errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusInternalServerError, CodeInternal)
+
+		// What the half-done approve looks like: approved, not yet a member,
+		// and no reject can follow it.
+		if list := signupsOf(t, e, admin); len(list) != 1 || list[0].State != "approved" {
+			t.Fatalf("the half-done request reads %+v, want approved", list)
+		}
+		wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/reject", ""), http.StatusConflict, CodeConflict, "already_decided")
+		guest := newBrowser()
+		cb := f.prov.Authorize(t, f.start(e, guest, ""), subApplicant)
+		if w := guest.get(e, cb, htmlPage); w.Code != http.StatusForbidden {
+			t.Fatalf("the half-approved sub's login = %d, want 403 until the approve completes", w.Code)
+		}
+		errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusInternalServerError, CodeInternal)
+		heal()
+		if memberRows(t, e, subApplicant) != 0 || len(auditActions(t, e, "reject_signup")) != 0 {
+			t.Fatal("the failed writes left a member or a rejection")
+		}
+		endState(t, e, admin)
+		applicant := signedIn(t, e, f, subApplicant)
+		if w := applicant.get(e, "/api/books/"+e.bookZipID); w.Code != http.StatusOK {
+			t.Fatalf("the completed member's /api/books/{bid} = %d", w.Code)
+		}
+	})
+}
+
+// A reject whose audit write failed is completed by the same reject, once.
+func TestSignups_rejectSurvivesAnAuditFailure(t *testing.T) {
+	e, f := newSignupEnv(t)
+	submit(t, e, subApplicant)
+	admin := freshAdmin(t, e, f, subAdmin)
+	heal := failWrites(t, e.user.Path(), "member_audit")
+	errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/reject", ""), http.StatusInternalServerError, CodeInternal)
+	if list := signupsOf(t, e, admin); len(list) != 1 || list[0].State != "rejected" {
+		t.Fatalf("the half-done reject reads %+v, want rejected", list)
+	}
+	wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusConflict, CodeConflict, "already_decided")
+	heal()
+	got := decodeBody[SignupEntry](t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/reject", ""), http.StatusOK)
+	if got.State != "rejected" || got.DecidedBy != subAdmin {
+		t.Fatalf("the completing reject = %+v", got)
+	}
+	wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/reject", ""), http.StatusConflict, CodeConflict, "already_decided")
+	if n := len(auditActions(t, e, "reject_signup")); n != 1 || memberRows(t, e, subApplicant) != 0 ||
+		resultNotes(t, e, subApplicant, signup.SignupRejected) != 1 {
+		t.Fatalf("after the retry: %d reject rows, %d member rows, %d rejected notifications, want 1, 0, 1",
+			n, memberRows(t, e, subApplicant), resultNotes(t, e, subApplicant, signup.SignupRejected))
+	}
+}
+
+// An approved member an admin later removed is not brought back by
+// approving the old request again.
+func TestSignups_approvingAgainDoesNotUndoARemoval(t *testing.T) {
+	e, f := newSignupEnv(t)
+	submit(t, e, subApplicant)
+	admin := freshAdmin(t, e, f, subAdmin)
+	if w := admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""); w.Code != http.StatusOK {
+		t.Fatalf("approve = %d", w.Code)
+	}
+	if w := admin.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d", w.Code)
+	}
+	wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""), http.StatusConflict, CodeConflict, "already_decided")
+	if memberRows(t, e, subApplicant) != 0 || len(auditActions(t, e, "add")) != 1 {
+		t.Fatal("approving the old request again re-added a removed member")
+	}
 }
 
 // SGI-2 criterion 8: approving someone who is already a member records the
@@ -554,6 +608,9 @@ func TestSignups_approvingAnExistingMemberAddsNothing(t *testing.T) {
 	}
 	if adds := auditActions(t, e, "add"); len(adds) != 1 || adds[0].Detail != "가족" {
 		t.Fatalf("add audit = %+v, want only the manual add", adds)
+	}
+	for _, sub := range []string{subApplicant, subReader} {
+		wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+sub+"/approve", ""), http.StatusConflict, CodeConflict, "already_decided")
 	}
 }
 
@@ -768,5 +825,27 @@ func TestSignups_approveAndRejectAtOnceAgreeWithTheMembers(t *testing.T) {
 		if member := memberRows(t, e, sub) == 1; member != (q.State == signup.Approved) {
 			t.Fatalf("%s: request %s but member %v", sub, q.State, member)
 		}
+	}
+}
+
+// Retries completing one half-done reject at once write its audit row once.
+func TestSignups_concurrentRetriesCompleteARejectOnce(t *testing.T) {
+	e, f := newSignupEnv(t)
+	submit(t, e, subApplicant)
+	admin := freshAdmin(t, e, f, subAdmin)
+	heal := failWrites(t, e.user.Path(), "member_audit")
+	errorBody(t, admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/reject", ""), http.StatusInternalServerError, CodeInternal)
+	heal()
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.do(http.MethodPost, "/api/signups/"+subApplicant+"/reject", nil, admin.send, sameSite)
+		}()
+	}
+	wg.Wait()
+	if n := len(auditActions(t, e, "reject_signup")); n != 1 {
+		t.Fatalf("%d reject_signup rows after concurrent retries, want 1", n)
 	}
 }

@@ -112,9 +112,10 @@ func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
 }
 
 // AddSignupMember is AddMember for an approved signup request (ruling E-81):
-// no note, and the audit row's detail says where the member came from.
-func (db *DB) AddSignupMember(ctx context.Context, actor, sub string) error {
-	return db.addMember(ctx, actor, sub, "", "signup")
+// no note, and the audit row's detail is the request's key, which HasAudit
+// finds again.
+func (db *DB) AddSignupMember(ctx context.Context, actor, sub, key string) error {
+	return db.addMember(ctx, actor, sub, "", key)
 }
 
 func (db *DB) addMember(ctx context.Context, actor, sub, note, detail string) error {
@@ -136,15 +137,32 @@ func (db *DB) addMember(ctx context.Context, actor, sub, note, detail string) er
 	})
 }
 
-// RecordSignupRejection records that actor rejected sub's signup request.
-func (db *DB) RecordSignupRejection(ctx context.Context, actor, sub string) error {
+// RecordSignupRejection records that actor rejected sub's signup request,
+// with the request's key as the detail.
+func (db *DB) RecordSignupRejection(ctx context.Context, actor, sub, key string) error {
 	if !ValidMemberSub(sub) || actor == "" {
 		return fmt.Errorf("userdata: rejection sub or actor rejected: %w", ErrInvalidArgument)
 	}
 	now := db.now().Unix()
 	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		return audit(ctx, tx, now, actor, "reject_signup", sub, "")
+		return audit(ctx, tx, now, actor, "reject_signup", sub, key)
 	})
+}
+
+// HasAudit reports whether the audit trail holds a row of action on target
+// with exactly detail.
+func (db *DB) HasAudit(ctx context.Context, action, target, detail string) (bool, error) {
+	var one int
+	switch err := db.sqldb.QueryRowContext(ctx,
+		`SELECT 1 FROM member_audit WHERE action = ? AND target = ? AND detail = ? LIMIT 1`,
+		action, target, detail).Scan(&one); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, fmt.Errorf("reading the member audit: %w", err)
+	}
 }
 
 // RemoveMember deletes sub's row and records it. ErrNotFound when there is none.

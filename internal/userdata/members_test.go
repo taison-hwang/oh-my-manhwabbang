@@ -192,10 +192,13 @@ func TestOpen_upgradeFromV3_reachesV5WithV3RowsUnchanged(t *testing.T) {
 	}
 }
 
-func TestMembers_signupApprovalAddsAPlainMemberAuditedAsSignup(t *testing.T) {
+func TestMembers_signupApprovalAddsAPlainMemberAuditedWithTheRequestKey(t *testing.T) {
 	db, _, _ := newDB(t)
 	ctx := context.Background()
-	if err := db.AddSignupMember(ctx, "root", "carol"); err != nil {
+	if done, err := db.HasAudit(ctx, "add", "carol", "signup:7:100"); err != nil || done {
+		t.Fatalf("HasAudit before = %v %v", done, err)
+	}
+	if err := db.AddSignupMember(ctx, "root", "carol", "signup:7:100"); err != nil {
 		t.Fatal(err)
 	}
 	if m, a, err := db.MemberRole(ctx, "carol"); err != nil || !m || a {
@@ -205,32 +208,41 @@ func TestMembers_signupApprovalAddsAPlainMemberAuditedAsSignup(t *testing.T) {
 	if len(rows) != 1 || rows[0].Note != "" || rows[0].AddedBy != "root" {
 		t.Fatalf("members = %+v, want carol with no note, added by root", rows)
 	}
-	if err := db.AddSignupMember(ctx, "root", "carol"); !errors.Is(err, userdata.ErrMemberExists) {
+	if err := db.AddSignupMember(ctx, "root", "carol", "signup:7:100"); !errors.Is(err, userdata.ErrMemberExists) {
 		t.Fatalf("approving a member again = %v, want ErrMemberExists", err)
 	}
-	if err := db.AddSignupMember(ctx, "root", "bad sub"); !errors.Is(err, userdata.ErrInvalidArgument) {
+	if err := db.AddSignupMember(ctx, "root", "bad sub", "signup:8:100"); !errors.Is(err, userdata.ErrInvalidArgument) {
 		t.Fatalf("a bad sub = %v, want ErrInvalidArgument", err)
 	}
 	got, _ := db.ListAudit(ctx, 10)
-	if len(got) != 1 || got[0].Action != "add" || got[0].Actor != "root" || got[0].Target != "carol" || got[0].Detail != "signup" {
-		t.Fatalf("audit = %+v, want one add of carol by root with detail signup", got)
+	if len(got) != 1 || got[0].Action != "add" || got[0].Actor != "root" || got[0].Target != "carol" || got[0].Detail != "signup:7:100" {
+		t.Fatalf("audit = %+v, want one add of carol by root with the request key", got)
+	}
+	for _, c := range []struct{ action, target, detail string }{
+		{"add", "carol", "signup:7:100"}, {"reject_signup", "carol", "signup:7:100"},
+		{"add", "dave", "signup:7:100"}, {"add", "carol", "signup:7:101"},
+	} {
+		want := c == struct{ action, target, detail string }{"add", "carol", "signup:7:100"}
+		if done, err := db.HasAudit(ctx, c.action, c.target, c.detail); err != nil || done != want {
+			t.Errorf("HasAudit(%+v) = %v %v, want %v", c, done, err, want)
+		}
 	}
 }
 
 func TestMembers_signupRejectionIsAuditedAndAddsNoMember(t *testing.T) {
 	db, _, _ := newDB(t)
 	ctx := context.Background()
-	if err := db.RecordSignupRejection(ctx, "root", "dave"); err != nil {
+	if err := db.RecordSignupRejection(ctx, "root", "dave", "signup:3:100"); err != nil {
 		t.Fatal(err)
 	}
 	if m, _, _ := db.MemberRole(ctx, "dave"); m {
 		t.Fatal("a rejection made dave a member")
 	}
 	got, _ := db.ListAudit(ctx, 10)
-	if len(got) != 1 || got[0].Action != "reject_signup" || got[0].Actor != "root" || got[0].Target != "dave" || got[0].Detail != "" {
+	if len(got) != 1 || got[0].Action != "reject_signup" || got[0].Actor != "root" || got[0].Target != "dave" || got[0].Detail != "signup:3:100" {
 		t.Fatalf("audit = %+v, want one reject_signup of dave by root", got)
 	}
-	if err := db.RecordSignupRejection(ctx, "", "dave"); !errors.Is(err, userdata.ErrInvalidArgument) {
+	if err := db.RecordSignupRejection(ctx, "", "dave", "signup:3:100"); !errors.Is(err, userdata.ErrInvalidArgument) {
 		t.Fatalf("no actor = %v, want ErrInvalidArgument", err)
 	}
 }
