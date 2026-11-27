@@ -54,6 +54,10 @@ type membersDTO struct {
 	Members        []memberDTO `json:"members"`
 	Audit          []auditDTO  `json:"audit"`
 	CanManageAdmin bool        `json:"can_manage_admins"`
+	// Ruling E-80, MB-4: present (true) only while display profiles are
+	// collected, so a member with no profile reads as "not known yet" rather
+	// than "collection is off"; absent keeps the off server's body unchanged.
+	ProfilesCollected bool `json:"profiles_collected,omitempty"`
 }
 
 // memberGate is 404 outside oidc mode (E-79 G8) and otherwise the caller's sub.
@@ -113,6 +117,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) error
 		out.Audit = append(out.Audit, auditDTO{At: e.At, Actor: e.Actor, Action: e.Action, Target: e.Target, Detail: e.Detail})
 	}
 	if s.oidc.ProfileEnabled() {
+		out.ProfilesCollected = true
 		profiles, err := s.oidc.Profiles(r.Context())
 		if err != nil {
 			s.log.Warn("reading the display profiles; members listed without them", "err", err)

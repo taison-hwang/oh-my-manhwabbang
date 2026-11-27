@@ -3121,6 +3121,8 @@ interface MemberEntry {
   role: "admin" | "member";
   source: "config" | "app";   // "config" rows come from the configuration file
   added_at?: number; added_by?: string;
+  email?: string; email_verified?: boolean; name?: string;   // ruling E-80, table below
+  avatar_url?: string; login_provider?: string; profile_updated_at?: number;
 }
 interface MemberAuditEntry {
   at: number; actor: string;
@@ -3131,6 +3133,7 @@ interface MembersResponse {
   members: MemberEntry[];
   audit: MemberAuditEntry[];     // newest 100
   can_manage_admins: boolean;   // the caller is named in auth.oidc.admin_subs
+  profiles_collected?: true;    // ruling E-80: present only while display profiles are collected
 }
 ```
 * Every change needs a session, the 15-minute re-authentication (`403 reauth_required`) and the same-origin check
@@ -3155,8 +3158,10 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
   own `sub` only. `avatar_url` is `{base_path}/api/auth/avatar`.
 * Each `GET /api/members` entry gains the fields below when that `sub` has a stored profile, config-named members
   included; a `sub` with no profile row (never logged in since collection was turned on) has none of them, so the
-  screen can tell "unknown" apart from "empty". The `MemberEntry` interface in `web/src/api/types.ts` is extended by
-  the screen's commit (MB-4); until then these keys are on the wire only.
+  screen can tell "unknown" apart from "empty". `MembersResponse.profiles_collected` is `true` while collection is on
+  and absent while it is off, so the screen tells "collection is off" (show nothing new) from "on, but this member has
+  not logged in since" (show "unknown") without guessing from the rows; with collection off the body is byte for byte
+  what it was before the key existed. `web/src/api/types.ts` declares both (MB-4).
 
   | field | type | when present |
   |---|---|---|

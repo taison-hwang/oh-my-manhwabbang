@@ -868,6 +868,14 @@ export interface MemberEntry {
   source: 'config' | 'app'
   added_at?: number
   added_by?: string
+  /** Ruling E-80: present only for a `sub` with a stored display profile. */
+  email?: string
+  email_verified?: boolean
+  name?: string
+  /** Same-origin path, only when a re-encoded picture is stored. */
+  avatar_url?: string
+  login_provider?: string
+  profile_updated_at?: number
 }
 
 export interface MemberAuditEntry {
@@ -882,6 +890,8 @@ export interface MembersResponse {
   members: MemberEntry[]
   audit: MemberAuditEntry[]
   can_manage_admins: boolean
+  /** Present (`true`) only while the server collects display profiles. */
+  profiles_collected?: boolean
 }
 
 export interface LoginRequest {

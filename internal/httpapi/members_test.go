@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shelf/internal/auth/oidc/oidctest"
 	"shelf/internal/principal"
 	"shelf/internal/userdata"
 )
@@ -302,4 +303,44 @@ func TestMembers_listShowsTheEffectiveRoleWhenConfigAndTableOverlap(t *testing.T
 		}
 	}
 	t.Fatalf("%s is not listed: %s", subNewcomer, w.Body.String())
+}
+
+// MB-4 A3: the screen tells "collection is off" from "on, but this member has
+// not logged in since" by a flag, not by guessing from the rows. Off, the body
+// is what it was before the flag existed.
+func TestMembers_profilesCollectedFlag(t *testing.T) {
+	t.Run("off: the key is absent", func(t *testing.T) {
+		e, f := newOIDCEnv(t)
+		b := newBrowser()
+		f.login(e, b, subAdmin)
+		w := b.get(e, "/api/members")
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "profiles_collected") {
+			t.Fatalf("members with collection off = %d %s", w.Code, w.Body.String())
+		}
+	})
+	t.Run("on: true even for a member with no profile yet", func(t *testing.T) {
+		e, f, _ := profileEnv(t, map[string]oidctest.UserProfile{subAdmin: {Email: "admin@example.test"}})
+		b := newBrowser()
+		f.login(e, b, subAdmin)
+		w := b.get(e, "/api/members")
+		var out struct {
+			ProfilesCollected *bool            `json:"profiles_collected"`
+			Members           []map[string]any `json:"members"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ProfilesCollected == nil || !*out.ProfilesCollected {
+			t.Fatalf("profiles_collected = %v; body %s", out.ProfilesCollected, w.Body.String())
+		}
+		for _, m := range out.Members {
+			if m["sub"] == subReader {
+				if _, ok := m["profile_updated_at"]; ok {
+					t.Fatalf("a member who never logged in has a profile: %v", m)
+				}
+				return
+			}
+		}
+		t.Fatalf("no row for %s: %s", subReader, w.Body.String())
+	})
 }
