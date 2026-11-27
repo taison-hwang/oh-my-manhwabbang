@@ -265,7 +265,9 @@ func TestReencode_refusals(t *testing.T) {
 	bomb[20], bomb[21], bomb[22], bomb[23] = 0, 0, 0xc3, 0x50
 	wide := pngBytes(t, 1, 1)
 	wide[18], wide[19] = 0x13, 0x88 // 5000 wide
-	for _, b := range [][]byte{bomb, wide} {
+	square := pngBytes(t, 1, 1)     // 3000×3000: each side within the cap, the pixel count over it
+	square[18], square[19], square[22], square[23] = 0x0b, 0xb8, 0x0b, 0xb8
+	for _, b := range [][]byte{bomb, wide, square} {
 		binary.BigEndian.PutUint32(b[29:33], crc32.ChecksumIEEE(b[12:29]))
 	}
 	gif := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;")
@@ -279,6 +281,7 @@ func TestReencode_refusals(t *testing.T) {
 		"empty":           {nil, errPicFormat},
 		"pixel bomb":      {bomb, errPicPixels},
 		"side over limit": {wide, errPicPixels},
+		"pixels over cap": {square, errPicPixels},
 		"truncated png":   {pngBytes(t, 50, 50)[:60], errPicDecode},
 	} {
 		if _, err := reencodeAvatar(tc.b); !errors.Is(err, tc.want) {

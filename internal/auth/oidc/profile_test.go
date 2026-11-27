@@ -36,8 +36,12 @@ func TestUserinfo_offOriginIsNotCalled(t *testing.T) {
 			t.Errorf("%q was accepted", ep)
 		}
 	}
-	if hits.Load() != 0 {
-		t.Fatalf("an off-origin endpoint was called %d times", hits.Load())
+	_, other, otherHits := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"sub":"sub-a"}`)) })
+	if _, err := s.userinfo(context.Background(), other, "sub-a", "tok"); err == nil {
+		t.Error("a live endpoint on another port of the same host was accepted")
+	}
+	if hits.Load() != 0 || otherHits.Load() != 0 {
+		t.Fatalf("an off-origin endpoint was called %d+%d times", hits.Load(), otherHits.Load())
 	}
 	var auth string
 	s2, m2, _ := userinfoService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -92,5 +96,15 @@ func TestUserinfo_valuesAreCleaned(t *testing.T) {
 	})
 	if c, err := s2.userinfo(context.Background(), m2, "sub-a", "tok"); err != nil || c.Email != "" || c.EmailVerified {
 		t.Errorf("an over-long email: %q verified %v err %v, want dropped", c.Email, c.EmailVerified, err)
+	}
+}
+
+// B4: a valid answer padded past the cap is refused, not read up to the cap.
+func TestUserinfo_sizeCap(t *testing.T) {
+	s, m, _ := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"sub":"sub-a","name":"n"}` + strings.Repeat(" ", userinfoMaxBody)))
+	})
+	if _, err := s.userinfo(context.Background(), m, "sub-a", "tok"); err == nil {
+		t.Fatal("an answer over the size cap was accepted")
 	}
 }
