@@ -2033,6 +2033,15 @@ test.describe('E-74 oidc mode', () => {
           await page.goto('/')
           await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
           for (const f of await barRule(libraryHeader(page))) fails.push(`${user} ${String(width)} library: ${f}`)
+          if (width === 360) {
+            const at = await libraryHeader(page).evaluate((h) =>
+              ['라이브러리 탐색 열기', '시리즈 검색 (초성 가능)', '계정']
+                .map((n) => h.querySelector(`[aria-label^="${n}"]`)?.getBoundingClientRect())
+                .map((r) => (r === undefined ? '-' : [r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(1)).join(',')))
+                .join(' ; ') + ` ; header height ${h.getBoundingClientRect().height.toFixed(1)}`,
+            )
+            console.log(`MB-6 360 library ${user}: menu ; search ; account = ${at}`)
+          }
           await openViewerDirect(page, cloverSid, cloverBook, 1)
           const bar = viewerTopBar(page)
           if (touch) {
