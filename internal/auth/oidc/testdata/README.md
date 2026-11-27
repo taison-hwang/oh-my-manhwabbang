@@ -13,7 +13,10 @@ bf56772aef97fbf9b4a27c98b8511f2bb1ba96da4b9ccc12ab203a2496faba66  iana-ipv6-spec
 ```
 
 Test data only: `TestPicture_registryIsRefused` (`../picture_test.go`) reads every
-address block and requires `blockedPrefixes` (`../picture.go`) to refuse each one
-(ruling E-80 §2.6). Nothing embeds these files in the binary. To refresh, download
+address block and requires `blockedPrefixes` (`../picture.go`) to refuse its first,
+middle and last address (ruling E-80 §2.6), with one exception: the IPv4-mapped
+block `::ffff:0:0/96` is not refused as a whole. Each mapped address is judged by
+the IPv4 address it carries, so there the test requires the mapped and the plain
+IPv4 address to get the same answer (`::ffff:128.0.0.0` is allowed like `128.0.0.0`). Nothing embeds these files in the binary. To refresh, download
 both files again over these names, update the date and sums above, and add to
 `blockedPrefixes` whatever the test then reports as not refused.

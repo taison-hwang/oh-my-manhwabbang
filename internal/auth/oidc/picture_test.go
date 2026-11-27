@@ -135,7 +135,7 @@ func registryPrefixes(t *testing.T, file string) []netip.Prefix {
 		t.Fatal(err)
 	}
 	if len(rows) < 2 || rows[0][0] != "Address Block" {
-		t.Fatalf("%s: not the registry's CSV (header %q)", file, rows[0])
+		t.Fatalf("%s: not the registry's CSV (%d rows)", file, len(rows))
 	}
 	var out []netip.Prefix
 	for i, row := range rows[1:] {
@@ -177,7 +177,8 @@ func midAddr(p netip.Prefix) netip.Addr {
 }
 
 // E-80 §2.6: every block of both IANA registries — first, middle and last
-// address — is refused at connect time. The source is IANA's own file, not
+// address — is refused at connect time, except the IPv4-mapped block, whose
+// addresses are judged by the IPv4 address they carry. The source is IANA's own file, not
 // a list copied by hand, so a block missing from blockedPrefixes fails here.
 func TestPicture_registryIsRefused(t *testing.T) {
 	for _, file := range []string{"iana-ipv4-special-registry-1.csv", "iana-ipv6-special-registry-1.csv"} {
