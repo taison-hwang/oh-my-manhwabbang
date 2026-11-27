@@ -45,6 +45,13 @@ const SUB = {
   mallory: env('SHELF_E2E_OIDC_MALLORY'),
 } as const
 type User = keyof typeof SUB
+// Step 6 of e2e-oidc.sh (display profiles on) only; empty in step 5.
+const SUB_CAROL = process.env.SHELF_E2E_OIDC_CAROL ?? ''
+const SUB_DAVE = process.env.SHELF_E2E_OIDC_DAVE ?? ''
+const LONG_NAME = process.env.SHELF_E2E_OIDC_LONG_NAME ?? ''
+const LONG_EMAIL = process.env.SHELF_E2E_OIDC_LONG_EMAIL ?? ''
+const MARKUP_NAME = '<img src=x onerror=alert(1)>'
+const PROFILE_KEYS = ['email', 'email_verified', 'name', 'avatar_url', 'login_provider', 'profile_updated_at']
 
 const SID_COOKIE = '__Host-shelf_sid'
 const LOGIN_COOKIE = '__Host-shelf_login'
@@ -112,7 +119,7 @@ function declareSignInPage(page: Page): void {
 }
 
 /** The sign-in page of the fake: press the user's button. */
-async function chooseUser(page: Page, user: User): Promise<void> {
+async function chooseUser(page: Page, user: User | 'dave'): Promise<void> {
   await expect(page.getByRole('heading', { name: 'fake uni-auth' })).toBeVisible()
   await page.getByRole('button', { name: `${user}로 로그인` }).click()
 }
@@ -1186,4 +1193,285 @@ test.describe('E-74 oidc mode', () => {
       await u.context.close()
     }
   })
+  // Display profiles off (E-80's default): nothing new is on the wire or on screen.
+  test('(w) with display profiles off, no profile key reaches the page and no profile line is drawn', async ({
+    browser,
+  }) => {
+    const a = await signedInContext(browser, 'alice')
+    const members = await apiGet<Record<string, unknown> & { members: Record<string, unknown>[] }>(a.page, '/api/members')
+    expect(Object.keys(members).sort(), 'the members body keeps its three keys').toEqual(['audit', 'can_manage_admins', 'members'])
+    for (const m of members.members) {
+      expect(Object.keys(m).filter((k) => PROFILE_KEYS.includes(k)), String(m.sub)).toEqual([])
+    }
+    const status = await apiGet<{ user: Record<string, unknown> }>(a.page, '/api/auth/status')
+    expect(Object.keys(status.user).sort()).toEqual(['is_admin', 'sub'])
+    await expect(a.page.getByTestId('self-name')).toHaveCount(0)
+    await openSettings(a.page)
+    const list = a.page.getByRole('dialog', { name: '설정' }).getByRole('list', { name: '회원 목록' })
+    await expect(list.getByRole('listitem').first()).toBeVisible()
+    await expect(list.locator('[data-testid^="member-"]')).toHaveCount(0)
+    await expect(list).not.toContainText('확인 불가')
+    await expect(list.locator('img')).toHaveCount(0)
+    expect(a.seen).toEqual({ faults: [], foreign: [] })
+    await a.context.close()
+  })
+
+  // ---- display profiles on (E-80, MB-4): run by step 6 of e2e-oidc.sh only ----
+
+  /** A picture is shown when its <img> is there, loaded and not transparent. */
+  async function pictureState(avatar: ReturnType<Page['locator']>): Promise<'picture' | 'default'> {
+    return avatar.evaluate((el) => {
+      const img = el.querySelector('img')
+      if (img === null) return 'default'
+      return img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity !== '0' ? 'picture' : 'default'
+    })
+  }
+
+  async function avatarBox(avatar: ReturnType<Page['locator']>) {
+    const b = await avatar.boundingBox()
+    return { w: Math.round(b?.width ?? 0), h: Math.round(b?.height ?? 0) }
+  }
+
+  test('(x1) @profile a member sees only their own name and default picture, and asks for nobody else’s', async ({
+    browser,
+  }) => {
+    for (const [opts, where] of [
+      [DESKTOP, '1440px sidebar'],
+      [TOUCH, '400px drawer'],
+    ] as const) {
+      const context = await browser.newContext({ baseURL: BASE, ...opts })
+      const page = await context.newPage()
+      const seen = guard(page)
+      const asked: string[] = []
+      page.on('request', (r) => {
+        const path = new URL(r.url()).pathname
+        if (path.startsWith('/api/members') || path === '/api/auth/avatar') asked.push(path)
+      })
+      await signIn(page, 'bob')
+      if (where.includes('drawer')) await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+      const nav = page.locator('[aria-label="라이브러리 탐색"]').last()
+      const row = nav.getByTestId('self-row')
+      await expect(row.getByTestId('self-name'), where).toHaveText(LONG_NAME)
+      expect(await pictureState(row.locator('[data-avatar]')), 'uni-auth’s picture was a 404: the default').toBe('default')
+      expect(await row.locator('[data-avatar] img').count()).toBe(0)
+      await layoutHolds(page, nav, where)
+      expect([...asked], `${where}: the screen asked for no member list and no picture`).toEqual([])
+      const status = await apiGet<{ user: Record<string, unknown> }>(page, '/api/auth/status')
+      expect(status.user, 'the session’s own profile only').toMatchObject({ sub: SUB.bob, name: LONG_NAME, email: LONG_EMAIL })
+      expect(status.user.avatar_url).toBeUndefined()
+      expect((await api(page, 'GET', '/api/members')).status).toBe(403)
+      expect((await api(page, 'GET', `/api/members/${SUB.alice}/avatar`)).status).toBe(403)
+      expect(await page.content()).not.toContain('관리자 앨리스')
+      expect(seen, where).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    }
+  })
+
+  test('(x2) @profile a name made of markup is shown as text, in the rail too', async ({ browser }) => {
+    const u = await signedInContext(browser, 'mallory', { viewport: { width: 900, height: 860 } })
+    const row = u.page.locator('[aria-label="라이브러리 탐색"]').last().getByTestId('self-row')
+    const avatar = row.getByRole('img', { name: `${MARKUP_NAME} · 사용자 ID ${SUB.mallory}` })
+    await expect(avatar).toBeVisible()
+    await expect.poll(() => pictureState(avatar)).toBe('picture')
+    expect(await row.locator('img').count(), 'only the picture itself').toBe(1)
+    expect(await row.locator('img').getAttribute('src')).toBe('/api/auth/avatar')
+    await u.page.setViewportSize({ width: 1440, height: 900 })
+    await expect(row.getByTestId('self-name')).toHaveText(MARKUP_NAME)
+    expect(u.seen).toEqual({ faults: [], foreign: [] })
+    await u.context.close()
+  })
+
+  test('(x3) @profile the admin’s member list: name, email, picture, provider and what is not known', async ({
+    browser,
+  }) => {
+    for (const [opts, where] of [
+      [DESKTOP, '1440px'],
+      [TOUCH, '400px'],
+    ] as const) {
+      const a = await signedInContext(browser, 'alice', opts)
+      const body = await apiGet<{ profiles_collected?: boolean }>(a.page, '/api/members')
+      expect(body.profiles_collected).toBe(true)
+      const nav = a.page.locator('[aria-label="라이브러리 탐색"]').last()
+      if (where === '400px') await a.page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+      const self = nav.getByTestId('self-row')
+      await expect(self.getByTestId('self-name')).toHaveText('관리자 앨리스')
+      await expect.poll(() => pictureState(self.locator('[data-avatar]'))).toBe('picture')
+      if (where === '400px') await a.page.keyboard.press('Escape')
+      await openSettings(a.page)
+
+      const alice = memberRow(a.page, SUB.alice)
+      await expect(alice.getByTestId('member-name')).toHaveText('관리자 앨리스')
+      await expect(alice.getByTestId('member-email')).toHaveText(LONG_EMAIL)
+      await expect.poll(() => pictureState(alice.locator('[data-avatar]'))).toBe('picture')
+      const email = alice.getByTestId('member-email')
+      expect(
+        await email.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= window.innerWidth),
+        `${where}: the whole address is on screen`,
+      ).toBe(true)
+
+      const bob = memberRow(a.page, SUB.bob)
+      await expect(bob.getByTestId('member-name')).toHaveText(LONG_NAME)
+      await expect(bob.getByTestId('member-email')).toHaveText(`${LONG_EMAIL} (확인되지 않은 주소)`)
+      expect(await pictureState(bob.locator('[data-avatar]'))).toBe('default')
+
+      const mallory = memberRow(a.page, SUB.mallory)
+      await expect(mallory.getByTestId('member-name')).toHaveText(MARKUP_NAME)
+      await expect(mallory.getByTestId('member-email')).toHaveText('이메일 없음')
+      await expect(mallory).not.toContainText('다음에 로그인')
+      await expect.poll(() => pictureState(mallory.locator('[data-avatar]'))).toBe('picture')
+
+      const carol = memberRow(a.page, SUB_CAROL)
+      await expect(carol.getByTestId('member-unknown')).toContainText('확인 불가')
+      await expect(carol.getByTestId('member-unknown')).toContainText('이 회원이 다음에 로그인하면 채워집니다')
+      await expect(carol.getByTestId('member-email')).toHaveCount(0)
+      expect(await pictureState(carol.locator('[data-avatar]'))).toBe('default')
+
+      for (const [name, row] of [['alice', alice], ['bob', bob], ['mallory', mallory], ['carol', carol]] as const) {
+        await expect(row.getByTestId('member-provider'), `${name}: no provider claim yet`).toHaveText('로그인 제공자 확인 불가')
+        expect(await avatarBox(row.locator('[data-avatar]')), `${name}: one box for every case`).toEqual({ w: 24, h: 24 })
+      }
+      await expect(alice).toContainText('관리자')
+      await alice.getByRole('button', { name: /전체 보기/ }).click()
+      expect(await alice.locator('code').textContent()).toBe(SUB.alice)
+      expect(a.seen, where).toEqual({ faults: [], foreign: [] })
+      await a.context.close()
+    }
+  })
+
+  test('(x4) @profile a picture that fails to load leaves the default in the same box', async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: BASE })
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, 'alice')
+    await page.route(`**/api/members/${SUB.mallory}/avatar`, (r) => r.fulfill({ status: 404, body: '' }))
+    await page.route(`**/api/members/${SUB.alice}/avatar`, (r) =>
+      r.fulfill({ status: 200, contentType: 'image/jpeg', body: 'not a picture' }),
+    )
+    await page.route('**/api/auth/avatar', (r) => r.abort('connectionfailed'))
+    await page.reload()
+    const self = page.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-row')
+    await expect(self.getByTestId('self-name')).toHaveText('관리자 앨리스')
+    await openSettings(page)
+    for (const [why, avatar] of [
+      ['404', memberRow(page, SUB.mallory).locator('[data-avatar]')],
+      ['not an image', memberRow(page, SUB.alice).locator('[data-avatar]')],
+      ['network error', self.locator('[data-avatar]')],
+    ] as const) {
+      await expect(avatar.locator('img'), why).toHaveCount(0)
+      await expect(avatar.locator('svg'), why).toBeVisible()
+      expect(await avatarBox(avatar), why).toEqual({ w: 24, h: 24 })
+    }
+    expect(seen.faults).toEqual([])
+    expect(seen.foreign).toEqual([])
+    await context.close()
+  })
+
+  test('(x5) @profile signing in as someone else shows nothing of the account before, not for a frame', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ baseURL: BASE })
+    await context.addInitScript(() => {
+      const w = window as unknown as { selfSeen: string[] }
+      w.selfSeen = []
+      new MutationObserver(() => {
+        const row = document.querySelector('[data-testid="self-row"]')
+        if (row !== null) w.selfSeen.push(`${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
+      }).observe(document, { subtree: true, childList: true, characterData: true })
+    })
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, 'alice')
+    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    await expect.poll(() => pictureState(nav.getByTestId('self-row').locator('[data-avatar]'))).toBe('picture')
+    await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByText(LOGGED_OUT)).toBeVisible()
+    for (const text of ['관리자 앨리스', LONG_EMAIL, '/api/auth/avatar']) {
+      expect(await page.content(), `the logged-out page: ${text}`).not.toContain(text)
+    }
+    await expect(page.getByTestId('self-row')).toHaveCount(0)
+    await page.getByRole('link', { name: '다시 로그인' }).click()
+    await chooseUser(page, 'bob')
+    await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    await expect(nav.getByTestId('self-name')).toHaveText(LONG_NAME)
+    const frames = await page.evaluate(() => (window as unknown as { selfSeen: string[] }).selfSeen)
+    expect(frames.length, 'the observer saw the row being drawn').toBeGreaterThan(0)
+    for (const f of frames) {
+      expect(f, 'no frame of bob’s page carries alice').not.toContain('관리자 앨리스')
+      expect(f.endsWith('|0'), `no picture in bob’s row in any frame: ${f}`).toBe(true)
+    }
+    expect(seen).toEqual({ faults: [], foreign: [] })
+    await context.close()
+  })
+
+  test('(x6) @profile the server’s own pages carry no profile: sign-in, 403', async ({ page }) => {
+    declareSignInPage(page)
+    expectConsoleError(page, /status of 403/, 'the refusal page answers 403')
+    await page.goto('/')
+    await expect(page.getByText('계속하려면 로그인하세요.')).toBeVisible()
+    await page.getByRole('link', { name: 'uni-auth로 로그인' }).click()
+    await chooseUser(page, 'dave')
+    await expect(page.getByText('관리자가 설정의 ‘회원’에 추가하면', { exact: false })).toBeVisible()
+    const html = await page.content()
+    for (const text of ['데이브 외부인', 'dave@example.test', 'avatar', '<img']) {
+      expect(html, `the 403 page: ${text}`).not.toContain(text)
+    }
+    expect(html).toContain(SUB_DAVE)
+  })
+
+  for (const c of [
+    { name: '1440px sidebar, one click', touch: false },
+    { name: '400px drawer, one tap', touch: true },
+  ] as const) {
+    test(`(x7) @profile a 64-character name leaves the held logout where it is: ${c.name}`, async ({ browser }) => {
+      test.setTimeout(120_000)
+      const h = await heldWriteInLibrary(browser, c.touch)
+      await expect(h.nav.getByTestId('self-name')).toHaveText(LONG_NAME)
+      await layoutHolds(h.page, h.nav, `${c.name}, before`)
+      if (c.touch) await h.logout.tap()
+      else await h.logout.click()
+      const saving = h.nav.getByRole('button', { name: '저장 중…' })
+      await expect(saving).toBeVisible()
+      expect(await centreHits(h.page, '저장 중…'), '저장 중… under the pointer').toBe(true)
+      const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
+      await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
+      await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
+      await layoutHolds(h.page, h.nav, `${c.name}, stalled`)
+      expect(await centreHits(h.page, '저장 없이 로그아웃'), 'the button centre is what a tap or click lands on').toBe(true)
+      expect(h.posts.logout).toBe(0)
+      if (c.touch) await leave.tap()
+      else await leave.click()
+      await expect(h.page.getByText(LOGGED_OUT)).toBeVisible()
+      expect(h.posts.logout, 'one tap or click, one POST').toBe(1)
+      h.release()
+      await h.context.close()
+    })
+  }
+
+  /** The self row and the logout stay inside the navigation, one above the other. */
+  async function layoutHolds(page: Page, nav: ReturnType<Page['locator']>, where: string): Promise<void> {
+    const r = await nav.evaluate((n) => {
+      const row = n.querySelector('[data-testid="self-row"]')?.getBoundingClientRect()
+      const form = n.querySelector('form[action$="/api/auth/logout"]')
+      const button = form?.querySelector('button')?.getBoundingClientRect()
+      const box = n.getBoundingClientRect()
+      if (row === undefined || button === undefined) return null
+      return {
+        rowInside: row.left >= box.left - 1 && row.right <= box.right + 1,
+        buttonInside: button.left >= box.left - 1 && button.right <= box.right + 1 && button.bottom <= window.innerHeight,
+        rowAbove: row.bottom <= button.top + 1,
+        noScroll: (n.querySelector('[data-testid="self-row"]')?.scrollWidth ?? 0) <= Math.ceil(row.width) + 1,
+      }
+    })
+    expect(r, where).toEqual({ rowInside: true, buttonInside: true, rowAbove: true, noScroll: true })
+    void page
+  }
+
+  async function centreHits(page: Page, label: string): Promise<boolean> {
+    return page.evaluate((label) => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label)
+      const r = button?.getBoundingClientRect()
+      const at = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return button !== undefined && at !== null && button.contains(at)
+    }, label)
+  }
 })

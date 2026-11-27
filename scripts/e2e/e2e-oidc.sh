@@ -10,7 +10,11 @@
 #      loopback http exception) and start the real binary on it
 #   4. wait for the start-up scan, then curl the surface a visitor without a
 #      session reaches (§2.11 cross_origin, §2.18)
-#   5. Playwright: web/e2e/14-oidc.spec.ts under web/playwright.oidc.config.ts
+#   5. Playwright: web/e2e/14-oidc.spec.ts under web/playwright.oidc.config.ts,
+#      every case but the `@profile` ones, with display profiles off (E-80's default)
+#   6. restart the fake with email/profile registered and profiles with pictures,
+#      and the server with auth.oidc.scopes and picture_hosts on a fresh data
+#      directory, then Playwright again for the `@profile` cases only
 #
 # Everything lives under $SHELF_E2E_STATE (default /tmp/shelf-e2e-oidc-<pid>);
 # the server listens on $SHELF_E2E_OIDC_PORT (default 8792), never 9909/9910.
@@ -55,6 +59,10 @@ GOENV=(GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org GOTOOLCHAI
 SUB_ALICE="a11ce000-0000-4000-8000-00000000000a"
 SUB_BOB="b0b00000-0000-4000-8000-00000000000b"
 SUB_MALLORY="ma11000-0000-4000-8000-00000000000c"
+# Step 6 only: carol is allowed but never signs in (no profile row); dave signs
+# in at uni-auth, has a profile there and is on no list.
+SUB_CAROL="ca201000-0000-4000-8000-00000000000d"
+SUB_DAVE="dave0000-0000-4000-8000-00000000000e"
 CLIENT_ID="shelf-e2e"
 
 failures=0
@@ -107,20 +115,27 @@ step "2 · fixture and fake uni-auth"
 # ---------------------------------------------------------------------------
 env "${GOENV[@]}" CGO_ENABLED=0 go run ./tools/mkfixture -out "$STATE/fixture" >/dev/null \
   || die "building the synthetic fixture tree failed"
-"$FAKE_BIN" -addr 127.0.0.1:0 -addr-file "$STATE/fakeoidc.addr" -client-id "$CLIENT_ID" \
-  -audience "$BASE/api" -redirect-uri "$BASE/api/auth/oidc/callback" \
-  -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY" >"$FAKE_LOG" 2>&1 &
-fake_pid=$!
-for _ in $(seq 1 100); do [ -s "$STATE/fakeoidc.addr" ] && break; sleep 0.1; done
-ISSUER=$(tr -d '\n' <"$STATE/fakeoidc.addr" 2>/dev/null)
-[ -n "$ISSUER" ] || die "the fake never wrote its address: $(cat "$FAKE_LOG")"
-curl -fsS -m 5 "$ISSUER/.well-known/openid-configuration" >/dev/null || die "the fake does not answer discovery"
+# start_fake <extra args...> — sets ISSUER and fake_pid.
+start_fake() {
+  rm -f "$STATE/fakeoidc.addr"
+  "$FAKE_BIN" -addr 127.0.0.1:0 -addr-file "$STATE/fakeoidc.addr" -client-id "$CLIENT_ID" \
+    -audience "$BASE/api" -redirect-uri "$BASE/api/auth/oidc/callback" "$@" >>"$FAKE_LOG" 2>&1 &
+  fake_pid=$!
+  for _ in $(seq 1 100); do [ -s "$STATE/fakeoidc.addr" ] && break; sleep 0.1; done
+  ISSUER=$(tr -d '\n' <"$STATE/fakeoidc.addr" 2>/dev/null)
+  [ -n "$ISSUER" ] || die "the fake never wrote its address: $(cat "$FAKE_LOG")"
+  curl -fsS -m 5 "$ISSUER/.well-known/openid-configuration" >/dev/null || die "the fake does not answer discovery"
+}
+start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY"
 ok "fake uni-auth at $ISSUER"
 
 # ---------------------------------------------------------------------------
 step "3 · oidc-mode server"
 # ---------------------------------------------------------------------------
-cat >"$CONFIG" <<EOF
+# start_server — writes $CONFIG from DATA, CACHE, ALLOWED and PROFILE_KEYS and
+# starts the binary on it, logging to $LOG; waits for the start-up scan.
+start_server() {
+  cat >"$CONFIG" <<EOF
 server:
   listen: "127.0.0.1"
   port: $port
@@ -131,8 +146,8 @@ roots:
     label: "만화 (oidc E2E)"
     path: "$STATE/fixture"
 storage:
-  data_dir: "$STATE/data"
-  cache_dir: "$STATE/cache"
+  data_dir: "$DATA"
+  cache_dir: "$CACHE"
 scan:
   on_start: true
   workers: 4
@@ -153,28 +168,34 @@ auth:
     client_id: "$CLIENT_ID"
     audience: "$BASE/api"
     redirect_url: "$BASE/api/auth/oidc/callback"
-    allowed_subs: ["$SUB_ALICE", "$SUB_BOB"]
+    allowed_subs: [$ALLOWED]
     admin_subs: ["$SUB_ALICE"]
+$PROFILE_KEYS
 EOF
-TMPDIR="$STATE/tmp" "$BIN" --config "$CONFIG" >"$LOG" 2>&1 &
-server_pid=$!
-up=0
-for _ in $(seq 1 300); do
-  kill -0 "$server_pid" 2>/dev/null || die "the server exited during start-up: $(tail -20 "$LOG")"
-  curl -fsS -m 2 "$BASE/api/health" >/dev/null 2>&1 && { up=1; break; }
-  sleep 0.1
-done
-[ "$up" -eq 1 ] || die "the server did not answer /api/health within 30 s"
-owner=$(ss -ltnpH "sport = :$port" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
-[ "$owner" = "$server_pid" ] || die "port $port is held by pid(s) '$owner', not our server $server_pid"
-ok "listening on $BASE (pid $server_pid)"
+  TMPDIR="$STATE/tmp" "$BIN" --config "$CONFIG" >"$LOG" 2>&1 &
+  server_pid=$!
+  up=0
+  for _ in $(seq 1 300); do
+    kill -0 "$server_pid" 2>/dev/null || die "the server exited during start-up: $(tail -20 "$LOG")"
+    curl -fsS -m 2 "$BASE/api/health" >/dev/null 2>&1 && { up=1; break; }
+    sleep 0.1
+  done
+  [ "$up" -eq 1 ] || die "the server did not answer /api/health within 30 s"
+  owner=$(ss -ltnpH "sport = :$port" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
+  [ "$owner" = "$server_pid" ] || die "port $port is held by pid(s) '$owner', not our server $server_pid"
+  ok "listening on $BASE (pid $server_pid)"
 
-found=0
-for _ in $(seq 1 1200); do
-  grep -q 'msg="scan finished"' "$LOG" && { found=1; break; }
-  sleep 0.1
-done
-[ "$found" -eq 1 ] && ok "the start-up scan finished" || die "no 'scan finished' in $LOG within 120 s"
+  found=0
+  for _ in $(seq 1 1200); do
+    grep -q 'msg="scan finished"' "$LOG" && { found=1; break; }
+    sleep 0.1
+  done
+  [ "$found" -eq 1 ] && ok "the start-up scan finished" || die "no 'scan finished' in $LOG within 120 s"
+}
+DATA="$STATE/data" CACHE="$STATE/cache"
+ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\""
+PROFILE_KEYS=""
+start_server
 
 # ---------------------------------------------------------------------------
 step "4 · the surface without a session (E-74 §2.11, §2.18)"
@@ -219,26 +240,65 @@ else
   bad "a browser visit without a session: status $code, body $(head -c 200 "$STATE/body")"
 fi
 
+# playwright <args...> — 14-oidc.spec.ts against the running server and fake.
+playwright() {
+  ( cd web && exec setsid env PLAYWRIGHT_BASE_URL="$BASE" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+      SHELF_E2E_OIDC_ISSUER="$ISSUER" SHELF_E2E_OIDC_AUTH_DB="$DATA/auth.db" \
+      SHELF_E2E_OIDC_ALICE="$SUB_ALICE" SHELF_E2E_OIDC_BOB="$SUB_BOB" SHELF_E2E_OIDC_MALLORY="$SUB_MALLORY" \
+      pnpm exec playwright test --config playwright.oidc.config.ts "$@" ) &
+  pw_pid=$!
+  if wait "$pw_pid"; then ok "playwright $*"; else bad "playwright $*: see the list above and web/playwright-report-oidc/"; fi
+  pw_pid=""
+}
+
 # ---------------------------------------------------------------------------
-step "5 · Playwright (web/e2e/14-oidc.spec.ts)"
+step "5 · Playwright (web/e2e/14-oidc.spec.ts), display profiles off"
 # ---------------------------------------------------------------------------
 if [ "$do_playwright" -eq 0 ]; then
   echo "  skip  --no-playwright"
 else
-  ( cd web && exec setsid env PLAYWRIGHT_BASE_URL="$BASE" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-      SHELF_E2E_OIDC_ISSUER="$ISSUER" SHELF_E2E_OIDC_AUTH_DB="$STATE/data/auth.db" \
-      SHELF_E2E_OIDC_ALICE="$SUB_ALICE" SHELF_E2E_OIDC_BOB="$SUB_BOB" SHELF_E2E_OIDC_MALLORY="$SUB_MALLORY" \
-      pnpm exec playwright test --config playwright.oidc.config.ts ) &
-  pw_pid=$!
-  if wait "$pw_pid"; then ok "playwright"; else bad "playwright: see web/playwright-report-oidc/"; fi
-  pw_pid=""
+  playwright --grep-invert @profile
+fi
+
+# ---------------------------------------------------------------------------
+step "6 · display profiles on (E-80): fake with email/profile, server with scopes"
+# ---------------------------------------------------------------------------
+if [ "$do_playwright" -eq 0 ]; then
+  echo "  skip  --no-playwright"
+else
+  stop_pid "$server_pid"; server_pid=""
+  stop_pid "$fake_pid"; fake_pid=""
+  LONG_NAME="가나다라마바사아자차카타파하 Abcdefghijklmnopqrstuvwxyz 0123456789 길고긴이름끝가가가가가"  # 64 characters
+  LONG_EMAIL="a.very.long.mailbox.name.for.layout.checks@sub.domain.example.test"
+  python3 -I - "$STATE/profiles.json" <<PY
+import json, sys
+json.dump({
+    "$SUB_ALICE": {"email": "$LONG_EMAIL", "email_verified": True, "name": "관리자 앨리스", "picture": "ok"},
+    "$SUB_BOB": {"email": "$LONG_EMAIL", "email_verified": False, "name": "$LONG_NAME", "picture": "404"},
+    "$SUB_MALLORY": {"name": "<img src=x onerror=alert(1)>", "picture": "ok"},
+    "$SUB_DAVE": {"email": "dave@example.test", "email_verified": True, "name": "데이브 외부인", "picture": "ok"},
+}, open(sys.argv[1], "w"), ensure_ascii=False)
+PY
+  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY,dave=$SUB_DAVE" \
+    -registered-scopes openid,offline_access,email,profile -profiles "$STATE/profiles.json"
+  ok "fake uni-auth with display profiles at $ISSUER"
+  LOG="$STATE/server-profile.log"
+  DATA="$STATE/data-profile" CACHE="$STATE/cache-profile"
+  mkdir -p "$DATA" "$CACHE"
+  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\", \"$SUB_MALLORY\", \"$SUB_CAROL\""
+  PROFILE_KEYS='    scopes: ["openid", "email", "profile"]
+    picture_hosts: ["127.0.0.1"]'
+  start_server
+  SHELF_E2E_OIDC_CAROL="$SUB_CAROL" SHELF_E2E_OIDC_DAVE="$SUB_DAVE" \
+    SHELF_E2E_OIDC_LONG_NAME="$LONG_NAME" SHELF_E2E_OIDC_LONG_EMAIL="$LONG_EMAIL" \
+    playwright --grep @profile
 fi
 
 # ---------------------------------------------------------------------------
 step "summary"
 # ---------------------------------------------------------------------------
 stop_pid "$server_pid"; server_pid=""
-if grep -Eq 'id_token=|code_verifier=|[?&]code=[A-Za-z0-9_-]{10}' "$LOG"; then
+if cat "$STATE/server.log" "$STATE/server-profile.log" 2>/dev/null | grep -Eq 'id_token=|code_verifier=|[?&]code=[A-Za-z0-9_-]{10}'; then
   bad "server.log carries a token, a code or a verifier (E-74 §2.6)"
 else
   ok "server.log carries no code, verifier or token"
