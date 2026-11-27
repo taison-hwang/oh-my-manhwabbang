@@ -55,7 +55,7 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
         <Button
           variant="ghost"
           className="text-xs"
-          aria-label={`사용자 ID ${short} 복사`}
+          aria-label={`ID ${short} 복사`}
           onClick={() => {
             void copyWhole()
           }}
