@@ -4,8 +4,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'rea
 
 import { announceLogout, useCachedAuthStatus } from '../../api/queries'
 import type { AuthUser } from '../../api/types'
-import { logout } from '../../api/client'
-import { authLogoutUrl, getBasePath } from '../../api/urls'
+import { authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { cn } from '../../lib/cn'
@@ -22,10 +21,8 @@ const LABEL: Readonly<Record<Phase, string>> = {
 
 /**
  * The local logout, at the right of the header (MB-6) — the library's top bar
- * and the viewer's own. In oidc mode a top-level form POST: the answer is the
- * server's 로그아웃됨 page. Password mode answers a POST with 204, which would
- * leave a form navigation on the page it came from, so there it is a request
- * followed by a fresh load of the app, which then shows its login screen.
+ * and the viewer's own. A top-level form POST: the answer is the server's
+ * 로그아웃됨 page. The caller mounts it in oidc mode only.
  *
  * With `beforeSubmit` the one button carries the state, with no dialog to place:
  * 저장 중… while the viewer's unsent page lands (the POST ends the session that
@@ -40,22 +37,14 @@ const LABEL: Readonly<Record<Phase, string>> = {
 export function LogoutButton({
   compact,
   beforeSubmit,
-  mode = 'oidc',
 }: {
   compact: boolean
   /** `null`: nothing to wait for, and the click is the POST as it is without one. */
   beforeSubmit?: () => Promise<Settled> | null
-  mode?: 'oidc' | 'password'
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const formRef = useRef<HTMLFormElement>(null)
   const leaving = useRef(false)
-
-  const signOut = async (): Promise<void> => {
-    leaving.current = true
-    await logout().catch(() => undefined)
-    window.location.assign(`${getBasePath()}/`)
-  }
 
   const settleThenSubmit = async (wait: Promise<Settled>): Promise<void> => {
     setPhase('saving')
@@ -64,20 +53,10 @@ export function LogoutButton({
       setPhase('stalled')
       result = (await beforeSubmit?.()) ?? 'settled'
     }
-    if (leaving.current) return
-    if (mode === 'password') void signOut()
-    else formRef.current?.submit()
+    if (!leaving.current) formRef.current?.submit()
   }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    if (mode === 'password') {
-      event.preventDefault()
-      if (phase === 'saving' || leaving.current) return
-      const wait = phase === 'stalled' ? null : (beforeSubmit?.() ?? null)
-      if (wait === null) void signOut()
-      else void settleThenSubmit(wait)
-      return
-    }
     // At the press, not at the POST: the other tabs stop drawing this session while L-2 still waits (ruling 9b).
     announceLogout()
     if (beforeSubmit === undefined) return
@@ -141,21 +120,14 @@ export function LogoutButton({
 /**
  * Who this session is and its logout, at the right of the header (MB-6, user
  * 2026-11-28): the picture, the name — else the email, else a state, never the
- * id — and the one logout. Password mode has no profile, so it is the logout
- * alone; no-auth mode draws nothing. The default `beforeSubmit` waits for the
- * page write a reader leaving the viewer for the library leaves in flight.
+ * id — and the one logout. oidc mode only: password and no-auth modes draw
+ * nothing, as before. The default `beforeSubmit` waits for the page write a
+ * reader leaving the viewer for the library leaves in flight.
  */
 export function HeaderAccount({ beforeSubmit }: { beforeSubmit?: () => Promise<Settled> | null }) {
   const client = useQueryClient()
   const status = useCachedAuthStatus()
   const wait = beforeSubmit ?? (() => settleWrites(client))
-  if (status?.mode === 'password' && status.authenticated) {
-    return (
-      <div data-testid="header-account" className="flex flex-none items-center">
-        <LogoutButton compact beforeSubmit={wait} mode="password" />
-      </div>
-    )
-  }
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   // Keyed by sub, so nothing of the account before carries over — not its picture.
   return <SelfAccount key={status.user.sub} user={status.user} collected={status.profiles_collected === true} wait={wait} />

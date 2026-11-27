@@ -1302,9 +1302,9 @@ export function ViewerPage() {
         onDirChange={applyDir}
         onFitChange={applyFit}
         account={
-          auth.mode === "none" ? undefined : (
+          auth.mode === "oidc" ? (
             <HeaderAccount beforeSubmit={settleProgress} />
-          )
+          ) : undefined
         }
         onCover={
           detail !== undefined &&

@@ -11,6 +11,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 
@@ -53,6 +54,12 @@ const LONG_NAME = process.env.SHELF_E2E_OIDC_LONG_NAME ?? ''
 const LONG_EMAIL = process.env.SHELF_E2E_OIDC_LONG_EMAIL ?? ''
 const ERIN_EMAIL = process.env.SHELF_E2E_OIDC_ERIN_EMAIL ?? ''
 const MARKUP_NAME = '<img src=x onerror=alert(1)>'
+// Where MB-6's evidence screenshots go when set; otherwise each test's own output directory.
+const SHOTS_DIR = process.env.SHELF_E2E_SHOTS_DIR ?? ''
+
+function shotPath(name: string): string {
+  return SHOTS_DIR === '' ? test.info().outputPath(name) : join(SHOTS_DIR, name)
+}
 const PROFILE_KEYS = ['email', 'email_verified', 'name', 'avatar_url', 'login_provider', 'profile_updated_at']
 
 /** The library's top bar (MB-6): who is signed in and the logout sit at its right end. */
@@ -684,6 +691,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(bar).not.toHaveAttribute('inert')
       await expect(page.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await expect(leave).toBeVisible()
+      if (c.touch) await page.screenshot({ path: shotPath('mb6-held-400-viewer.png') })
       expect(await screen(), 'the button centre is what a tap or click lands on').toEqual({
         fullscreen: c.fullscreen,
         leaveHit: true,
@@ -1893,6 +1901,52 @@ test.describe('E-74 oidc mode', () => {
       await context.close()
     })
   }
+
+  /**
+   * MB-6's evidence: the library's top bar, 설정 › 계정 and the viewer's bar at 1440 and 400, as
+   * `mb6-{label}-{width}-{place}.png` under this test's output directory.
+   */
+  async function captureAccount(browser: Browser, user: User | 'erin' | 'frank', label: string): Promise<void> {
+    for (const [opts, width] of [
+      [DESKTOP, 1440],
+      [TOUCH, 400],
+    ] as const) {
+      const context = await browser.newContext({ baseURL: BASE, ...opts })
+      const page = await context.newPage()
+      await signIn(page, user)
+      const { cloverSid, cloverBook } = await facts(page)
+      const shot = (place: string) => page.screenshot({ path: shotPath(`mb6-${label}-${String(width)}-${place}.png`) })
+      await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
+      await shot('library')
+      await openSettings(page)
+      await expect(page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel')).toBeVisible()
+      await page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel').scrollIntoViewIfNeeded()
+      await shot('settings')
+      await page.keyboard.press('Escape')
+      await openViewerDirect(page, cloverSid, cloverBook, 1)
+      if (width === 400) {
+        const box = await viewer(page).boundingBox()
+        await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+      } else await wakeChrome(page)
+      await expect(viewerTopBar(page).getByTestId('header-account')).toBeVisible()
+      await shot('viewer')
+      await context.close()
+    }
+  }
+
+  test('(y1) captures of the account area with collection off (MB-6 evidence)', async ({ browser }) => {
+    await captureAccount(browser, 'bob', 'collection-off')
+  })
+
+  test('(y2) @profile captures of the account area: a name, an email alone, no profile, a long name (MB-6 evidence)', async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000)
+    await captureAccount(browser, 'alice', 'name')
+    await captureAccount(browser, 'erin', 'email-only')
+    await captureAccount(browser, 'frank', 'no-profile')
+    await captureAccount(browser, 'bob', 'long-name')
+  })
 
   /**
    * The account area at the right end of a top bar (MB-6): on screen, at the bar's

@@ -197,9 +197,7 @@ export function App() {
               // Keyed on the route: the viewer's button unmounts with the viewer, so a
               // wait left behind by moving on posts nothing. This one does the same.
               account={
-                shell.auth.mode === 'oidc' || shell.auth.mode === 'password' ? (
-                  <HeaderAccount key={location.pathname} />
-                ) : undefined
+                shell.auth.mode === 'oidc' ? <HeaderAccount key={location.pathname} /> : undefined
               }
             />
             <main className="min-h-0 min-w-0 flex-1 overflow-hidden">

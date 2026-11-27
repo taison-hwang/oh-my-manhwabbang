@@ -905,11 +905,11 @@ Left → right:
    `<select class="input">` `width:auto; min-width:132px; cursor:pointer; font-size:13px`.
    Options: `이름` / `수정일` / `최근 읽은 순` / `용량` / `권 수` (`name|mtime|read|size|vols`).
 6. **View toggle** — `.seg` with two `.seg-opt` radios: `그리드` / `리스트`. Checked option is an accent field.
-7. **Account** (**MB-6**, user 2026-11-28) — in an authenticated mode only, the last child of the same right-hand
+7. **Account** (**MB-6**, user 2026-11-28) — in oidc mode only, the last child of the same right-hand
    box as 5 and 6, so it ends the bar at its right edge on whatever line that box lands on. 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
    The notifications icon of SG-1 (docs/service-plan/signup-approval.md) is not built yet; it goes just before
-   the account when it is. In oidc mode: picture, the self label (§8.7), logout; in password mode the logout alone;
-   in no-auth mode nothing (the pixel baselines are no-auth scenes and do not move). The sidebar, the drawer and
+   the account when it is. Picture, the self label (§8.7), logout. Password and no-auth modes draw nothing here, as
+   before MB-6 (password mode has no logout control in the app; the pixel baselines are no-auth scenes and do not move). The sidebar, the drawer and
    the rail carry no account and no logout. Details and the narrow-width rules are §8.7.
 
 > **Amended by E-46 — item 3 is real again, and it is one box.**
@@ -1627,7 +1627,7 @@ Item 7, the **account** (**MB-6**, user 2026-11-28): the same account area as th
 sat after `라이브러리`: the viewer has one account area and one logout, and no second header. While a logout waits
 for the page write the bar stays up (the chrome hold of L-2), so 저장 중… and 저장 없이 로그아웃 stay on screen and
 pressable past the auto-hide, at 400 px too. Space and Enter on the focused logout are the button's, never a page
-turn. Password mode shows the logout alone here too; no-auth mode nothing.
+turn. Password and no-auth modes draw nothing here, as before.
 
 **The bar wraps; it does not collapse into a sheet** (**E-28**). All three groups stay inline at every
 width and the bar is allowed to become two or three rows tall. Measured **in the product**, at the four
@@ -2188,8 +2188,7 @@ Header: `.dialog-title` `flex:1` `설정` + `.btn.btn-secondary` `font-size:12px
 ### 8.7 Who is signed in, and the member list (`auth.mode: oidc` only — E-74, E-79, E-80)
 
 Password and no-auth servers draw **none** of this: no picture or name in the header, no 계정 section, no 회원
-section, and the pixel baselines (all no-auth scenes) do not move. (Password mode does have the logout at the
-header's right, §4.2 item 7.) In oidc mode the screen reads only §7.12's fields; nothing is
+section, no logout in the header, and the pixel baselines (all no-auth scenes) do not move. In oidc mode the screen reads only §7.12's fields; nothing is
 guessed from the issuer, an email domain or the `sub`.
 
 **The picture (`components/ds/Avatar`).** One round box, 24 px (`h-6 w-6`), for every case:

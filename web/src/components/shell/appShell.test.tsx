@@ -534,19 +534,13 @@ describe('who is signed in and the logout sit at the header’s right (MB-6)', (
     renderShell({ ...LOADED_ROOTS, auth: status }, '/', <p>viewer</p>, client)
   }
 
-  it.each([
-    [1440, 'oidc'],
-    [900, 'oidc'],
-    [400, 'oidc'],
-    [1440, 'password'],
-    [400, 'password'],
-  ] as const)('at %ipx in %s mode: one logout, in the banner, none in any navigation or the drawer', async (width, mode) => {
+  it.each([1440, 900, 400])('at %ipx in oidc mode: one logout, in the banner, none in any navigation or the drawer', async (width) => {
     stubViewport(width)
-    mount(mode)
+    mount('oidc')
     const banner = screen.getByRole('banner')
     const area = within(banner).getByTestId('header-account')
     expect(within(area).getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
-    expect(within(area).queryByTestId('self-name') !== null).toBe(mode === 'oidc')
+    expect(within(area).getByTestId('self-name')).toHaveTextContent('홍길동')
     expect(screen.getAllByRole('button', { name: '로그아웃' })).toHaveLength(1)
     if (width < 1024) {
       fireEvent.click(screen.getByRole('button', { name: '라이브러리 탐색 열기' }))
@@ -556,6 +550,13 @@ describe('who is signed in and the logout sit at the header’s right (MB-6)', (
       expect(within(nav).queryByRole('button', { name: '로그아웃', hidden: true })).toBeNull()
       expect(within(nav).queryByTestId('self-name')).toBeNull()
     }
+  })
+
+  it.each([1440, 400])('at %ipx in password mode: no account and no logout anywhere, as before', (width) => {
+    stubViewport(width)
+    mount('password')
+    expect(screen.queryByTestId('header-account')).toBeNull()
+    expect(screen.queryByRole('button', { name: '로그아웃', hidden: true })).toBeNull()
   })
 
   it('draws nothing more in no-auth mode', () => {

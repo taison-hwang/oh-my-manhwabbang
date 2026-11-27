@@ -443,70 +443,10 @@ describe('LogoutButton', () => {
       expect(screen.queryByRole('button')).toBeNull()
     })
 
-    it('in password mode is the logout alone, no picture and no name', () => {
+    it('draws nothing in password mode, as before', () => {
       signedIn(undefined, { mode: 'password', auth_required: true, authenticated: true })
-      const area = screen.getByTestId('header-account')
-      expect(area.querySelector('[data-avatar]')).toBeNull()
-      expect(screen.queryByTestId('self-name')).toBeNull()
-      expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
-    })
-  })
-
-  describe('in password mode', () => {
-    const mountPassword = (client: QueryClient) => {
-      client.setQueryData(queryKeys.auth.status, { ...authStatus, mode: 'password', auth_required: true, authenticated: true })
-      return render(
-        <QueryClientProvider client={client}>
-          <HeaderAccount />
-        </QueryClientProvider>,
-      )
-    }
-
-    it('logs out by a request, not a form navigation the 204 would leave on the page, then reloads', async () => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
-      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
-      try {
-        mountPassword(new QueryClient())
-        const prevented = submitsPrevented()
-        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-        expect(prevented).toEqual([true])
-        await waitFor(() => {
-          expect(fetchSpy).toHaveBeenCalledOnce()
-        })
-        const [url, init] = fetchSpy.mock.calls[0] ?? []
-        expect(typeof url === 'string' ? url : '').toMatch(/\/api\/auth\/logout$/)
-        expect(init?.method).toBe('POST')
-        expect(submit).not.toHaveBeenCalled()
-      } finally {
-        fetchSpy.mockRestore()
-        submit.mockRestore()
-      }
-    })
-
-    it('waits for a page write in flight before the request, as oidc does (L-2)', async () => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
-      try {
-        const client = new QueryClient()
-        let land: () => void = () => undefined
-        const write = client
-          .getMutationCache()
-          .build(client, {
-            mutationKey: SAVE_PROGRESS_MUTATION_KEY,
-            mutationFn: () => new Promise<void>((resolve) => (land = resolve)),
-          })
-          .execute(undefined)
-        mountPassword(client)
-        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-        expect(await screen.findByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
-        expect(fetchSpy).not.toHaveBeenCalled()
-        land()
-        await write
-        await waitFor(() => {
-          expect(fetchSpy).toHaveBeenCalledOnce()
-        })
-      } finally {
-        fetchSpy.mockRestore()
-      }
+      expect(screen.queryByTestId('header-account')).toBeNull()
+      expect(screen.queryByRole('button')).toBeNull()
     })
   })
 })
