@@ -55,6 +55,7 @@
     - MB-3 = 서버 쪽(프로필 수집·저장·제공). 일반, 독립 검증, worker-2 t15r(internal/httpapi 맥락, MW-6), `.worktrees/mb-3`, MB-2와 병렬(파일 겹침 없음: web/·web/e2e·loginpage.go를 건드리지 않는다). 요지: 요청 scope는 설정(기본 openid — 켜지 않으면 변경 전과 같다), userinfo(sub 일치 검사, 실패해도 로그인 성공), 저장은 표시용 캐시로 보고 **user.db 스키마를 올리지 않는다**(auth.db 쪽 — 옛 바이너리로 되돌릴 때 백업 복원이 필요 없게. 실행으로 확인 못 하면 [차단]), 사진은 허용 호스트 설정이 있을 때만 받아 재인코딩해 같은 출처로 제공(SSRF 방어 규칙별 실패 테스트, 원격 주소는 API에 안 나감), status·members 응답 필드, 제공자 필드는 자리만(읽는 코드는 MB-5), fakeoidc·oidctest 확장, E-74 Q7·§2.5·§2.13·§2.19·§2.6 개정과 새 결정 항목, arch-backend §7. 수용 기준 27개는 handoff `assign/worker-2/MB-3.txt`.
     - MB-4 = 화면 표시(회원 목록·본인 행의 이메일·이름·사진·제공자, '확인 불가', ui-spec 계정 영역 절, 수집을 켠 구성의 합성 e2e). MB-2·MB-3 병합 뒤, worker-3 이어서.
     - MB-5 = 제공자 claim 읽기. uni-auth의 claim 계약(MB-U R2)이 온 뒤. 그 전에는 '제공자 확인 불가'.
+  - MB-D 후속: FB-1 = 만료 세션 prompt=none 재인가의 consent_required·interaction_required 폴백 상시 테스트(테스트만, 일반, 독립 검증, worker-1 t15h, `.worktrees/fb-1`, 11-28 01:30 배정). OPS-4가 운영 scope를 넓혀 이 폴백이 실제 로그인 경로가 됐고 OPS-4에서는 임시 테스트로만 확인했다. 의존 없음(MB-5는 main dd43133). 배정문 handoff `orchestrator-drafts/assign-FB-1-2026-11-28.txt`. 계약 11의 최종 [완료]는 FB-1 병합까지 본다.
 
 ## 시작 계약 10 (modern-web-guidance 참조 개선, 2026-11-22)
 
