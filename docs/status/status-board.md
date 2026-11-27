@@ -13,7 +13,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| CF-1 | 사용자 조작: Cloudflare 대시보드 > Web Analytics > betterax.net > Manage site > Advanced options > Add rule(제외, Hostname books.betterax.net, Path *) — 또는 Account Settings Read·Write 권한의 API 토큰을 넘김 | 11-26 10:0x | 사용자가 했다고 알림(또는 토큰) | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음(변경 전 상태 기록은 끝남) | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다 |
+| CF-1 | 사용자 조작(11-27 12:44 정정): Cloudflare 대시보드 > betterax.net 도메인 > Rules > Configuration Rules에서 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) 켜기(Free 플랜 10개 지원). 앞서 안내한 Web Analytics > Manage site > Advanced options > Add rule은 Pro 이상 전용이라 쓸 수 없다(사용자 스크린샷으로 확인) | 11-26 10:0x | 사용자가 했다고 알림 | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음 | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다. 유료 업그레이드와 앱의 no-transform 변경은 하지 않는다 |
 | MB-U | uni-auth 선행 변경(R1 books 등록 scope email·profile, R2 제공자 claim, R3 사실 확인) — uni-auth Commander t15j 쪽 작업, 전달은 Commander t15f 경유 | 11-27 12:5x | uni-auth 쪽 답·완료 알림 | 없음. 결정 없이 할 수 있는 일: MB-2·MB-3 구현(제공자 claim 없이도 동작) | R1이 운영에서 확인되기 전에는 운영 scope를 넓히지 않는다 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
