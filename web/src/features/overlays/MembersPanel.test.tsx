@@ -182,7 +182,8 @@ describe('MembersPanel rows', () => {
     const rows = within(screen.getByRole('list', { name: '회원 목록' })).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     for (const row of rows) expect(row.querySelector('[data-avatar]')).not.toBeNull()
-    const sibling = rows[1]!
+    const sibling = rows[1]
+    if (sibling === undefined) throw new Error('no second row')
     await user.click(within(sibling).getByRole('button', { name: /전체 보기/ }))
     expect(within(sibling).getByText('sibling-0001-app').textContent).toBe('sibling-0001-app')
     await user.click(within(sibling).getByRole('button', { name: /복사/ }))

@@ -113,7 +113,7 @@ interface Problems {
 function problemsOf(draft: Draft): Problems {
   return {
     sub: subProblem(trimLikeServer(draft.sub)),
-    noteTooLong: [...trimLikeServer(draft.note)].length > MAX_NOTE,
+    noteTooLong: Array.from(trimLikeServer(draft.note)).length > MAX_NOTE,
   }
 }
 

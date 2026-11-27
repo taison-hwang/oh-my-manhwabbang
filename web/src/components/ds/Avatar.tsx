@@ -8,7 +8,7 @@ import { cn } from '../../lib/cn'
  */
 export const AVATAR_TONES = [
   'bg-accent-200 text-accent-800',
-  'bg-accent-400 text-accent-900',
+  'bg-accent-300 text-accent-900',
   'bg-neutral-200 text-neutral-700',
   'bg-neutral-400 text-neutral-900',
   'bg-accent-100 text-accent-700',
@@ -28,7 +28,7 @@ export function avatarTone(sub: string): AvatarTone {
     h ^= sub.charCodeAt(i)
     h = Math.imul(h, 0x01000193)
   }
-  return AVATAR_TONES[(h >>> 0) % AVATAR_TONES.length]!
+  return AVATAR_TONES[(h >>> 0) % AVATAR_TONES.length] ?? AVATAR_TONES[0]
 }
 
 /**
