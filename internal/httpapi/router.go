@@ -252,6 +252,7 @@ func buildOIDC(cfg *config.Config, user UserData, log *slog.Logger, now func() t
 		Scopes:                o.Scopes,
 		PictureHosts:          o.PictureHosts,
 		AvatarDir:             filepath.Join(cfg.Storage.CacheDir, "avatars"),
+		SignupRequests:        o.SignupRequests,
 		Hook:                  hook,
 		Now:                   now,
 		Logger:                log,

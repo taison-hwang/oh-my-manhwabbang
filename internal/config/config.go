@@ -306,6 +306,9 @@ type OIDC struct {
 	// PictureHosts are the hosts a profile picture may be downloaded from
 	// (E-80). Empty, the default, downloads nothing.
 	PictureHosts []string `yaml:"picture_hosts"`
+	// SignupRequests turns on ruling E-81's signup requests and notifications
+	// in auth.db. Off by default; older binaries reject the key.
+	SignupRequests bool `yaml:"signup_requests"`
 }
 
 // ProfileEnabled reports whether the scopes ask uni-auth for a display

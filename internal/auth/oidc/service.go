@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"shelf/internal/auth/signup"
 )
 
 // Defaults of ruling E-74 §2.4, §2.7 and §2.9.
@@ -74,6 +76,8 @@ type Config struct {
 	// the directory the re-encoded avatars are kept in.
 	PictureHosts []string
 	AvatarDir    string
+	// SignupRequests creates and sweeps E-81's signup tables in auth.db.
+	SignupRequests bool
 
 	Hook       LoginHook
 	HTTPClient Doer
@@ -96,6 +100,8 @@ type Service struct {
 	issuerOrigin string
 	// profiles is nil unless the scopes ask for a display profile.
 	profiles *profiles
+	// signups is nil unless SignupRequests is set.
+	signups *signup.Store
 
 	sidName, loginName string
 	sidPath, loginPath string
@@ -168,6 +174,15 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 			slots: make(chan struct{}, pictureWorkers), inflight: map[string]bool{},
 			fetcher: &pictureFetcher{hosts: cfg.PictureHosts, relaxedOrigin: relaxedOriginFor(cfg.Issuer)}}
 	}
+	if cfg.SignupRequests {
+		if s.signups, err = signup.Open(ctx, st.db, cfg.Now); err != nil {
+			if s.profiles != nil {
+				s.profiles.close()
+			}
+			_ = st.close()
+			return nil, err
+		}
+	}
 	// __Host- needs Path=/ and no Domain, which only an empty base path can
 	// give; it stops a sibling subdomain from planting these cookies (E-74 §2.4).
 	if cfg.BasePath == "" {
@@ -177,9 +192,7 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		s.sidName, s.loginName = "shelf_sid", "shelf_login"
 		s.sidPath, s.loginPath = cfg.BasePath+"/", cfg.BasePath+"/api/auth/oidc/"
 	}
-	if err := st.sweep(ctx, s.now()); err != nil {
-		s.log.Warn("sweeping auth.db", "err", err)
-	}
+	s.sweepDaily(ctx)
 	go s.sweepLoop()
 	return s, nil
 }
@@ -204,14 +217,27 @@ func (s *Service) sweepLoop() {
 		case <-s.stop:
 			return
 		case <-day.C:
-			if err := s.store.sweep(context.Background(), s.now()); err != nil {
-				s.log.Warn("sweeping auth.db", "err", err)
-			}
+			s.sweepDaily(context.Background())
 		case <-minute.C:
 			s.sweepGrace()
 		}
 	}
 }
+
+func (s *Service) sweepDaily(ctx context.Context) {
+	if err := s.store.sweep(ctx, s.now()); err != nil {
+		s.log.Warn("sweeping auth.db", "err", err)
+	}
+	if s.signups != nil {
+		if err := s.signups.Sweep(ctx); err != nil {
+			s.log.Warn("sweeping signup requests and notifications", "err", err)
+		}
+	}
+}
+
+// Signups is E-81's request and notification store; nil when
+// auth.oidc.signup_requests is off.
+func (s *Service) Signups() *signup.Store { return s.signups }
 
 func (s *Service) sweepGrace() {
 	s.pending.sweep()
