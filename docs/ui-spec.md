@@ -2197,8 +2197,12 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
   logged out) carry no profile.
 - a tab put away (another tab in front, or the page stored by the back/forward cache) withdraws the name,
   picture and id at once (an empty row holding the picture's box) and draws them again only after
-  `/api/auth/status` has been re-read on its return; a failed re-read keeps them withdrawn. A logout or another
-  account's sign-in in a second tab, or Back to a cached page, therefore never shows the account before.
+  `/api/auth/status` has been re-read on its return; a failed re-read keeps them withdrawn. Tabs that stay in view
+  (two windows side by side) hear each other on a `BroadcastChannel` (`shelf.auth`): a tab submitting either logout
+  form announces it and the others withdraw at once (no re-read yet — the POST may not have landed); a tab that
+  starts with a signed-in user announces its `sub` and the others re-read, withdrawing first when it is not theirs.
+  A logout or another account's sign-in in a second tab, or Back to a cached page, therefore never shows the
+  account before.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
 break opportunity stays inside the 400 px dialog — and withdraws them in the same way.

@@ -80,16 +80,53 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
   )
 }
 
+const AUTH_CHANNEL = 'shelf.auth'
+
+type AuthNews = { kind: 'logout' } | { kind: 'signed-in'; sub: string }
+
+function isAuthNews(data: unknown): data is AuthNews {
+  if (typeof data !== 'object' || data === null) return false
+  const d = data as { kind?: unknown; sub?: unknown }
+  return d.kind === 'logout' || (d.kind === 'signed-in' && typeof d.sub === 'string')
+}
+
+let shared: BroadcastChannel | null | undefined
+
+/** One channel per document: a channel never receives its own messages, so the tab hears only the others. */
+function authChannel(): BroadcastChannel | null {
+  if (shared === undefined) shared = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(AUTH_CHANNEL)
+  return shared
+}
+
+function announce(news: AuthNews): void {
+  authChannel()?.postMessage(news)
+}
+
+/** Tells this browser's other tabs that this one is logging out (both logout forms call it on submit). */
+export function announceLogout(): void {
+  announce({ kind: 'logout' })
+}
+
+let announcedSub: string | null = null
+
 /**
- * Whether the signed-in user this tab holds is known to be current. A tab put
- * away (another tab, the back/forward cache) can come back after a logout or
- * another account's sign-in elsewhere, holding the old answer; so the profile
- * is withdrawn as the tab is hidden — flushed, so a cached page is stored
- * without it — and shown again only once /api/auth/status has been re-read.
+ * Whether the signed-in user this tab holds is known to be current. Another tab
+ * can log out or sign another account in while this one sits there holding the
+ * old answer — put away (another tab in front, the back/forward cache) or side by
+ * side in a second window. So the profile is withdrawn as the tab is hidden —
+ * flushed, so a cached page is stored without it — or as another tab announces a
+ * logout, and shown again only once /api/auth/status has been re-read: on the
+ * tab's return, or when another tab announces a sign-in.
  */
 export function useSelfConfirmed(): boolean {
   const client = useQueryClient()
+  const sub = useCachedAuthStatus()?.user?.sub
   const [confirmed, setConfirmed] = useState(true)
+  useEffect(() => {
+    if (sub === undefined || sub === announcedSub) return
+    announcedSub = sub
+    announce({ kind: 'signed-in', sub })
+  }, [sub])
   useEffect(() => {
     let round = 0
     const withdraw = (): void => {
@@ -116,10 +153,24 @@ export function useSelfConfirmed(): boolean {
     const onPageShow = (event: PageTransitionEvent): void => {
       if (event.persisted) recheck()
     }
+    const channel = authChannel()
+    const onNews = (event: MessageEvent): void => {
+      const news: unknown = event.data
+      if (!isAuthNews(news)) return
+      // A logout is announced before its POST lands, so re-reading now could still name the old account.
+      if (news.kind === 'logout') {
+        withdraw()
+        return
+      }
+      if (news.sub !== client.getQueryData<{ user?: { sub: string } }>(queryKeys.auth.status)?.user?.sub) withdraw()
+      recheck()
+    }
+    channel?.addEventListener('message', onNews)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', withdraw)
     window.addEventListener('pageshow', onPageShow)
     return () => {
+      channel?.removeEventListener('message', onNews)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', withdraw)
       window.removeEventListener('pageshow', onPageShow)
@@ -150,7 +201,7 @@ export function AccountPanel() {
         {user.is_admin && <span>관리자</span>}
       </p>
       <div className="flex flex-wrap gap-2">
-        <form method="post" action={authLogoutUrl()} encType="application/x-www-form-urlencoded">
+        <form method="post" action={authLogoutUrl()} encType="application/x-www-form-urlencoded" onSubmit={announceLogout}>
           <Button type="submit" variant="secondary">
             로그아웃
           </Button>
@@ -160,6 +211,7 @@ export function AccountPanel() {
             method="post"
             action={authEndSessionUrl()}
             encType="application/x-www-form-urlencoded"
+            onSubmit={announceLogout}
           >
             <Button type="submit" variant="secondary">
               모든 서비스에서 로그아웃

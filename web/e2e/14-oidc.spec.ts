@@ -1496,7 +1496,7 @@ test.describe('E-74 oidc mode', () => {
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   }
 
-  test('(x9) @profile a second tab brought back after a logout and another sign-in shows nothing of the account before', async ({
+  test('(x9) @profile a second tab open beside a logout and another sign-in shows nothing of the account before', async ({
     browser,
   }) => {
     const context = await browser.newContext({ baseURL: BASE })
@@ -1512,20 +1512,20 @@ test.describe('E-74 oidc mode', () => {
     await expect.poll(() => pictureState(row2.locator('[data-avatar]'))).toBe('picture')
     const drawnBefore = await second.evaluate(() => (window as unknown as { selfLog: string[] }).selfLog.length)
 
-    await first.bringToFront()
-    await expect.poll(() => second.evaluate(() => document.visibilityState), 'the second tab is put away').toBe('hidden')
+    // Both tabs stay visible, as two windows side by side do: the second learns from the first.
     await first.locator('nav[aria-label="라이브러리 탐색"]').getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(first.getByText(LOGGED_OUT)).toBeVisible()
+    await expect(row2.getByTestId('self-name'), 'withdrawn as the other tab logs out').toHaveCount(0)
+    await expect(row2).not.toContainText(SUB.alice.slice(0, 8))
     await context.clearCookies()
     await first.getByRole('link', { name: '다시 로그인' }).click()
     await chooseUser(first, 'bob')
     await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
 
-    await second.bringToFront()
-    await expect(row2.getByTestId('self-name')).toHaveText(LONG_NAME)
+    await expect(row2.getByTestId('self-name'), 'the other tab’s sign-in is re-read').toHaveText(LONG_NAME)
     const after = await second.evaluate((n) => (window as unknown as { selfLog: string[] }).selfLog.slice(n), drawnBefore)
     expect(after.length, 'the observer saw the row change').toBeGreaterThan(0)
-    for (const f of after) expect(f, 'nothing of alice once the tab was put away').not.toContain('관리자 앨리스')
+    for (const f of after) expect(f, 'nothing of alice from the logout on').not.toContain('관리자 앨리스')
     expect(after.filter((f) => f.startsWith('visible:') && f.endsWith('|1')), 'bob has no picture: none drawn').toEqual([])
     expect(seenFirst).toEqual({ faults: [], foreign: [] })
     expect(seenSecond).toEqual({ faults: [], foreign: [] })

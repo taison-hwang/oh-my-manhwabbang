@@ -433,6 +433,57 @@ describe('SidebarLogout', () => {
         expect(screen.queryByTestId('self-name')).toBeNull()
       })
 
+      const tell = async (news: unknown): Promise<void> => {
+        const other = new BroadcastChannel('shelf.auth')
+        other.postMessage(news)
+        other.close()
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20))
+        })
+      }
+
+      it('another tab’s logout withdraws the profile and does not re-read before the POST can land', async () => {
+        const next = vi.fn(() => new Promise<unknown>(() => undefined))
+        mountWith(next)
+        await tell({ kind: 'logout' })
+        expect(screen.queryByTestId('self-name')).toBeNull()
+        expect(screen.getByTestId('self-row')).not.toHaveTextContent('01a173a5')
+        expect(next).not.toHaveBeenCalled()
+      })
+
+      it('another tab’s sign-in as someone else withdraws the profile until the re-read names them', async () => {
+        const BOB = '01b0b000-0000-7000-8000-00000000000b'
+        mountWith(() =>
+          Promise.resolve({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: BOB, is_admin: false, name: '밥' } }),
+        )
+        await tell({ kind: 'signed-in', sub: BOB })
+        expect(await screen.findByTestId('self-name')).toHaveTextContent('밥')
+      })
+
+      it('a logout from this tab tells the others, and this tab does not hear itself', async () => {
+        const heard: unknown[] = []
+        const other = new BroadcastChannel('shelf.auth')
+        other.onmessage = (e: MessageEvent) => heard.push(e.data)
+        const next = vi.fn(() => new Promise<unknown>(() => undefined))
+        mountWith(next)
+        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20))
+        })
+        other.close()
+        expect(heard).toContainEqual({ kind: 'logout' })
+        expect(screen.getByTestId('self-name'), 'its own news does not withdraw this tab').toHaveTextContent('앨리스')
+      })
+
+      it('ignores messages that are not auth news', async () => {
+        const next = vi.fn(() => new Promise<unknown>(() => undefined))
+        mountWith(next)
+        await tell({ kind: 'something' })
+        await tell('logout')
+        expect(screen.getByTestId('self-name')).toHaveTextContent('앨리스')
+        expect(next).not.toHaveBeenCalled()
+      })
+
       it('stays withdrawn when the re-read fails', async () => {
         mountWith(() => Promise.reject(new Error('offline')))
         setVisibility('hidden')

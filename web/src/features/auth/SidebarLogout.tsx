@@ -8,7 +8,7 @@ import { authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
-import { SubId, useSelfConfirmed } from './AccountPanel'
+import { announceLogout, SubId, useSelfConfirmed } from './AccountPanel'
 import { displayName } from './authFlow'
 
 type Phase = 'idle' | 'saving' | 'stalled'
@@ -53,13 +53,20 @@ export function SidebarLogout({
       setPhase('stalled')
       result = (await beforeSubmit?.()) ?? 'settled'
     }
-    if (!leaving.current) formRef.current?.submit()
+    if (!leaving.current) {
+      announceLogout()
+      formRef.current?.submit()
+    }
   }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    if (beforeSubmit === undefined) return
+    if (beforeSubmit === undefined) {
+      announceLogout()
+      return
+    }
     if (phase === 'stalled') {
       leaving.current = true
+      announceLogout()
       return
     }
     if (phase === 'saving') {
@@ -67,7 +74,10 @@ export function SidebarLogout({
       return
     }
     const wait = beforeSubmit()
-    if (wait === null) return
+    if (wait === null) {
+      announceLogout()
+      return
+    }
     event.preventDefault()
     void settleThenSubmit(wait)
   }
