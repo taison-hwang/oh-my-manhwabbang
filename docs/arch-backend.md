@@ -3269,9 +3269,11 @@ interface NotificationsSeenRequest {
   a member now. A call of the same decision on a request without that row writes the half and answers `200`; with
   the row it answers `409`. The half is written as auth.db recorded the decision: the audit row's actor and time, and
   an added member's `added_by` and `added_at`, are the decider and decision time, whoever sends the completing call.
-  So a member removed after a completed approval is not brought back by replaying it, and an interrupted approval ends
-  with one member row and one keyed audit row. Between the failure and the completion an approved sub is not yet a
-  member; it may also file a new request (A-22 lets an approved sub ask again).
+  So a member removed after a completed approval is not brought back by replaying it. An interrupted approval of a sub
+  who was not a member ends with one member row and one keyed `add` row; between the failure and the completion that
+  sub is not yet a member, and may also file a new request (A-22 lets an approved sub ask again). An interrupted
+  approval of a sub who already is a member (configuration or table) changes no access at any point: the sub keeps
+  signing in through that membership, and completing it adds only the keyed `approve_signup` row, no member row.
 
 ### 7.13 Endpoint summary against prd 6.3
 

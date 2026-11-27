@@ -1025,3 +1025,29 @@ func checkSignupState(t *testing.T, e *env, m *signupModel) {
 		t.Fatalf("%d result notifications with the request %s", results, m.state)
 	}
 }
+
+// An interrupted approval of a configuration member changes no access: the
+// member reads books throughout, and completing it adds only approve_signup.
+func TestSignups_interruptedApprovalOfAConfigMemberKeepsAccess(t *testing.T) {
+	e, f := newSignupEnv(t)
+	submit(t, e, subReader)
+	a, b := freshAdmin(t, e, f, subAdmin), freshAdmin(t, e, f, subAdmin2)
+	reader := signedIn(t, e, f, subReader)
+	heal := failWrites(t, e.user.Path(), "member_audit")
+	errorBody(t, a.call(e, http.MethodPost, "/api/signups/"+subReader+"/approve", ""), http.StatusInternalServerError, CodeInternal)
+	heal()
+	if w := reader.get(e, "/api/books/"+e.bookZipID); w.Code != http.StatusOK {
+		t.Fatalf("the configuration member during the interruption reads /api/books/{bid} = %d", w.Code)
+	}
+	if w := b.call(e, http.MethodPost, "/api/signups/"+subReader+"/approve", ""); w.Code != http.StatusOK {
+		t.Fatalf("completing = %d %s", w.Code, w.Body.String())
+	}
+	marks := auditActions(t, e, "approve_signup")
+	if memberRows(t, e, subReader) != 0 || len(auditActions(t, e, "add")) != 0 || len(marks) != 1 || marks[0].Actor != subAdmin {
+		t.Fatalf("after completing: %d member rows, %d add rows, approve_signup %+v; want 0, 0, one by the decider",
+			memberRows(t, e, subReader), len(auditActions(t, e, "add")), marks)
+	}
+	if w := reader.get(e, "/api/books/"+e.bookZipID); w.Code != http.StatusOK {
+		t.Fatalf("after completing /api/books/{bid} = %d", w.Code)
+	}
+}
