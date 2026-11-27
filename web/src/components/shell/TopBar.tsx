@@ -122,7 +122,14 @@ export function TopBar({
           is what these two should agree with. The chip below takes the *full*
           absolute ink instead, for a reason measured on the render rather than
           on the tokens: see its own note. */}
-      <div className="relative min-w-[220px] flex-[1_1_260px] md:max-w-[400px]">
+      {/* With an account the search breaks rows at its minimum: 260 left the account no room on the
+          search row below 768, nor at 900 beside the sort box. */}
+      <div
+        className={cn(
+          'relative min-w-[220px] md:max-w-[400px]',
+          account === undefined ? 'flex-[1_1_260px]' : 'flex-[1_1_220px]',
+        )}
+      >
         <span
           aria-hidden="true"
           className="pointer-events-none absolute left-[11px] top-1/2 -translate-y-1/2 text-on-control-dim"
@@ -206,9 +213,14 @@ export function TopBar({
 
           The scan indicator, when it is on, stays with the field on the left —
           it is a report about the library, not a control. */}
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+      <div className={cn('ml-auto flex flex-wrap items-center justify-end gap-3', account !== undefined && 'max-md:order-1')}>
         <div className="flex items-center gap-2">
-          <span className="hidden items-center gap-[6px] font-ui text-3xs uppercase tracking-[.1em] text-ink-dim md:inline-flex">
+          <span
+            className={cn(
+              'hidden items-center gap-[6px] font-ui text-3xs uppercase tracking-[.1em] text-ink-dim',
+              account === undefined ? 'md:inline-flex' : 'lg:inline-flex',
+            )}
+          >
             <ArrowDownNarrowWide size={13} aria-hidden={true} />
             Sort
           </span>
@@ -236,10 +248,12 @@ export function TopBar({
           aria-label="보기 방식"
           className="flex-none whitespace-nowrap"
         />
-        {/* Last, so the right end is the account's: a notifications icon goes just before it
-            when signup requests land (ui-spec §4.2: notifications → account → logout). */}
-        {account}
       </div>
+      {/* Last, so the right end is the account's: a notifications icon goes just before it
+          when signup requests land (ui-spec §4.2: notifications → account → logout). Below 768
+          the sort box is ordered after it, so the account ends the search row: the sort row
+          has no room left for it and would otherwise grow a row of the account alone. */}
+      {account}
       <VisuallyHidden>{view === 'grid' ? '그리드 보기' : '리스트 보기'}</VisuallyHidden>
     </header>
   )

@@ -93,7 +93,7 @@ export function LogoutButton({
       <Button
         type="submit"
         variant="secondary"
-        className={cn('gap-[7px] whitespace-nowrap text-sm', iconOnly && 'max-md:px-0')}
+        className={cn('gap-[7px] whitespace-nowrap text-sm', iconOnly && 'max-lg:w-9 max-lg:px-0')}
         aria-label={LABEL[phase]}
         // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page, where Space turns it.
         aria-disabled={phase === 'saving'}
@@ -101,7 +101,7 @@ export function LogoutButton({
         onKeyDown={keepKey}
       >
         <LogOut size={14} aria-hidden={true} />
-        <span className={iconOnly ? 'max-md:sr-only' : undefined}>{LABEL[phase]}</span>
+        <span className={iconOnly ? 'max-lg:sr-only' : undefined}>{LABEL[phase]}</span>
       </Button>
       {/* Over the content below rather than in the bar, so the notice moves nothing in it. */}
       {phase === 'stalled' && (
@@ -124,23 +124,39 @@ export function LogoutButton({
  * nothing, as before. The default `beforeSubmit` waits for the page write a
  * reader leaving the viewer for the library leaves in flight.
  */
-export function HeaderAccount({ beforeSubmit }: { beforeSubmit?: () => Promise<Settled> | null }) {
+export function HeaderAccount({
+  beforeSubmit,
+  className,
+}: {
+  beforeSubmit?: () => Promise<Settled> | null
+  className?: string
+}) {
   const client = useQueryClient()
   const status = useCachedAuthStatus()
   const wait = beforeSubmit ?? (() => settleWrites(client))
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   // Keyed by sub, so nothing of the account before carries over — not its picture.
-  return <SelfAccount key={status.user.sub} user={status.user} collected={status.profiles_collected === true} wait={wait} />
+  return (
+    <SelfAccount
+      key={status.user.sub}
+      user={status.user}
+      collected={status.profiles_collected === true}
+      wait={wait}
+      className={className}
+    />
+  )
 }
 
 function SelfAccount({
   user,
   collected,
   wait,
+  className,
 }: {
   user: AuthUser
   collected: boolean
   wait: () => Promise<Settled> | null
+  className: string | undefined
 }) {
   const label = selfLabel(user, collected)
   const hintId = useId()
@@ -150,7 +166,13 @@ function SelfAccount({
       role="group"
       aria-label={`계정 ${label.text}`}
       aria-describedby={label.hint === undefined ? undefined : hintId}
-      className="flex min-w-0 items-center gap-2"
+      // Flex basis 0 and a grid whose name track may fall to 0: the bar wraps on
+      // the picture and the logout alone, so a long name truncates instead of
+      // taking a row of its own; the large grow fills up to the whole name first.
+      className={cn(
+        'ml-auto grid max-w-max grow-[100] basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]',
+        className,
+      )}
     >
       <Avatar sub={user.sub} src={user.avatar_url} />
       {/* Below 768 the name is read, not drawn: the picture and the logout keep their room. */}

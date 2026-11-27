@@ -222,7 +222,9 @@ export function ViewerTopBar({
   const fitSeg = (
     <Seg
       aria-label="맞춤"
-      className={SEG_CLASS}
+      // Below 768 the account goes between 방향 and 맞춤: 방향's row is the one with room, and the
+      // account alone after 맞춤 would be a row of its own.
+      className={cn(SEG_CLASS, account !== undefined && 'max-md:order-2')}
       value={fit}
       options={FIT_OPTIONS}
       onChange={onFitChange}
@@ -343,7 +345,7 @@ export function ViewerTopBar({
       {dirSeg}
       {fitSeg}
       {/* The right end, as in the library's top bar (MB-6). */}
-      {account !== undefined && <div className="ml-auto flex min-w-0 items-center">{account}</div>}
+      {account}
     </div>
   )
 }

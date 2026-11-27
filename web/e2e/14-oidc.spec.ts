@@ -1955,7 +1955,7 @@ test.describe('E-74 oidc mode', () => {
    * below the bar by design.
    */
   async function headerHolds(page: Page, bar: ReturnType<Page['locator']>, where: string, notice = false): Promise<void> {
-    const r = await bar.evaluateAll((all) => {
+    const r = await bar.evaluateAll((all, transient) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const area = b?.querySelector('[data-testid="header-account"]')
       if (b === undefined || area === null || area === undefined) return null
@@ -1971,7 +1971,14 @@ test.describe('E-74 oidc mode', () => {
         .filter((el) => !area.contains(el) && !el.contains(area) && el.getBoundingClientRect().width > 0)
         .map((el) => el.getBoundingClientRect())
       const overlaps = others.filter((o) => o.left < a.right - 1 && o.right > a.left + 1 && o.top < a.bottom - 1 && o.bottom > a.top + 1)
+      // The bar without the account: same height, so the account only took room a row already had.
+      const withIt = box.height
+      const display = (area as HTMLElement).style.display
+      ;(area as HTMLElement).style.display = 'none'
+      const without = b.getBoundingClientRect().height
+      ;(area as HTMLElement).style.display = display
       return {
+        addsNoRow: transient || Math.abs(withIt - without) <= 1 ? true : `${String(withIt)} vs ${String(without)} without it`,
         onScreen: a.left >= -1 && a.right <= window.innerWidth + 1,
         atRight: box.right - a.right <= 24,
         buttonWhole: button.left >= a.left - 1 && button.right <= window.innerWidth + 1 && button.bottom <= window.innerHeight && button.width >= 36,
@@ -1981,10 +1988,9 @@ test.describe('E-74 oidc mode', () => {
         nameInside: !nameDrawn || (nameBox.left >= a.left - 1 && nameBox.right <= button.left + 1),
         overlapsNothing: overlaps.length === 0,
       }
-    })
-    expect(r, where).toEqual({ onScreen: true, atRight: true, buttonWhole: true, oneLine: true, nameInside: true, overlapsNothing: true })
+    }, notice)
+    expect(r, where).toEqual({ addsNoRow: true, onScreen: true, atRight: true, buttonWhole: true, oneLine: true, nameInside: true, overlapsNothing: true })
     void page
-    void notice
   }
 
   /** Neither the sub nor its first characters in the area's text, title, aria-label or description. */
