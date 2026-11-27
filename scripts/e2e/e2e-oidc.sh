@@ -276,9 +276,9 @@ else
   python3 -I - "$STATE/profiles.json" <<PY
 import json, sys
 json.dump({
-    "$SUB_ALICE": {"email": "$LONG_EMAIL", "email_verified": True, "name": "관리자 앨리스", "picture": "ok"},
+    "$SUB_ALICE": {"email": "$LONG_EMAIL", "email_verified": True, "name": "관리자 앨리스", "picture": "ok", "login_provider": "google"},
     "$SUB_BOB": {"email": "$LONG_EMAIL", "email_verified": False, "name": "$LONG_NAME", "picture": "404"},
-    "$SUB_MALLORY": {"name": "<img src=x onerror=alert(1)>", "picture": "ok"},
+    "$SUB_MALLORY": {"name": "<img src=x onerror=alert(1)>", "picture": "ok", "login_provider": "<b>x</b>"},
     "$SUB_ERIN": {"email": "$ERIN_EMAIL", "email_verified": True},
     "$SUB_DAVE": {"email": "dave@example.test", "email_verified": True, "name": "데이브 외부인", "picture": "ok"},
 }, open(sys.argv[1], "w"), ensure_ascii=False)

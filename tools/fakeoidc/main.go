@@ -24,9 +24,10 @@
 // order, so a test can assert which `prompt` the server sent.
 //
 // Display profiles (ruling E-80): -profiles names a JSON file of
-// {"<sub>": {"email", "email_verified", "name", "picture"}}, served by
-// /userinfo for the scopes granted. picture is "ok", "404", "text" or "big"
-// (this fake's /_fake/picture/<kind>) or a URL. -registered-scopes is the
+// {"<sub>": {"email", "email_verified", "name", "picture", "login_provider"}},
+// served by /userinfo for the scopes granted. picture is "ok", "404", "text" or
+// "big" (this fake's /_fake/picture/<kind>) or a URL; login_provider goes out
+// under the profile scope as written, any JSON value, and is left out when absent. -registered-scopes is the
 // client's registration (default openid,offline_access, as uni-auth records
 // books today); a requested scope outside it is dropped, or refused with
 // invalid_scope under -unregistered-scope reject.
@@ -74,10 +75,11 @@ type grant struct {
 
 // profile is one user's userinfo beyond sub.
 type profile struct {
-	Email         string `json:"email"`
-	EmailVerified bool   `json:"email_verified"`
-	Name          string `json:"name"`
-	Picture       string `json:"picture"`
+	Email         string          `json:"email"`
+	EmailVerified bool            `json:"email_verified"`
+	Name          string          `json:"name"`
+	Picture       string          `json:"picture"`
+	LoginProvider json.RawMessage `json:"login_provider"`
 }
 
 // Event is one authorization or end-session request, as /_fake/events reports it.
@@ -517,6 +519,9 @@ func (p *provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			out["picture"] = p.issuer + "/_fake/picture/" + prof.Picture
 		default:
 			out["picture"] = prof.Picture
+		}
+		if len(prof.LoginProvider) > 0 {
+			out["login_provider"] = prof.LoginProvider
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

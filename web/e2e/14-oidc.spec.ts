@@ -1329,8 +1329,14 @@ test.describe('E-74 oidc mode', () => {
       await expect(carol.getByTestId('member-email')).toHaveCount(0)
       expect(await pictureState(carol.locator('[data-avatar]'))).toBe('default')
 
+      // alice's userinfo says google; mallory's says <b>x</b>, which is no identifier; bob's and carol's say nothing.
+      await expect(alice.getByTestId('member-provider'), 'alice: the provider userinfo named').toHaveText('로그인 제공자 google')
+      await expect(a.page.getByTestId('account-provider'), 'the session’s own provider in 계정').toHaveText('로그인 제공자 google')
+      for (const [name, row] of [['bob', bob], ['mallory', mallory], ['carol', carol]] as const) {
+        await expect(row.getByTestId('member-provider'), `${name}: no provider`).toHaveText('로그인 제공자 확인 불가')
+      }
+      expect(await mallory.locator('b').count(), 'mallory: the rejected value is not markup either').toBe(0)
       for (const [name, row] of [['alice', alice], ['bob', bob], ['mallory', mallory], ['carol', carol]] as const) {
-        await expect(row.getByTestId('member-provider'), `${name}: no provider claim yet`).toHaveText('로그인 제공자 확인 불가')
         expect(await avatarBox(row.locator('[data-avatar]')), `${name}: one box for every case`).toEqual({ w: 24, h: 24 })
       }
       await expect(alice).toContainText('관리자')
