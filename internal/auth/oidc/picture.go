@@ -227,10 +227,11 @@ func guardAddress(_, address string, _ syscall.RawConn) error {
 }
 
 // blockedPrefixes is the one list of addresses a picture download never
-// connects to (ruling E-80 §2.6 points here). It is every entry of the IANA
-// IPv4 and IPv6 Special-Purpose Address Registries (2026-11-27), whether or
-// not the registry marks it globally reachable, plus multicast, the
-// deprecated IPv6 site-local range and the IPv4-compatible and
+// connects to (ruling E-80 §2.6 points here). It covers every entry of the
+// IANA IPv4 and IPv6 Special-Purpose Address Registries, whether or not the
+// registry marks it globally reachable — TestPicture_registryIsRefused checks
+// that against the registries' own CSV files in testdata/ — plus multicast,
+// the deprecated IPv6 site-local range and the IPv4-compatible and
 // IPv4-translated forms. An IPv4-mapped address (::ffff:0:0/96) is judged by
 // the IPv4 address it carries.
 var blockedPrefixes = func() []netip.Prefix {
@@ -244,7 +245,7 @@ var blockedPrefixes = func() []netip.Prefix {
 		// IPv4 multicast
 		"224.0.0.0/4",
 		// IPv6 registry (::/128 and ::1/128 sit inside ::/96)
-		"::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23",
+		"::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64", "2001::/23",
 		"2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10",
 		// IPv6 site-local (deprecated) and multicast
 		"fec0::/10", "ff00::/8",

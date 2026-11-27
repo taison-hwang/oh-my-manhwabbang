@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/csv"
 	"errors"
 	"hash/crc32"
 	"image"
@@ -14,7 +15,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,46 +120,109 @@ func TestPicture_relaxationNeedsALoopbackIssuer(t *testing.T) {
 	}
 }
 
-// E-80 §2.6: every special-purpose range is refused at connect time and
-// public addresses are not. The table is written from the IANA registries,
-// not from blockedPrefixes, so a range dropped from either side fails here.
-func TestPicture_blockedAddresses(t *testing.T) {
-	refused := []struct{ prefix, sample string }{
-		{"0.0.0.0/8", "0.1.2.3"}, {"10.0.0.0/8", "10.1.2.3"}, {"100.64.0.0/10", "100.127.0.1"},
-		{"127.0.0.0/8", "127.9.9.9"}, {"169.254.0.0/16", "169.254.169.254"}, {"172.16.0.0/12", "172.31.0.1"},
-		{"192.0.0.0/24", "192.0.0.170"}, {"192.0.2.0/24", "192.0.2.1"}, {"192.31.196.0/24", "192.31.196.1"},
-		{"192.52.193.0/24", "192.52.193.1"}, {"192.88.99.0/24", "192.88.99.1"}, {"192.168.0.0/16", "192.168.1.1"},
-		{"192.175.48.0/24", "192.175.48.6"}, {"198.18.0.0/15", "198.19.255.1"}, {"198.51.100.0/24", "198.51.100.7"},
-		{"203.0.113.0/24", "203.0.113.9"}, {"240.0.0.0/4", "250.1.2.3"}, {"255.255.255.255/32", "255.255.255.255"},
-		{"224.0.0.0/4", "239.255.255.250"},
-		{"::/96", "::1"}, {"::ffff:0:0:0/96", "::ffff:0:a00:1"}, {"64:ff9b::/96", "64:ff9b::a00:1"},
-		{"64:ff9b:1::/48", "64:ff9b:1::1"}, {"100::/64", "100::1"}, {"2001::/23", "2001:1ff::1"},
-		{"2001:db8::/32", "2001:db8::1"}, {"2002::/16", "2002:c000:201::1"}, {"2620:4f:8000::/48", "2620:4f:8000::42"},
-		{"3fff::/20", "3fff:fff::1"}, {"5f00::/16", "5f00::1"}, {"fc00::/7", "fd00:ec2::254"},
-		{"fe80::/10", "fe80::1"}, {"fec0::/10", "fec0::1"}, {"ff00::/8", "ff02::1"},
+// registryPrefixes reads every address block of an IANA Special-Purpose
+// Address Registry CSV (testdata/README.md). A block that does not parse
+// fails the test rather than being skipped.
+func registryPrefixes(t *testing.T, file string) []netip.Prefix {
+	t.Helper()
+	f, err := os.Open(filepath.Join("testdata", file))
+	if err != nil {
+		t.Fatal(err)
 	}
-	var want, got []string
-	for _, r := range refused {
-		want = append(want, r.prefix)
-		if !blockedIP(net.ParseIP(r.sample)) {
-			t.Errorf("%s (in %s) is not refused", r.sample, r.prefix)
+	defer func() { _ = f.Close() }()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) < 2 || rows[0][0] != "Address Block" {
+		t.Fatalf("%s: not the registry's CSV (header %q)", file, rows[0])
+	}
+	var out []netip.Prefix
+	for i, row := range rows[1:] {
+		for _, block := range strings.Split(row[0], ",") {
+			block = strings.TrimSpace(footnote.ReplaceAllString(block, ""))
+			p, err := netip.ParsePrefix(block)
+			if err != nil {
+				t.Fatalf("%s line %d: address block %q does not parse: %v", file, i+2, row[0], err)
+			}
+			out = append(out, p)
 		}
 	}
-	for _, p := range blockedPrefixes {
-		got = append(got, p.String())
+	if len(out) == 0 {
+		t.Fatalf("%s: no address block read", file)
 	}
-	slices.Sort(want)
-	slices.Sort(got)
-	if !slices.Equal(want, got) {
-		t.Errorf("blockedPrefixes and this table differ:\n code %v\n test %v", got, want)
+	return out
+}
+
+var footnote = regexp.MustCompile(`\s*\[\d+\]`)
+
+// lastAddr is the highest address in p.
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Masked().Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
 	}
-	for _, a := range []string{"::", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254"} {
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+// midAddr is the address half way through p.
+func midAddr(p netip.Prefix) netip.Addr {
+	b := p.Masked().Addr().AsSlice()
+	if p.Bits() < len(b)*8 {
+		b[p.Bits()/8] |= 0x80 >> (p.Bits() % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+// E-80 §2.6: every block of both IANA registries — first, middle and last
+// address — is refused at connect time. The source is IANA's own file, not
+// a list copied by hand, so a block missing from blockedPrefixes fails here.
+func TestPicture_registryIsRefused(t *testing.T) {
+	for _, file := range []string{"iana-ipv4-special-registry-1.csv", "iana-ipv6-special-registry-1.csv"} {
+		prefixes := registryPrefixes(t, file)
+		t.Logf("%s: %d address blocks", file, len(prefixes))
+		for _, p := range prefixes {
+			for _, a := range []netip.Addr{p.Masked().Addr(), midAddr(p), lastAddr(p)} {
+				if p == netip.MustParsePrefix("::ffff:0:0/96") {
+					// IPv4-mapped: refused exactly when the IPv4 address is.
+					if blockedIP(a.AsSlice()) != blockedIP(a.Unmap().AsSlice()) {
+						t.Errorf("%s: %s and %s are judged differently", p, a, a.Unmap())
+					}
+					continue
+				}
+				if err := guardAddress("tcp", net.JoinHostPort(a.String(), "443"), nil); err == nil {
+					t.Errorf("%s (registry block %s) is not refused", a, p)
+				}
+			}
+		}
+	}
+}
+
+// Ranges refused beyond the registries, and what must still connect.
+func TestPicture_blockedAddresses(t *testing.T) {
+	for _, a := range []string{
+		"224.0.0.1", "239.255.255.250", // IPv4 multicast
+		"ff02::1", "ff0e::1", // IPv6 multicast
+		"fec0::1", "feff:ffff::1", // site-local
+		"::a00:1", "::8.8.8.8", // IPv4-compatible
+		"::ffff:0:a00:1", "::ffff:0:808:808", // IPv4-translated
+		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", // IPv4-mapped, refused
+	} {
 		if !blockedIP(net.ParseIP(a)) {
 			t.Errorf("%s is not refused", a)
 		}
 	}
-	for _, a := range []string{"142.250.196.97", "211.249.220.24", "1.1.1.1", "::ffff:1.1.1.1",
-		"2404:6800:4004:80a::2001", "2606:4700:4700::1111", "2001:4860:4860::8888"} {
+	for _, a := range []string{
+		"1.1.1.1", "142.250.196.97", "211.249.220.24", "::ffff:1.1.1.1", "::ffff:142.250.196.97",
+		"2404:6800:4004:80a::2001", "2606:4700:4700::1111", "2001:4860:4860::8888",
+		// next to a refused range
+		"9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "172.15.255.255", "172.32.0.0",
+		"192.0.1.255", "198.17.255.255", "198.20.0.0", "223.255.255.255",
+		"3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff:1000::", "2001:200::", "2003::", "fbff:ffff::1",
+		"100:0:0:2::", "64:ff9b:2::",
+	} {
 		if blockedIP(net.ParseIP(a)) {
 			t.Errorf("public %s is refused", a)
 		}
