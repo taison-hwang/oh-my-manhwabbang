@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { authStatus } from '../../api/fixtures'
+import type { AuthUser } from '../../api/types'
 import { queryKeys, SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
 import { resetBasePath, setBasePath } from '../../api/urls'
 import { settleMutations } from '../viewer/settleMutations'
@@ -307,7 +308,7 @@ describe('SidebarLogout', () => {
   })
   describe('who is signed in (ShellLogout)', () => {
     const SUB = '01a173a5-7c1e-7d2a-9b11-0123456789ab'
-    const signedIn = (rail: boolean, user: { sub: string; is_admin: boolean } | undefined) => {
+    const signedIn = (rail: boolean, user: AuthUser | undefined) => {
       const client = new QueryClient()
       client.setQueryData(queryKeys.auth.status, {
         ...authStatus,
@@ -337,6 +338,39 @@ describe('SidebarLogout', () => {
       signedIn(true, { sub: SUB, is_admin: false })
       expect(screen.getByRole('img', { name: `사용자 ID ${SUB}` })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /전체 보기/ })).toBeNull()
+    })
+
+    it('names the session by its name, then its email, then the short id (E-80)', () => {
+      signedIn(false, { sub: SUB, is_admin: false, name: '홍길동', email: 'hong@example.test' })
+      expect(screen.getByTestId('self-name')).toHaveTextContent(/^홍길동$/)
+      cleanup()
+      signedIn(false, { sub: SUB, is_admin: false, email: 'hong@example.test' })
+      expect(screen.getByTestId('self-name')).toHaveTextContent(/^hong@example\.test$/)
+      cleanup()
+      signedIn(false, { sub: SUB, is_admin: false })
+      expect(screen.queryByTestId('self-name')).toBeNull()
+      expect(screen.getByTestId('self-row')).toHaveTextContent('01a173a5…')
+    })
+
+    it('draws the session’s own picture, and keeps the whole id one click away', () => {
+      signedIn(false, { sub: SUB, is_admin: false, name: '홍길동', avatar_url: '/api/auth/avatar' })
+      const row = screen.getByTestId('self-row')
+      expect(row.querySelector('img')).toHaveAttribute('src', '/api/auth/avatar')
+      fireEvent.click(screen.getByRole('button', { name: /전체 보기/ }))
+      expect(screen.getByText(SUB)).toBeInTheDocument()
+    })
+
+    it('prints a name as text, never as markup', () => {
+      const name = '<img src=x onerror=alert(1)>'
+      signedIn(false, { sub: SUB, is_admin: false, name })
+      expect(screen.getByTestId('self-name').textContent).toBe(name)
+      expect(screen.getByTestId('self-row').querySelector('img')).toBeNull()
+    })
+
+    it('in the rail puts the shown name into the picture’s accessible name', () => {
+      signedIn(true, { sub: SUB, is_admin: false, name: '홍길동', avatar_url: '/api/auth/avatar' })
+      expect(screen.getByRole('img', { name: `홍길동 · 사용자 ID ${SUB}` })).toBeInTheDocument()
+      expect(screen.queryByTestId('self-name')).toBeNull()
     })
 
     it('is absent without a signed-in user', () => {

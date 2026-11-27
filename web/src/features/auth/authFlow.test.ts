@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
 import type { AuthStatus } from '../../api/types'
 import { resetBasePath, setBasePath } from '../../api/urls'
-import { decideAuthAction, redirectWouldLoop, shortSub } from './authFlow'
+import { decideAuthAction, displayName, redirectWouldLoop, shortSub } from './authFlow'
 
 afterEach(() => {
   resetBasePath()
@@ -142,4 +142,13 @@ describe('403 reasons', () => {
 it('shortSub keeps short ids whole', () => {
   expect(shortSub('abc')).toBe('abc')
   expect(shortSub('abcdef0123456789')).toBe('abcdef01…')
+})
+
+describe('displayName (E-80)', () => {
+  it('is the name, else the email, else nothing — an empty value counts as missing', () => {
+    expect(displayName({ name: '홍길동', email: 'h@example.test' })).toBe('홍길동')
+    expect(displayName({ name: '', email: 'h@example.test' })).toBe('h@example.test')
+    expect(displayName({ email: '' })).toBeNull()
+    expect(displayName({})).toBeNull()
+  })
 })

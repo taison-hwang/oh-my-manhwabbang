@@ -119,3 +119,13 @@ describe('AccountPanel identity', () => {
     expect(panel.querySelector('[data-avatar]')).not.toBeNull()
   })
 })
+
+describe('AccountPanel display profile (E-80)', () => {
+  it('shows the session’s own name and picture beside the id', () => {
+    mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, name: '홍길동', avatar_url: '/api/auth/avatar' } })
+    const panel = screen.getByTestId('account-panel')
+    expect(panel).toHaveTextContent('홍길동')
+    expect(panel.querySelector('img')).toHaveAttribute('src', '/api/auth/avatar')
+    expect(panel).toHaveTextContent('abcdef01…')
+  })
+})

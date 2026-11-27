@@ -123,3 +123,13 @@ export function signInUrl(returnTo: string): string {
 export function shortSub(sub: string): string {
   return sub.length <= 8 ? sub : `${sub.slice(0, 8)}…`
 }
+
+/**
+ * The name an account is shown by (ruling E-80): its name, else its email, else
+ * null — the caller then shows the short id it already prints.
+ */
+export function displayName(profile: { name?: string; email?: string }): string | null {
+  if (profile.name !== undefined && profile.name !== '') return profile.name
+  if (profile.email !== undefined && profile.email !== '') return profile.email
+  return null
+}

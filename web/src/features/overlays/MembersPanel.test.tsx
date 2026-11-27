@@ -287,3 +287,149 @@ describe('MembersPanel add form', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('MembersPanel display profile (E-80)', () => {
+  const BOSS = 'boss-0001-config'
+  const rowsOf = async (body: MembersResponse): Promise<HTMLElement[]> => {
+    server.use(http.get(`${ORIGIN}/api/members`, () => HttpResponse.json(body)))
+    mount({ sub: BOSS, is_admin: true })
+    const listEl = await screen.findByRole('list', { name: '회원 목록' })
+    return within(listEl).findAllByRole('listitem')
+  }
+  const at = (rows: HTMLElement[], i: number): HTMLElement => {
+    const row = rows[i]
+    if (row === undefined) throw new Error(`no row ${String(i)}`)
+    return row
+  }
+  const profiled = {
+    email: 'sib@example.test',
+    email_verified: true,
+    name: '동생 이름',
+    avatar_url: '/api/members/sibling-0001-app/avatar',
+    profile_updated_at: 1_700_000_100,
+  }
+
+  it('with collection off, adds nothing to the row', async () => {
+    const row = at(await rowsOf(list()), 1)
+    expect(row.querySelector('[data-testid^="member-"]')).toBeNull()
+    expect(row).not.toHaveTextContent('확인 불가')
+    expect(row).not.toHaveTextContent('이메일')
+    expect(row.querySelector('img')).toBeNull()
+  })
+
+  it('shows the name first, then the email, picture and provider as the server gave them', async () => {
+    const base = list()
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: base.members.map((m) => (m.source === 'app' ? { ...m, ...profiled, login_provider: 'google' } : m)),
+    })
+    const row = at(rows, 1)
+    expect(within(row).getByTestId('member-name')).toHaveTextContent(/^동생 이름$/)
+    expect(within(row).getByTestId('member-email')).toHaveTextContent(/^sib@example\.test$/)
+    expect(within(row).getByTestId('member-provider')).toHaveTextContent('로그인 제공자 google')
+    expect(row.querySelector('img')).toHaveAttribute('src', profiled.avatar_url)
+    expect(row).toHaveTextContent('동생')
+    expect(row).toHaveTextContent('sibling-…')
+    expect(row).not.toHaveTextContent('확인 불가')
+  })
+
+  it('falls back to the email, then leaves the note and short id as before', async () => {
+    const base = list()
+    const noName = { email: profiled.email, email_verified: true, avatar_url: profiled.avatar_url, profile_updated_at: 1 }
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: [
+        { ...base.members[0], sub: BOSS, note: '', role: 'admin', source: 'config', email_verified: false, profile_updated_at: 1 },
+        { ...base.members[1], sub: 'sibling-0001-app', note: '동생', role: 'member', source: 'app', ...noName },
+      ],
+    })
+    expect(within(at(rows, 1)).getByTestId('member-name')).toHaveTextContent(/^sib@example\.test$/)
+    expect(within(at(rows, 0)).queryByTestId('member-name')).toBeNull()
+  })
+
+  it('tells a member never seen since collection began apart from one with no email', async () => {
+    const base = list()
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: [
+        { sub: BOSS, note: '', role: 'admin', source: 'config', email_verified: false, profile_updated_at: 1 },
+        { sub: 'sibling-0001-app', note: '동생', role: 'member', source: 'app' },
+      ],
+    })
+    const noEmail = at(rows, 0)
+    expect(within(noEmail).getByTestId('member-email')).toHaveTextContent('이메일 없음')
+    expect(noEmail).not.toHaveTextContent('다음에 로그인')
+    const unseen = at(rows, 1)
+    expect(within(unseen).getByTestId('member-unknown')).toHaveTextContent('확인 불가')
+    expect(within(unseen).getByTestId('member-unknown')).toHaveTextContent('이 회원이 다음에 로그인하면 채워집니다')
+    expect(within(unseen).queryByTestId('member-email')).toBeNull()
+    for (const row of [noEmail, unseen]) {
+      const provider = within(row).getByTestId('member-provider')
+      expect(provider).toHaveTextContent(/^로그인 제공자 확인 불가$/)
+    }
+  })
+
+  it('right after collection is turned on, when no member has a profile yet, says so on every row', async () => {
+    const rows = await rowsOf({ ...list(), profiles_collected: true })
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(within(row).getByTestId('member-unknown')).toHaveTextContent('이 회원이 다음에 로그인하면 채워집니다')
+    }
+  })
+
+  it('marks an unverified address', async () => {
+    const base = list()
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: base.members.map((m) => (m.source === 'app' ? { ...m, ...profiled, email_verified: false } : m)),
+    })
+    expect(within(at(rows, 1)).getByTestId('member-email')).toHaveTextContent('확인되지 않은 주소')
+  })
+
+  it('prints names and emails as text, never as markup', async () => {
+    const base = list()
+    const name = '<img src=x onerror=alert(1)>'
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: base.members.map((m) =>
+        m.source === 'app' ? { ...m, email_verified: false, name, email: '<b>x</b>@e.test', profile_updated_at: 1 } : m,
+      ),
+    })
+    const row = at(rows, 1)
+    expect(within(row).getByTestId('member-name').textContent).toBe(name)
+    expect(row.querySelector('img')).toBeNull()
+    expect(row.querySelector('b')).toBeNull()
+  })
+
+  it('keeps two members with one email apart: the removal reaches only the clicked row', async () => {
+    let deleted = ''
+    server.use(
+      http.delete(`${ORIGIN}/api/members/:sub`, ({ params }) => {
+        deleted = String(params.sub)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const same = { email: 'same@example.test', email_verified: true, profile_updated_at: 1 }
+    const rows = await rowsOf({
+      ...list(),
+      profiles_collected: true,
+      members: [
+        { sub: BOSS, note: '', role: 'admin', source: 'config' },
+        { sub: 'twin-a', note: '', role: 'member', source: 'app', ...same },
+        { sub: 'twin-b', note: '', role: 'member', source: 'app', ...same },
+      ],
+    })
+    expect(rows).toHaveLength(3)
+    const user = userEvent.setup()
+    await user.click(within(at(rows, 2)).getByRole('button', { name: '제거' }))
+    await user.click(within(at(rows, 2)).getByRole('button', { name: '제거 확인' }))
+    await waitFor(() => {
+      expect(deleted).toBe('twin-b')
+    })
+  })
+})

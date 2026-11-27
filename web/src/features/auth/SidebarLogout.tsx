@@ -3,11 +3,13 @@ import { LogOut } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
 import { useCachedAuthStatus } from '../../api/queries'
+import type { AuthUser } from '../../api/types'
 import { authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
 import { SubId } from './AccountPanel'
+import { displayName } from './authFlow'
 
 type Phase = 'idle' | 'saving' | 'stalled'
 
@@ -114,27 +116,41 @@ export function SidebarLogout({
  */
 export function ShellLogout({ rail }: { rail: boolean }) {
   const client = useQueryClient()
-  const sub = useCachedAuthStatus()?.user?.sub
+  const user = useCachedAuthStatus()?.user
   return (
     <div className="flex flex-col gap-2">
-      {sub !== undefined && <SelfRow sub={sub} rail={rail} />}
+      {user !== undefined && <SelfRow key={user.sub} user={user} rail={rail} />}
       <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
     </div>
   )
 }
 
-/** Who this session is — the session's own sub from /api/auth/status, nobody else's. */
-function SelfRow({ sub, rail }: { sub: string; rail: boolean }) {
+/**
+ * Who this session is — the session's own user from /api/auth/status, nobody
+ * else's. Keyed by sub, so a picture from the account before never carries over.
+ */
+function SelfRow({ user, rail }: { user: AuthUser; rail: boolean }) {
+  const { sub } = user
+  const shown = displayName(user)
   if (rail) {
     return (
       <div data-testid="self-row" className="flex justify-center">
-        <Avatar sub={sub} label={`사용자 ID ${sub}`} />
+        <Avatar
+          sub={sub}
+          src={user.avatar_url}
+          label={shown === null ? `사용자 ID ${sub}` : `${shown} · 사용자 ID ${sub}`}
+        />
       </div>
     )
   }
   return (
     <div data-testid="self-row" className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-ink-muted">
-      <Avatar sub={sub} />
+      <Avatar sub={sub} src={user.avatar_url} />
+      {shown !== null && (
+        <span data-testid="self-name" className="min-w-0 grow basis-0 truncate text-ink" title={shown}>
+          {shown}
+        </span>
+      )}
       <SubId sub={sub} />
     </div>
   )

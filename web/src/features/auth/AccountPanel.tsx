@@ -5,7 +5,7 @@ import { authEndSessionUrl, authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { VisuallyHidden } from '../../components/ds/VisuallyHidden'
-import { shortSub } from './authFlow'
+import { displayName, shortSub } from './authFlow'
 
 type CopyNote = 'none' | 'copied' | 'manual'
 
@@ -86,12 +86,14 @@ export function AccountPanel() {
   const status = useCachedAuthStatus()
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   const { user } = status
+  const shown = displayName(user)
 
   return (
     <section className="flex flex-col gap-2" data-testid="account-panel">
       <h3 className="h6">계정</h3>
       <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-        <Avatar sub={user.sub} />
+        <Avatar key={user.sub} sub={user.sub} src={user.avatar_url} />
+        {shown !== null && <span className="text-ink">{shown}</span>}
         <SubId sub={user.sub} />
         {user.is_admin && <span>관리자</span>}
       </p>

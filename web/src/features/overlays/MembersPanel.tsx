@@ -14,7 +14,7 @@ import { Button } from '../../components/ds/Button'
 import { Input } from '../../components/ds/Input'
 import { formatDate } from '../../lib/format'
 import { SubId } from '../auth/AccountPanel'
-import { shortSub } from '../auth/authFlow'
+import { displayName, shortSub } from '../auth/authFlow'
 
 /**
  * 회원 — the allow list of `auth.mode: oidc`, managed in the app (ruling E-79). Shown to
@@ -125,6 +125,37 @@ function origin(m: MemberEntry): string {
   return parts.join(' · ')
 }
 
+/**
+ * Ruling E-80, collection on: what the server knows of a member. A row with no
+ * `profile_updated_at` has no profile yet, which only a sign-in can fill; the
+ * provider is unknown until uni-auth defines it, which no sign-in fills.
+ */
+function ProfileLine({ member }: { member: MemberEntry }) {
+  const provider = (
+    <span data-testid="member-provider">
+      {`로그인 제공자 ${member.login_provider ?? '확인 불가'}`}
+    </span>
+  )
+  if (member.profile_updated_at === undefined) {
+    return (
+      <span className="flex basis-full flex-wrap gap-x-2 text-xs text-ink-dim">
+        <span data-testid="member-unknown">이메일·이름 확인 불가 — 이 회원이 다음에 로그인하면 채워집니다</span>
+        {provider}
+      </span>
+    )
+  }
+  return (
+    <span className="flex basis-full flex-wrap gap-x-2 text-xs text-ink-dim">
+      <span data-testid="member-email" className="break-all">
+        {member.email === undefined || member.email === ''
+          ? '이메일 없음'
+          : `${member.email}${member.email_verified === true ? '' : ' (확인되지 않은 주소)'}`}
+      </span>
+      {provider}
+    </span>
+  )
+}
+
 const ACTION_TEXT: Readonly<Record<MemberAuditEntry['action'], string>> = {
   add: '추가',
   remove: '제거',
@@ -148,6 +179,7 @@ export function MembersPanel() {
   const noteErrorId = useId()
   if (!enabled) return null
   const me = status.user?.sub
+  const collected = members.data?.profiles_collected === true
 
   const fail = (error: Error): void => {
     setMessage(errorText(error))
@@ -234,9 +266,15 @@ export function MembersPanel() {
       <ul className="flex flex-col gap-1" aria-label="회원 목록">
         {rows.map((m) => (
           <li key={m.sub} className="flex flex-wrap items-center gap-2 text-sm">
-            <Avatar sub={m.sub} />
+            <Avatar sub={m.sub} src={m.avatar_url} />
+            {collected && displayName(m) !== null && (
+              <span data-testid="member-name" className="break-all text-ink">
+                {displayName(m)}
+              </span>
+            )}
             <SubId sub={m.sub} copy />
             {m.note !== '' && <span className="text-ink-muted">{m.note}</span>}
+            {collected && <ProfileLine member={m} />}
             <span className="text-xs text-ink-dim">
               {`${m.role === 'admin' ? '관리자' : '회원'} · ${origin(m)}`}
             </span>
