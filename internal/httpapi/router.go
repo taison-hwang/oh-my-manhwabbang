@@ -458,7 +458,6 @@ func (s *Server) routes() http.Handler {
 		http.MethodGet:  s.adminOnly(s.handleListMembers),
 		http.MethodPost: s.adminReauth(s.handleAddMember),
 	}))
-	mux.Handle("/api/members/{sub}/avatar", s.get(s.adminOnly(s.handleMemberAvatar)))
 	mux.Handle("/api/members/{sub}", s.methods(map[string]handlerFunc{
 		http.MethodPatch:  s.adminReauth(s.handleSetMemberAdmin),
 		http.MethodDelete: s.adminReauth(s.handleRemoveMember),
@@ -478,6 +477,12 @@ func (s *Server) routes() http.Handler {
 		http.MethodPost: s.handleProgressImport,
 	}))
 
+	// Unlike A-11's routes these exist only while profile collection is on:
+	// ruling E-80 requires a server without it to answer exactly as before.
+	if s.oidc != nil && s.oidc.ProfileEnabled() {
+		mux.Handle("/api/auth/avatar", s.get(s.handleOwnAvatar))
+		mux.Handle("/api/members/{sub}/avatar", s.get(s.adminOnly(s.handleMemberAvatar)))
+	}
 	mux.Handle("/api/auth/status", s.get(s.handleAuthStatus))
 	mux.Handle("/api/auth/login", s.methods(map[string]handlerFunc{
 		http.MethodPost: s.handleLogin,
@@ -485,7 +490,6 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/api/auth/logout", s.methods(map[string]handlerFunc{
 		http.MethodPost: s.handleLogout,
 	}))
-	mux.Handle("/api/auth/avatar", s.get(s.handleOwnAvatar))
 	mux.Handle("/api/auth/oidc/start", s.get(s.handleOIDCStart))
 	mux.Handle("/api/auth/oidc/callback", s.get(s.handleOIDCCallback))
 	mux.Handle("/api/auth/oidc/end-session", s.methods(map[string]handlerFunc{

@@ -136,9 +136,11 @@ func TestProfile_offByDefaultChangesNothing(t *testing.T) {
 			}
 		}
 	}
+	unknown := b2.get(e, "/api/no-such-endpoint")
 	for _, p := range []string{"/api/auth/avatar", "/api/members/" + subAdmin + "/avatar"} {
-		if w := b2.get(e, p); w.Code != http.StatusNotFound {
-			t.Errorf("%s = %d, want 404", p, w.Code)
+		w := b2.get(e, p)
+		if w.Code != unknown.Code || w.Body.String() != strings.ReplaceAll(unknown.Body.String(), "/api/no-such-endpoint", p) {
+			t.Errorf("%s = %d %s, want what an unknown endpoint answers", p, w.Code, w.Body.String())
 		}
 	}
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(e.dir, "data", "auth.db")+"?mode=ro")

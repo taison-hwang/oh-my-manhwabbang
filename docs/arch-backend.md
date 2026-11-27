@@ -3143,8 +3143,8 @@ interface MembersResponse {
   export or import.
 
 **Ruling E-80 — display profile (email, name, picture).** `auth.mode: oidc` with `auth.oidc.scopes` containing `email`
-or `profile` only. With the key absent (`[openid]`) no field below appears, both avatar routes answer
-`404 not_found` to a session, and nothing about A-20/A-21 changes. Normative text is E-80 §2.
+or `profile` only. With the key absent (`[openid]`) no field below appears, the two avatar routes are not
+registered (they answer as any unknown path does), and nothing about A-20/A-21 changes. Normative text is E-80 §2.
 
 ```
 GET /api/auth/avatar          -> 200 image/jpeg | 401 (no session) | 404 (no stored picture)

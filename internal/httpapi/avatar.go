@@ -12,9 +12,6 @@ import (
 // handleOwnAvatar is `GET /api/auth/avatar` (ruling E-80): the signed-in
 // user's own stored avatar.
 func (s *Server) handleOwnAvatar(w http.ResponseWriter, r *http.Request) error {
-	if s.oidc == nil {
-		return notFound("no such endpoint: %s", r.URL.Path)
-	}
 	p, ok := principal.From(r.Context())
 	if !ok {
 		return unauthorized()
