@@ -19,6 +19,8 @@ type MemberStore interface {
 	ListAudit(ctx context.Context, limit int) ([]userdata.AuditEntry, error)
 	MemberRole(ctx context.Context, sub string) (member, admin bool, err error)
 	AddMember(ctx context.Context, actor, sub, note string) error
+	AddSignupMember(ctx context.Context, actor, sub string) error
+	RecordSignupRejection(ctx context.Context, actor, sub string) error
 	RemoveMember(ctx context.Context, actor, sub string) error
 	SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error
 }

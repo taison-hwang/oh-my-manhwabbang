@@ -208,12 +208,13 @@ func repoFieldContract() fieldContract {
 			"ProgressImportResult":     "userdata.ImportResult",
 		},
 		requestPairs: map[string]string{
-			"ProgressUpdate":   "httpapi.progressUpdateBody",
-			"BookPrefsUpdate":  "httpapi.bookPrefsUpdateBody",
-			"RootCreate":       "httpapi.RootCreate",
-			"LoginRequest":     "httpapi.loginBody",
-			"ScanStartRequest": "httpapi.scanRequestBody",
-			"UserSettings":     "httpapi.settingsUpdateBody",
+			"ProgressUpdate":           "httpapi.progressUpdateBody",
+			"BookPrefsUpdate":          "httpapi.bookPrefsUpdateBody",
+			"RootCreate":               "httpapi.RootCreate",
+			"LoginRequest":             "httpapi.loginBody",
+			"ScanStartRequest":         "httpapi.scanRequestBody",
+			"UserSettings":             "httpapi.settingsUpdateBody",
+			"NotificationsSeenRequest": "httpapi.notificationsSeenBody",
 		},
 		goOnly: map[string]string{
 			"httpapi.Health.verbose": "?verbose=1 pool and queue counters are diagnostics no client reads; " +

@@ -125,6 +125,8 @@ var goldenType = map[string]string{
 	"series_list_scope_added":  "SeriesListResponse",
 	"series_list_search":       "SeriesListResponse",
 	"settings":                 "Settings",
+	"signups":                  "SignupsResponse",
+	"notifications":            "NotificationsResponse",
 }
 
 // errorGoldenPrefix marks the golden files that carry the §7.2 error envelope.

@@ -1,0 +1,1 @@
+{"auth_required":true,"authenticated":true,"mode":"oidc","end_session_available":true,"user":{"sub":"sub-admin-0001","is_admin":true}}

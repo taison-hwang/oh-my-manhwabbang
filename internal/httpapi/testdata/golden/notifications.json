@@ -1,0 +1,24 @@
+{
+  "notifications": [
+    {
+      "id": 3,
+      "kind": "signup_received",
+      "sub": "sub-applicant-0002",
+      "created_at": 1785232800,
+      "seen": false,
+      "request_status": "pending"
+    },
+    {
+      "id": 1,
+      "kind": "signup_received",
+      "sub": "sub-applicant-0001",
+      "created_at": 1785229200,
+      "seen": false,
+      "request_status": "decided",
+      "action": "rejected",
+      "decided_by": "sub-admin-0001",
+      "decided_at": 1785232800
+    }
+  ],
+  "unread": 1
+}

@@ -191,3 +191,46 @@ func TestOpen_upgradeFromV3_reachesV5WithV3RowsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestMembers_signupApprovalAddsAPlainMemberAuditedAsSignup(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	if err := db.AddSignupMember(ctx, "root", "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if m, a, err := db.MemberRole(ctx, "carol"); err != nil || !m || a {
+		t.Fatalf("carol = member %v admin %v err %v, want a plain member", m, a, err)
+	}
+	rows, _ := db.ListMembers(ctx)
+	if len(rows) != 1 || rows[0].Note != "" || rows[0].AddedBy != "root" {
+		t.Fatalf("members = %+v, want carol with no note, added by root", rows)
+	}
+	if err := db.AddSignupMember(ctx, "root", "carol"); !errors.Is(err, userdata.ErrMemberExists) {
+		t.Fatalf("approving a member again = %v, want ErrMemberExists", err)
+	}
+	if err := db.AddSignupMember(ctx, "root", "bad sub"); !errors.Is(err, userdata.ErrInvalidArgument) {
+		t.Fatalf("a bad sub = %v, want ErrInvalidArgument", err)
+	}
+	got, _ := db.ListAudit(ctx, 10)
+	if len(got) != 1 || got[0].Action != "add" || got[0].Actor != "root" || got[0].Target != "carol" || got[0].Detail != "signup" {
+		t.Fatalf("audit = %+v, want one add of carol by root with detail signup", got)
+	}
+}
+
+func TestMembers_signupRejectionIsAuditedAndAddsNoMember(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	if err := db.RecordSignupRejection(ctx, "root", "dave"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _, _ := db.MemberRole(ctx, "dave"); m {
+		t.Fatal("a rejection made dave a member")
+	}
+	got, _ := db.ListAudit(ctx, 10)
+	if len(got) != 1 || got[0].Action != "reject_signup" || got[0].Actor != "root" || got[0].Target != "dave" || got[0].Detail != "" {
+		t.Fatalf("audit = %+v, want one reject_signup of dave by root", got)
+	}
+	if err := db.RecordSignupRejection(ctx, "", "dave"); !errors.Is(err, userdata.ErrInvalidArgument) {
+		t.Fatalf("no actor = %v, want ErrInvalidArgument", err)
+	}
+}

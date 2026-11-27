@@ -32,7 +32,7 @@ type AuditEntry struct {
 	ID     int64
 	At     int64
 	Actor  string
-	Action string // add | remove | grant_admin | revoke_admin
+	Action string // add | remove | grant_admin | revoke_admin | reject_signup
 	Target string
 	Detail string
 }
@@ -108,6 +108,16 @@ func (db *DB) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
 
 // AddMember inserts sub as a plain member and records it, in one transaction.
 func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
+	return db.addMember(ctx, actor, sub, note, note)
+}
+
+// AddSignupMember is AddMember for an approved signup request (ruling E-81):
+// no note, and the audit row's detail says where the member came from.
+func (db *DB) AddSignupMember(ctx context.Context, actor, sub string) error {
+	return db.addMember(ctx, actor, sub, "", "signup")
+}
+
+func (db *DB) addMember(ctx context.Context, actor, sub, note, detail string) error {
 	if !ValidMemberSub(sub) || utf8.RuneCountInString(note) > MaxNoteLen || actor == "" {
 		return fmt.Errorf("userdata: member sub or note rejected: %w", ErrInvalidArgument)
 	}
@@ -122,7 +132,18 @@ func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrMemberExists
 		}
-		return audit(ctx, tx, now, actor, "add", sub, note)
+		return audit(ctx, tx, now, actor, "add", sub, detail)
+	})
+}
+
+// RecordSignupRejection records that actor rejected sub's signup request.
+func (db *DB) RecordSignupRejection(ctx context.Context, actor, sub string) error {
+	if !ValidMemberSub(sub) || actor == "" {
+		return fmt.Errorf("userdata: rejection sub or actor rejected: %w", ErrInvalidArgument)
+	}
+	now := db.now().Unix()
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return audit(ctx, tx, now, actor, "reject_signup", sub, "")
 	})
 }
 

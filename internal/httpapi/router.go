@@ -464,6 +464,23 @@ func (s *Server) routes() http.Handler {
 		http.MethodDelete: s.adminReauth(s.handleRemoveMember),
 	}))
 
+	// Amendment A-23 (ruling E-81). Registered on every server: signupsOn
+	// answers 404 signup_disabled while the key is off.
+	mux.Handle("/api/signups", s.get(s.signupsOn(s.adminOnly(s.handleListSignups))))
+	mux.Handle("/api/signups/{sub}/approve", s.methods(map[string]handlerFunc{
+		http.MethodPost: s.signupsOn(s.adminReauth(s.handleApproveSignup)),
+	}))
+	mux.Handle("/api/signups/{sub}/reject", s.methods(map[string]handlerFunc{
+		http.MethodPost: s.signupsOn(s.adminReauth(s.handleRejectSignup)),
+	}))
+	mux.Handle("/api/notifications", s.get(s.signupsOn(s.handleListNotifications)))
+	mux.Handle("/api/notifications/seen", s.methods(map[string]handlerFunc{
+		http.MethodPost: s.signupsOn(s.handleNotificationsSeen),
+	}))
+	mux.Handle("/api/notifications/{id}", s.methods(map[string]handlerFunc{
+		http.MethodDelete: s.signupsOn(s.handleHideNotification),
+	}))
+
 	mux.Handle("/api/scan", s.methods(map[string]handlerFunc{
 		http.MethodPost: s.adminReauth(s.handleStartScan),
 	}))

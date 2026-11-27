@@ -40,6 +40,8 @@ type oidcFixture struct {
 	// left out of the file.
 	scopes       []string
 	pictureHosts []string
+	// signups writes auth.oidc.signup_requests when set (amendment A-22).
+	signups *bool
 
 	mu    sync.Mutex
 	clock time.Time
@@ -102,6 +104,9 @@ func (f *oidcFixture) yaml(base string) string {
 	}
 	if len(f.pictureHosts) > 0 {
 		list("picture_hosts", f.pictureHosts)
+	}
+	if f.signups != nil {
+		fmt.Fprintf(&b, "    signup_requests: %v\n", *f.signups)
 	}
 	return b.String()
 }
@@ -247,6 +252,12 @@ func (u hookedUser) AddMember(ctx context.Context, actor, sub, note string) erro
 }
 func (u hookedUser) RemoveMember(ctx context.Context, actor, sub string) error {
 	return u.real.RemoveMember(ctx, actor, sub)
+}
+func (u hookedUser) AddSignupMember(ctx context.Context, actor, sub string) error {
+	return u.real.AddSignupMember(ctx, actor, sub)
+}
+func (u hookedUser) RecordSignupRejection(ctx context.Context, actor, sub string) error {
+	return u.real.RecordSignupRejection(ctx, actor, sub)
 }
 func (u hookedUser) SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error {
 	return u.real.SetMemberAdmin(ctx, actor, sub, admin)

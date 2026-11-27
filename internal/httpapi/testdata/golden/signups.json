@@ -1,0 +1,16 @@
+{
+  "signups": [
+    {
+      "sub": "sub-applicant-0002",
+      "state": "pending",
+      "requested_at": 1785232800
+    },
+    {
+      "sub": "sub-applicant-0001",
+      "state": "rejected",
+      "requested_at": 1785229200,
+      "decided_at": 1785232800,
+      "decided_by": "sub-admin-0001"
+    }
+  ]
+}
