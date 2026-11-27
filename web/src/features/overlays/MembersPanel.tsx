@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 
 import {
   useAddMember,
@@ -9,9 +9,11 @@ import {
 } from '../../api/queries'
 import { isApiError } from '../../api/errors'
 import type { MemberAuditEntry, MemberEntry } from '../../api/types'
+import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { Input } from '../../components/ds/Input'
 import { formatDate } from '../../lib/format'
+import { SubId } from '../auth/AccountPanel'
 import { shortSub } from '../auth/authFlow'
 
 /**
@@ -70,6 +72,59 @@ function errorText(error: Error): string | null {
   return (reason !== null ? REASON_TEXT[reason] : undefined) ?? '요청을 처리하지 못했습니다.'
 }
 
+/**
+ * The server's input rule (internal/userdata/members.go ValidMemberSub, MaxSubLen,
+ * MaxNoteLen; member-management.md), checked here so a refusal names the rule
+ * before anything is sent. The trim is Go's strings.TrimSpace set, not
+ * String.prototype.trim: the two differ on U+0085 and U+FEFF, and the form must
+ * send what the server would have accepted.
+ */
+const MAX_SUB = 128
+const MAX_NOTE = 40
+const GO_SPACE = '[\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]'
+const GO_TRIM = new RegExp(`^${GO_SPACE}+|${GO_SPACE}+$`, 'gu')
+const SUB_CHARS = /^[A-Za-z0-9\-_.:]+$/
+
+function trimLikeServer(value: string): string {
+  return value.replace(GO_TRIM, '')
+}
+
+type SubProblem = 'empty' | 'chars' | 'long'
+
+const SUB_PROBLEM: Readonly<Record<SubProblem, string>> = {
+  empty: "사용자 ID를 입력하세요. 추가할 사람의 '들어올 수 없습니다' 화면에 보이는 값입니다.",
+  chars: '사용자 ID에는 영문·숫자와 - _ . : 만 쓸 수 있습니다(띄어쓰기 없음).',
+  long: `사용자 ID는 ${String(MAX_SUB)}자 이하입니다.`,
+}
+const NOTE_TOO_LONG = `메모는 ${String(MAX_NOTE)}자 이하입니다.`
+
+function subProblem(sub: string): SubProblem | null {
+  if (sub === '') return 'empty'
+  if (!SUB_CHARS.test(sub)) return 'chars'
+  if (sub.length > MAX_SUB) return 'long'
+  return null
+}
+
+interface Problems {
+  sub: SubProblem | null
+  noteTooLong: boolean
+}
+
+function problemsOf(draft: Draft): Problems {
+  return {
+    sub: subProblem(trimLikeServer(draft.sub)),
+    noteTooLong: [...trimLikeServer(draft.note)].length > MAX_NOTE,
+  }
+}
+
+function origin(m: MemberEntry): string {
+  if (m.source === 'config') return '설정 파일에 적혀 있어 추가 시각이 없습니다'
+  const parts = ['앱에서 추가']
+  if (m.added_at !== undefined) parts.push(formatDate(m.added_at))
+  if (m.added_by !== undefined) parts.push(`추가한 사람 ${shortSub(m.added_by)}`)
+  return parts.join(' · ')
+}
+
 const ACTION_TEXT: Readonly<Record<MemberAuditEntry['action'], string>> = {
   add: '추가',
   remove: '제거',
@@ -87,6 +142,10 @@ export function MembersPanel() {
   const [draft, setDraft] = useState<Draft>(readDraft)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [checked, setChecked] = useState(false)
+  const guideId = useId()
+  const subErrorId = useId()
+  const noteErrorId = useId()
   if (!enabled) return null
   const me = status.user?.sub
 
@@ -96,8 +155,14 @@ export function MembersPanel() {
 
   const submit = (event: FormEvent): void => {
     event.preventDefault()
-    const next = { sub: draft.sub.trim(), note: draft.note.trim() }
     setMessage(null)
+    const found = problemsOf(draft)
+    if (found.sub !== null || found.noteTooLong) {
+      setChecked(true)
+      return
+    }
+    setChecked(false)
+    const next = { sub: trimLikeServer(draft.sub), note: trimLikeServer(draft.note) }
     writeDraft(next)
     add.mutate(next, {
       onSuccess: () => {
@@ -108,6 +173,7 @@ export function MembersPanel() {
     })
   }
 
+  const problems: Problems = checked ? problemsOf(draft) : { sub: null, noteTooLong: false }
   const rows: readonly MemberEntry[] = members.data?.members ?? []
   const canManageAdmins = members.data?.can_manage_admins === true
 
@@ -119,13 +185,18 @@ export function MembersPanel() {
         없습니다.
       </p>
 
-      <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
+      <p id={guideId} data-testid="member-guide" className="text-xs text-ink-muted">
+        사용자 ID는 로그인 계정마다 정해진 값입니다. 추가할 사람이 이 서재에 로그인하면 &lsquo;이
+        서재에 들어올 수 없습니다&rsquo; 화면에 사용자 ID가 보입니다. 그 값을 그대로 받아 붙여
+        넣으세요. 메모에는 누구인지 알아볼 이름을 적습니다.
+      </p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={submit} noValidate>
         <Input
           id="member-sub"
           label="사용자 ID"
           value={draft.sub}
-          maxLength={128}
-          required
+          aria-invalid={problems.sub !== null}
+          aria-describedby={problems.sub !== null ? `${guideId} ${subErrorId}` : guideId}
           onChange={(e) => {
             setDraft({ ...draft, sub: e.target.value })
           }}
@@ -134,15 +205,26 @@ export function MembersPanel() {
           id="member-note"
           label="메모"
           value={draft.note}
-          maxLength={40}
+          aria-invalid={problems.noteTooLong}
+          aria-describedby={problems.noteTooLong ? noteErrorId : undefined}
           onChange={(e) => {
             setDraft({ ...draft, note: e.target.value })
           }}
         />
-        <Button type="submit" variant="primary" disabled={add.isPending || draft.sub.trim() === ''}>
+        <Button type="submit" variant="primary" disabled={add.isPending}>
           추가
         </Button>
       </form>
+      {problems.sub !== null && (
+        <p id={subErrorId} role="alert" className="text-xs text-accent-text">
+          {SUB_PROBLEM[problems.sub]}
+        </p>
+      )}
+      {problems.noteTooLong && (
+        <p id={noteErrorId} role="alert" className="text-xs text-accent-text">
+          {NOTE_TOO_LONG}
+        </p>
+      )}
       {message !== null && (
         <p role="alert" className="text-xs text-accent-text">
           {message}
@@ -152,13 +234,11 @@ export function MembersPanel() {
       <ul className="flex flex-col gap-1" aria-label="회원 목록">
         {rows.map((m) => (
           <li key={m.sub} className="flex flex-wrap items-center gap-2 text-sm">
-            <span title={m.sub} className="tabular-nums">
-              {shortSub(m.sub)}
-            </span>
+            <Avatar sub={m.sub} />
+            <SubId sub={m.sub} copy />
             {m.note !== '' && <span className="text-ink-muted">{m.note}</span>}
             <span className="text-xs text-ink-dim">
-              {m.role === 'admin' ? '관리자' : '회원'}
-              {m.source === 'config' && ' · 설정 파일'}
+              {`${m.role === 'admin' ? '관리자' : '회원'} · ${origin(m)}`}
             </span>
             {m.source === 'app' && m.sub !== me && (
               <span className="ml-auto flex gap-2">

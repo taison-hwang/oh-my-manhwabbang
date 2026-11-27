@@ -2,9 +2,12 @@ import { useQueryClient } from '@tanstack/react-query'
 import { LogOut } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
+import { useCachedAuthStatus } from '../../api/queries'
 import { authLogoutUrl } from '../../api/urls'
+import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
+import { SubId } from './AccountPanel'
 
 type Phase = 'idle' | 'saving' | 'stalled'
 
@@ -111,5 +114,28 @@ export function SidebarLogout({
  */
 export function ShellLogout({ rail }: { rail: boolean }) {
   const client = useQueryClient()
-  return <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
+  const sub = useCachedAuthStatus()?.user?.sub
+  return (
+    <div className="flex flex-col gap-2">
+      {sub !== undefined && <SelfRow sub={sub} rail={rail} />}
+      <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
+    </div>
+  )
+}
+
+/** Who this session is — the session's own sub from /api/auth/status, nobody else's. */
+function SelfRow({ sub, rail }: { sub: string; rail: boolean }) {
+  if (rail) {
+    return (
+      <div data-testid="self-row" className="flex justify-center">
+        <Avatar sub={sub} label={`사용자 ID ${sub}`} />
+      </div>
+    )
+  }
+  return (
+    <div data-testid="self-row" className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-ink-muted">
+      <Avatar sub={sub} />
+      <SubId sub={sub} />
+    </div>
+  )
 }

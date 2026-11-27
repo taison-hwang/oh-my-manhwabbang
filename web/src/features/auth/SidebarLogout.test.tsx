@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
+import { authStatus } from '../../api/fixtures'
+import { queryKeys, SAVE_PROGRESS_MUTATION_KEY } from '../../api/queries'
 import { resetBasePath, setBasePath } from '../../api/urls'
 import { settleMutations } from '../viewer/settleMutations'
 import { useViewerKeys } from '../viewer/useViewerKeys'
@@ -304,4 +305,45 @@ describe('SidebarLogout', () => {
       expect(onNext).toHaveBeenCalledOnce()
     })
   })
+  describe('who is signed in (ShellLogout)', () => {
+    const SUB = '01a173a5-7c1e-7d2a-9b11-0123456789ab'
+    const signedIn = (rail: boolean, user: { sub: string; is_admin: boolean } | undefined) => {
+      const client = new QueryClient()
+      client.setQueryData(queryKeys.auth.status, {
+        ...authStatus,
+        authenticated: user !== undefined,
+        mode: 'oidc',
+        user,
+      })
+      render(
+        <QueryClientProvider client={client}>
+          <ShellLogout rail={rail} />
+        </QueryClientProvider>,
+      )
+    }
+
+    it.each([false, true])('sits above the logout with the session’s own id (admin: %s)', (isAdmin) => {
+      signedIn(false, { sub: SUB, is_admin: isAdmin })
+      const row = screen.getByTestId('self-row')
+      expect(row.querySelector('[data-avatar]')).toHaveAttribute('aria-hidden', 'true')
+      expect(row).toHaveTextContent('01a173a5…')
+      fireEvent.click(screen.getByRole('button', { name: /전체 보기/ }))
+      expect(screen.getByText(SUB).textContent).toBe(SUB)
+      const logout = screen.getByRole('button', { name: '로그아웃' })
+      expect(row.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('in the rail is the picture alone, named with the whole id', () => {
+      signedIn(true, { sub: SUB, is_admin: false })
+      expect(screen.getByRole('img', { name: `사용자 ID ${SUB}` })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /전체 보기/ })).toBeNull()
+    })
+
+    it('is absent without a signed-in user', () => {
+      signedIn(false, undefined)
+      expect(screen.queryByTestId('self-row')).toBeNull()
+      expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+    })
+  })
 })
+

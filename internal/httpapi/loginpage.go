@@ -171,6 +171,7 @@ a.button { display: block; text-align: center; text-decoration: none; background
   color: #F6F2E9; border: 1px solid #A2382A; font-weight: 700; padding: 10px 12px; font-size: 14px; }
 button.quiet { background: transparent; color: inherit; border-color: #A5967E; font-weight: 400; }
 code { font-size: 12px; word-break: break-all; }
+code.sub { user-select: all; -webkit-user-select: all; cursor: text; }
 </style>{{end}}`
 
 // The uni-auth pages of `auth.mode: oidc` (ruling E-74 §2.17). The server
@@ -219,7 +220,7 @@ var oidcPageTemplate = template.Must(template.Must(template.New("oidc").Parse(pa
 <main>
 <h1>석교만화방</h1>
 <p{{if .Error}} class="error" role="alert"{{end}}>{{.Message}}</p>
-{{if .Sub}}<p>사용자 ID: <code>{{.Sub}}</code></p>{{end}}
+{{if .Sub}}<p>사용자 ID: <code class="sub">{{.Sub}}</code></p>{{end}}
 {{if .LoginURL}}<a class="button" href="{{.LoginURL}}">{{.LoginLabel}}</a>{{end}}
 {{if .EndSessionAction}}<form method="post" action="{{.EndSessionAction}}"><button type="submit" class="quiet">모든 서비스에서 로그아웃</button></form>{{end}}
 </main>
@@ -237,7 +238,7 @@ func (s *Server) writeOIDCPage(w http.ResponseWriter, r *http.Request, status in
 	case pageLogin:
 		d.Message, d.LoginLabel = "계속하려면 로그인하세요.", "uni-auth로 로그인"
 	case pageNotAllowed:
-		d.Message, d.Error, d.Sub, d.LoginURL = "이 계정은 이 서재에 들어올 수 없습니다. 들어오려면 운영자에게 아래 사용자 ID를 알려 주세요.", true, pg.Sub, ""
+		d.Message, d.Error, d.Sub, d.LoginURL = "이 계정은 이 서재에 들어올 수 없습니다. 아래 사용자 ID를 눌러 선택한 뒤 복사해 이 서재의 관리자에게 전해 주세요. 관리자가 설정의 ‘회원’에 추가하면 다시 로그인해 들어올 수 있습니다.", true, pg.Sub, ""
 	case pageReauthFailed:
 		d.Message, d.Error = "본인 확인을 마치지 못했습니다. 하려던 작업을 다시 시도하세요.", true
 		d.LoginURL, d.LoginLabel = s.base+"/", "서재로 돌아가기"

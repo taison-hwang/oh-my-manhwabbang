@@ -2,13 +2,14 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { authStatus } from '../../api/fixtures'
 import { queryKeys } from '../../api/queries'
 import type { AuthStatus } from '../../api/types'
 import { resetBasePath, setBasePath } from '../../api/urls'
-import { AccountPanel } from './AccountPanel'
+import { AccountPanel, SubId } from './AccountPanel'
 
 afterEach(() => {
   resetBasePath()
@@ -62,5 +63,59 @@ describe('AccountPanel', () => {
   it('renders nothing outside oidc mode', () => {
     mount({ auth_required: true, authenticated: true, mode: 'password', end_session_available: false })
     expect(screen.queryByTestId('account-panel')).toBeNull()
+  })
+})
+
+describe('SubId', () => {
+  const SUB = '01a173a5-7c1e-7d2a-9b11-0123456789ab'
+
+  it('opens the whole id from the keyboard and says so to assistive technology', async () => {
+    const user = userEvent.setup()
+    render(<SubId sub={SUB} />)
+    const toggle = screen.getByRole('button', { name: /전체 보기/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(SUB)).toBeNull()
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(SUB).textContent).toBe(SUB)
+    await user.keyboard(' ')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(SUB)).toBeNull()
+  })
+
+  it('copies the whole id and says it did', async () => {
+    const user = userEvent.setup()
+    render(<SubId sub={SUB} copy />)
+    await user.click(screen.getByRole('button', { name: /복사/ }))
+    expect(await navigator.clipboard.readText()).toBe(SUB)
+    expect(screen.getByRole('status')).toHaveTextContent('복사했습니다')
+  })
+
+  it('without a clipboard, opens the whole id to select instead of failing', async () => {
+    const user = userEvent.setup()
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValue(new DOMException('denied', 'NotAllowedError'))
+    render(<SubId sub={SUB} copy />)
+    await user.click(screen.getByRole('button', { name: /복사/ }))
+    expect(writeText).toHaveBeenCalledWith(SUB)
+    expect(await screen.findByText(SUB)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /전체 보기/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('status')).toHaveTextContent('선택해 복사')
+    writeText.mockRestore()
+  })
+
+  it('shows nothing to copy when not asked to', () => {
+    render(<SubId sub={SUB} />)
+    expect(screen.queryByRole('button', { name: /복사/ })).toBeNull()
+  })
+})
+
+describe('AccountPanel identity', () => {
+  it('shows the default picture beside the id', () => {
+    mount(oidc)
+    const panel = screen.getByTestId('account-panel')
+    expect(panel.querySelector('[data-avatar]')).not.toBeNull()
   })
 })
