@@ -1,20 +1,20 @@
 # 상태판
 
-갱신: 2026-11-27T12:38:06+09:00 (시작 계약 11: MB-1 조사 끝, MB-2 구현 중(worker-3), MB-3 사용자 결정 D1~D3 대기. CF-1 사용자 대시보드 조작 대기, 사용자 실계정 확인 대기)
+갱신: 2026-11-27T12:40:18+09:00 (시작 계약 11: 사용자 12:38 D1·D2 b·D3 다 전체 승인. MB-2 구현 중(worker-3), MB-3은 MB-2 병합 뒤 배정, uni-auth 선행 변경 요청서를 Commander 경로로 전달. CF-1 사용자 대시보드 조작 대기, 사용자 실계정 확인 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | worker-2(t15r) | [차단](11-26 09:59): 이 기계의 자격 증명(~/.cloudflared/cert.pem 터널 토큰)은 Web Analytics 설정에 403. 바꾼 것 없음(쓰기 요청 0건). 변경 전 상태와 문서 확인은 끝남. 사용자 조작(대시보드 제외 규칙) 또는 API 토큰 대기. 11-26 19:55·19:58 읽기 전용 재확인([차단]): books 공개 HTML 비콘 태그 1(캐시 우회 포함)·콘솔 CSP 위반 1, CSP·health 200·/api/series 401·ohmyassets 200 비콘 1·auth 404 비콘 0 모두 변경 전과 같음 — 제외 규칙이 아직 반영되지 않음. 11-27 12:22·12:25 재확인([차단]): 같은 결과 | 사용자 | handoff evidence/cf-1/(1a·1b-before·1c-csp-before·1d-before·2-docs·3-access·6-after-1~4) |
 | MB-2 | MB-B | worker-3(t15s) | 구현 중(11-27 12:4x 배정). 일반, 독립 검증, `.worktrees/mb-2`. 계약·스키마 불변 1단계 | 없음 | handoff assign/worker-3/MB-2.txt |
-| MB-3 | MB-C | (미배정) | 사용자 결정 대기: D1 scope 확대·저장·uni-auth 등록 변경, D2 제공자 표기 수준, D3 아바타 방식 | MB-2 병합(파일 겹침), D1~D3 | work-plan 시작 계약 11, handoff research/mb-1-member-identity.md 7-2·7-3 |
+| MB-3 | MB-C | (미배정) | 승인됨(11-27 12:38: D1 예·D2 b·D3 다). MB-2 병합 뒤 배정. uni-auth 쪽 R3 답(등록에 없는 scope 요청 시 동작, 제공자 claim 계약)을 받으면 설계에 반영, 없으면 claim 없이도 동작하게 | MB-2 병합(파일 겹침) | work-plan 시작 계약 11, handoff research/mb-1-member-identity.md 7-2, requests/uni-auth-profile-claims-2026-11-27.md |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | CF-1 | 사용자 조작: Cloudflare 대시보드 > Web Analytics > betterax.net > Manage site > Advanced options > Add rule(제외, Hostname books.betterax.net, Path *) — 또는 Account Settings Read·Write 권한의 API 토큰을 넘김 | 11-26 10:0x | 사용자가 했다고 알림(또는 토큰) | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음(변경 전 상태 기록은 끝남) | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다 |
-| MB-3 | 사용자 결정 D1~D3(Commander에 상신) | 11-27 12:4x | 사용자 답 | 없음(사용자 결정). 결정 없이 할 수 있는 일: MB-2 | 답에 맞춰 MB-3 배정(uni-auth 쪽 작업이 승인되면 그 순서를 운영 반영 앞에 둔다) |
+| MB-U | uni-auth 선행 변경(R1 books 등록 scope email·profile, R2 제공자 claim, R3 사실 확인) — uni-auth Commander t15j 쪽 작업, 전달은 Commander t15f 경유 | 11-27 12:5x | uni-auth 쪽 답·완료 알림 | 없음. 결정 없이 할 수 있는 일: MB-2·MB-3 구현(제공자 claim 없이도 동작) | R1이 운영에서 확인되기 전에는 운영 scope를 넓히지 않는다 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 미확정 사항
