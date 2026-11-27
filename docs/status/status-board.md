@@ -1,11 +1,11 @@
 # 상태판
 
-갱신: 2026-11-27T12:40:18+09:00 (시작 계약 11: 사용자 12:38 D1·D2 b·D3 다 전체 승인. MB-2 구현 중(worker-3), MB-3은 MB-2 병합 뒤 배정, uni-auth 선행 변경 요청서를 Commander 경로로 전달. CF-1 사용자 대시보드 조작 대기, 사용자 실계정 확인 대기)
+갱신: 2026-11-27T12:46:37+09:00 (시작 계약 11: MB-2 구현 중(worker-3), MB-3은 MB-2 병합 뒤, uni-auth 선행 변경 요청서는 Commander 경로 대기. CF-1은 사용자 보류(11-27 12:46). 사용자 실계정 확인 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
-| CF-1 | 운영 환경 | worker-2(t15r) | [차단](11-26 09:59): 이 기계의 자격 증명(~/.cloudflared/cert.pem 터널 토큰)은 Web Analytics 설정에 403. 바꾼 것 없음(쓰기 요청 0건). 변경 전 상태와 문서 확인은 끝남. 사용자 조작(대시보드 제외 규칙) 또는 API 토큰 대기. 11-26 19:55·19:58 읽기 전용 재확인([차단]): books 공개 HTML 비콘 태그 1(캐시 우회 포함)·콘솔 CSP 위반 1, CSP·health 200·/api/series 401·ohmyassets 200 비콘 1·auth 404 비콘 0 모두 변경 전과 같음 — 제외 규칙이 아직 반영되지 않음. 11-27 12:22·12:25 재확인([차단]): 같은 결과 | 사용자 | handoff evidence/cf-1/(1a·1b-before·1c-csp-before·1d-before·2-docs·3-access·6-after-1~4) |
+| CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | MB-2 | MB-B | worker-3(t15s) | 구현 중(11-27 12:4x 배정). 일반, 독립 검증, `.worktrees/mb-2`. 계약·스키마 불변 1단계 | 없음 | handoff assign/worker-3/MB-2.txt |
 | MB-3 | MB-C | (미배정) | 승인됨(11-27 12:38: D1 예·D2 b·D3 다). MB-2 병합 뒤 배정. uni-auth 쪽 R3 답(등록에 없는 scope 요청 시 동작, 제공자 claim 계약)을 받으면 설계에 반영, 없으면 claim 없이도 동작하게 | MB-2 병합(파일 겹침) | work-plan 시작 계약 11, handoff research/mb-1-member-identity.md 7-2, requests/uni-auth-profile-claims-2026-11-27.md |
 
@@ -13,7 +13,6 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| CF-1 | 사용자 조작(11-27 12:44 정정): Cloudflare 대시보드 > betterax.net 도메인 > Rules > Configuration Rules에서 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) 켜기(Free 플랜 10개 지원). 앞서 안내한 Web Analytics > Manage site > Advanced options > Add rule은 Pro 이상 전용이라 쓸 수 없다(사용자 스크린샷으로 확인) | 11-26 10:0x | 사용자가 했다고 알림 | 없음(사용자 조작). 결정 없이 할 수 있는 일: 없음 | worker-2에 변경 뒤 확인(공개 HTML·콘솔·CSP·다른 호스트)과 기록을 이어서 맡긴다. 유료 업그레이드와 앱의 no-transform 변경은 하지 않는다 |
 | MB-U | uni-auth 선행 변경(R1 books 등록 scope email·profile, R2 제공자 claim, R3 사실 확인) — uni-auth Commander t15j 쪽 작업, 전달은 Commander t15f 경유 | 11-27 12:5x | uni-auth 쪽 답·완료 알림 | 없음. 결정 없이 할 수 있는 일: MB-2·MB-3 구현(제공자 claim 없이도 동작) | R1이 운영에서 확인되기 전에는 운영 scope를 넓히지 않는다 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
