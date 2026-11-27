@@ -150,8 +150,10 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		done:    make(chan struct{}),
 	}
 	s.scope = "openid"
-	if len(cfg.Scopes) > 0 {
-		s.scope = strings.Join(cfg.Scopes, " ")
+	for _, sc := range []string{"email", "profile"} {
+		if slices.Contains(cfg.Scopes, sc) {
+			s.scope += " " + sc
+		}
 	}
 	if iu, err := url.Parse(cfg.Issuer); err == nil {
 		s.issuerOrigin = origin(iu)

@@ -2,9 +2,13 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,17 +26,17 @@ func userinfoService(t *testing.T, h http.HandlerFunc) (*Service, *metadata, *at
 	s := newTestService(t, &now)
 	t.Cleanup(func() { _ = s.Close() })
 	s.issuerOrigin = srv.URL
-	return s, &metadata{UserinfoEndpoint: srv.URL + "/userinfo"}, &hits
+	return s, endpointMeta(srv.URL + "/userinfo"), &hits
 }
 
 // B3: the access token goes only to a userinfo endpoint on the issuer's origin.
 func TestUserinfo_offOriginIsNotCalled(t *testing.T) {
 	s, m, hits := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"sub":"sub-a"}`)) })
 	for _, ep := range []string{
-		"", "https://evil.example/userinfo", strings.Replace(m.UserinfoEndpoint, "http://", "https://", 1),
-		strings.Replace(m.UserinfoEndpoint, "http://", "http://user@", 1),
+		"", "https://evil.example/userinfo", strings.Replace(m.userinfoURL(), "http://", "https://", 1),
+		strings.Replace(m.userinfoURL(), "http://", "http://user@", 1),
 	} {
-		if _, err := s.userinfo(context.Background(), &metadata{UserinfoEndpoint: ep}, "sub-a", "tok"); err == nil {
+		if _, err := s.userinfo(context.Background(), endpointMeta(ep), "sub-a", "tok"); err == nil {
 			t.Errorf("%q was accepted", ep)
 		}
 	}
@@ -107,4 +111,88 @@ func TestUserinfo_sizeCap(t *testing.T) {
 	if _, err := s.userinfo(context.Background(), m, "sub-a", "tok"); err == nil {
 		t.Fatal("an answer over the size cap was accepted")
 	}
+}
+
+// A discovery field only collection reads must not break a login when its
+// type is wrong: the default server never asks for userinfo.
+func TestMetadata_badUserinfoEndpointIsIgnored(t *testing.T) {
+	var m metadata
+	if err := json.Unmarshal([]byte(`{"issuer":"https://a.test","userinfo_endpoint":["https://a.test/u"]}`), &m); err != nil {
+		t.Fatalf("a wrongly typed userinfo_endpoint failed the whole document: %v", err)
+	}
+	if m.Issuer != "https://a.test" || m.userinfoURL() != "" {
+		t.Fatalf("issuer %q, userinfo %q", m.Issuer, m.userinfoURL())
+	}
+	if err := json.Unmarshal([]byte(`{"userinfo_endpoint":"https://a.test/u"}`), &m); err != nil || m.userinfoURL() != "https://a.test/u" {
+		t.Fatalf("a string endpoint: %q, %v", m.userinfoURL(), err)
+	}
+}
+
+func TestUserinfo_pictureWithUnicodeControlIsDropped(t *testing.T) {
+	for _, pic := range []string{"https://x.example/a\u0085b", "https://x.example/a‎b", "https://x.example/ä"} {
+		s, m, _ := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) {
+			b, _ := json.Marshal(map[string]any{"sub": "sub-a", "picture": pic})
+			_, _ = w.Write(b)
+		})
+		if c, err := s.userinfo(context.Background(), m, "sub-a", "tok"); err != nil || c.Picture != "" {
+			t.Errorf("%q kept as %q (err %v)", pic, c.Picture, err)
+		}
+	}
+}
+
+// D14: a login that changes the picture while the previous one is still
+// downloading ends with the new picture stored, without a third login.
+func TestProfiles_pictureChangedDuringDownload(t *testing.T) {
+	release := make(chan struct{})
+	var started sync.Once
+	hit := make(chan struct{})
+	png := pngBytes(t, 8, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/old" {
+			started.Do(func() { close(hit) })
+			<-release
+		}
+		_, _ = w.Write(png)
+	}))
+	defer srv.Close()
+	now := time.Unix(1_800_000_000, 0)
+	s, err := New(context.Background(), Config{
+		Issuer: srv.URL, ClientID: "c", Audience: "a", RedirectURL: "http://127.0.0.1:1/api/auth/oidc/callback",
+		AllowedSubs: []string{"sub-a"}, SessionTTL: time.Hour, DBPath: filepath.Join(t.TempDir(), "auth.db"),
+		Now: func() time.Time { return now }, Scopes: []string{"openid", "profile"},
+		PictureHosts: []string{"127.0.0.1"}, AvatarDir: filepath.Join(t.TempDir(), "avatars"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	if err := s.profiles.put(ctx, "sub-a", userinfoClaims{Sub: "sub-a", Picture: srv.URL + "/old"}); err != nil {
+		t.Fatal(err)
+	}
+	<-hit
+	if err := s.profiles.put(ctx, "sub-a", userinfoClaims{Sub: "sub-a", Picture: srv.URL + "/new"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var source string
+		_ = s.profiles.db.QueryRow(`SELECT avatar_source FROM user_profiles WHERE user_sub = 'sub-a'`).Scan(&source)
+		if source == srv.URL+"/new" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("avatar_source = %q after the first download finished, want the new picture", source)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(s.profiles.avatarPath("sub-a")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func endpointMeta(u string) *metadata {
+	b, _ := json.Marshal(u)
+	return &metadata{UserinfoEndpoint: b}
 }

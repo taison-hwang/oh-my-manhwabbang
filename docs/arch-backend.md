@@ -444,7 +444,8 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
     admin_subs: []           # must be a subset of allowed_subs
     legacy_owner_sub: ""     # optional. Inherits the single-user data once (E-74 §2.14)
     scopes: ["openid"]       # ruling E-80. openid (required) plus email and/or profile; anything else
-                             #   or a duplicate is a startup error. email/profile turn on the display profile:
+                             #   or a duplicate is a startup error. Sent as "openid email profile" in that order.
+                             #   Older binaries reject this key and picture_hosts: remove both before downgrading. email/profile turn on the display profile:
                              #   one userinfo call per login, stored in auth.db user_profiles.
     picture_hosts: []        # ruling E-80 §2.6. Exact lower-case host names the profile picture may be
                              #   downloaded from (https, port 443, public IPs only). Empty = no download.

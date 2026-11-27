@@ -477,3 +477,25 @@ func TestProfile_noPictureHostsNoDownload(t *testing.T) {
 		t.Fatalf("status = %v", u)
 	}
 }
+
+// A1: any order the configuration allows reaches the provider as one
+// canonical scope and signs in.
+func TestProfile_scopeOrderIsCanonical(t *testing.T) {
+	f := newOIDCFixture(t)
+	f.scopes = []string{"profile", "openid", "email"}
+	f.prov.Update(func(s *oidctest.Settings) {
+		s.RegisteredScopes = []string{"openid", "email", "profile"}
+		s.Profiles = map[string]oidctest.UserProfile{subAdmin: {Name: "n"}}
+	})
+	e := newEnv(t, withStatic(), withOIDC(f))
+	if got := f.prov.AuthorizeQuery(t, f.start(e, newBrowser(), "")).Get("scope"); got != "openid email profile" {
+		t.Fatalf("scope = %q", got)
+	}
+	b := newBrowser()
+	if loc := f.login(e, b, subAdmin); loc != "/" {
+		t.Fatalf("login went to %q", loc)
+	}
+	if u := statusUser(t, e, b); u["name"] != "n" {
+		t.Fatalf("status = %v", u)
+	}
+}

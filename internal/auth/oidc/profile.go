@@ -74,8 +74,9 @@ type userinfoClaims struct {
 // login's access token. An endpoint off the issuer's origin is not called:
 // the token would go to whoever the document names.
 func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken string) (userinfoClaims, error) {
-	u, err := url.Parse(m.UserinfoEndpoint)
-	if m.UserinfoEndpoint == "" || err != nil || u.User != nil || origin(u) != s.issuerOrigin {
+	endpoint := m.userinfoURL()
+	u, err := url.Parse(endpoint)
+	if endpoint == "" || err != nil || u.User != nil || origin(u) != s.issuerOrigin {
 		return userinfoClaims{}, userinfoError("no userinfo endpoint on the issuer's origin")
 	}
 	ctx, cancel := context.WithTimeout(ctx, userinfoTimeout)
@@ -107,7 +108,7 @@ func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken st
 	c.Email = cleanText(c.Email, maxEmailBytes, false)
 	c.EmailVerified = c.EmailVerified && c.Email != ""
 	c.Name = cleanText(c.Name, maxNameBytes, true)
-	if len(c.Picture) > pictureMaxURL || strings.ContainsFunc(c.Picture, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+	if len(c.Picture) > pictureMaxURL || strings.ContainsFunc(c.Picture, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
 		c.Picture = ""
 	}
 	return c, nil
@@ -229,15 +230,34 @@ func (p *profiles) download(sub, raw string) {
 	go func() {
 		defer func() {
 			<-p.slots
-			p.mu.Lock()
-			delete(p.inflight, sub)
-			p.mu.Unlock()
 			p.wg.Done()
 		}()
-		if err := p.store(sub, raw); err != nil {
-			p.log.Warn("profile picture not stored", "sub", sub, "reason", pictureReason(err))
+		for raw != "" {
+			if err := p.store(sub, raw); err != nil {
+				p.log.Warn("profile picture not stored", "sub", sub, "reason", pictureReason(err))
+			}
+			raw = p.next(sub, raw)
 		}
 	}()
+}
+
+// next is the picture a login stored while raw was downloading, or "" when
+// there is none and the download is done. It runs under mu so that a put
+// either sees this download still in flight and leaves its picture to this
+// check, or sees it finished and starts its own.
+func (p *profiles) next(sub, raw string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var current, source string
+	err := p.db.QueryRowContext(p.ctx, `SELECT picture_url, avatar_source FROM user_profiles WHERE user_sub = ?`, sub).
+		Scan(&current, &source)
+	if err == nil && current != "" && current != raw && current != source {
+		if _, _, err := p.fetcher.check(current); err == nil {
+			return current
+		}
+	}
+	delete(p.inflight, sub)
+	return ""
 }
 
 func pictureReason(err error) string {

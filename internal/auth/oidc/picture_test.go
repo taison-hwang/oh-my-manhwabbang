@@ -118,7 +118,8 @@ func TestPicture_relaxationNeedsALoopbackIssuer(t *testing.T) {
 func TestPicture_blockedAddresses(t *testing.T) {
 	for _, a := range []string{"127.0.0.1", "127.9.9.9", "::1", "10.1.2.3", "172.16.0.1", "192.168.1.1",
 		"169.254.169.254", "fe80::1", "fd00:ec2::254", "0.0.0.0", "::", "100.64.0.1", "224.0.0.1",
-		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "255.255.255.255"} {
+		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "255.255.255.255",
+		"192.0.2.1", "198.51.100.7", "203.0.113.9", "2001:db8::1"} {
 		if !blockedIP(net.ParseIP(a)) {
 			t.Errorf("%s is not blocked", a)
 		}

@@ -236,7 +236,7 @@ func (p *provider) checkAuthRequest(q url.Values) error {
 	case q.Get("redirect_uri") != p.redirectURI:
 		return fmt.Errorf("redirect_uri %q is not the registered one", q.Get("redirect_uri"))
 	case !validScope(q.Get("scope")):
-		return fmt.Errorf("scope %q: the client requests openid, then email or profile", q.Get("scope"))
+		return fmt.Errorf("scope %q: the client requests openid, optionally with email and profile", q.Get("scope"))
 	case q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "":
 		return errors.New("PKCE S256 is required")
 	case q.Get("state") == "" || q.Get("nonce") == "":
@@ -252,7 +252,7 @@ func (p *provider) checkAuthRequest(q url.Values) error {
 
 func validScope(scope string) bool {
 	f := strings.Fields(scope)
-	if len(f) == 0 || f[0] != "openid" {
+	if !slices.Contains(f, "openid") {
 		return false
 	}
 	for _, s := range f {

@@ -172,7 +172,7 @@ func (p *Provider) Authorize(t testing.TB, location, sub string) string {
 		t.Fatalf("authorize request without PKCE S256: %s", location)
 	}
 	scopes := strings.Fields(q.Get("scope"))
-	if len(scopes) == 0 || scopes[0] != "openid" || q.Get("response_type") != "code" || q.Get("client_id") != p.ClientID {
+	if !slices.Contains(scopes, "openid") || q.Get("response_type") != "code" || q.Get("client_id") != p.ClientID {
 		t.Fatalf("authorize request has the wrong scope, response_type or client_id: %s", location)
 	}
 	set := p.settings()

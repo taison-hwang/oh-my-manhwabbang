@@ -35,7 +35,17 @@ type metadata struct {
 	TokenEndpoint         string `json:"token_endpoint"`
 	JWKSURI               string `json:"jwks_uri"`
 	EndSessionEndpoint    string `json:"end_session_endpoint"`
-	UserinfoEndpoint      string `json:"userinfo_endpoint"`
+	// UserinfoEndpoint stays raw so that a malformed value, which only
+	// profile collection reads, cannot fail discovery for every login.
+	UserinfoEndpoint json.RawMessage `json:"userinfo_endpoint"`
+}
+
+func (m *metadata) userinfoURL() string {
+	var u string
+	if json.Unmarshal(m.UserinfoEndpoint, &u) != nil {
+		return ""
+	}
+	return u
 }
 
 type provider struct {
