@@ -2195,8 +2195,13 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
 - a member's session asks for no member list and no one else's picture; the row is keyed by `sub`, so after a
   logout and another sign-in nothing of the account before is drawn. Server-rendered pages (sign-in, 403,
   logged out) carry no profile.
+- a tab put away (another tab in front, or the page stored by the back/forward cache) withdraws the name,
+  picture and id at once (an empty row holding the picture's box) and draws them again only after
+  `/api/auth/status` has been re-read on its return; a failed re-read keeps them withdrawn. A logout or another
+  account's sign-in in a second tab, or Back to a cached page, therefore never shows the account before.
 
-설정 › **계정** shows the same picture and display name before the short id.
+설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
+break opportunity stays inside the 400 px dialog — and withdraws them in the same way.
 
 **Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
 before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`
