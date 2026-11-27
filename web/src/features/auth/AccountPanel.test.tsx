@@ -128,4 +128,22 @@ describe('AccountPanel display profile (E-80)', () => {
     expect(panel.querySelector('img')).toHaveAttribute('src', '/api/auth/avatar')
     expect(panel).toHaveTextContent('abcdef01…')
   })
+
+  it('shows the provider of this sign-in as text when the server names one', () => {
+    mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, login_provider: 'google' } })
+    expect(screen.getByTestId('account-provider')).toHaveTextContent(/^로그인 제공자 google$/)
+  })
+
+  it('never reads the provider as markup', () => {
+    mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, login_provider: '<b>x</b>' } })
+    const line = screen.getByTestId('account-provider')
+    expect(line).toHaveTextContent(/^로그인 제공자 <b>x<\/b>$/)
+    expect(line.querySelector('b')).toBeNull()
+  })
+
+  it('has no provider line when the server names none — status cannot tell collection off from unknown', () => {
+    mount({ ...oidc, user: { sub: 'abcdef0123456789', is_admin: false, name: '홍길동' } })
+    expect(screen.queryByTestId('account-provider')).toBeNull()
+    expect(screen.getByTestId('account-panel')).not.toHaveTextContent('로그인 제공자')
+  })
 })

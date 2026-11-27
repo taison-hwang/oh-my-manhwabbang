@@ -317,6 +317,18 @@ describe('MembersPanel display profile (E-80)', () => {
     expect(row.querySelector('img')).toBeNull()
   })
 
+  it('reads a provider as text, never as markup', async () => {
+    const base = list()
+    const rows = await rowsOf({
+      ...base,
+      profiles_collected: true,
+      members: base.members.map((m) => (m.source === 'app' ? { ...m, ...profiled, login_provider: '<b>x</b>' } : m)),
+    })
+    const provider = within(at(rows, 1)).getByTestId('member-provider')
+    expect(provider).toHaveTextContent(/^로그인 제공자 <b>x<\/b>$/)
+    expect(provider.querySelector('b')).toBeNull()
+  })
+
   it('shows the name first, then the email, picture and provider as the server gave them', async () => {
     const base = list()
     const rows = await rowsOf({

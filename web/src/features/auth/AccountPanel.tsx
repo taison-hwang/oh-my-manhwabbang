@@ -96,6 +96,9 @@ export function AccountPanel() {
         {shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
         <SubId sub={user.sub} />
         {user.is_admin && <span>관리자</span>}
+        {user.login_provider !== undefined && (
+          <span className="basis-full" data-testid="account-provider">{`로그인 제공자 ${user.login_provider}`}</span>
+        )}
       </p>
       <div className="flex flex-wrap gap-2">
         <form method="post" action={authLogoutUrl()} encType="application/x-www-form-urlencoded" onSubmit={announceLogout}>

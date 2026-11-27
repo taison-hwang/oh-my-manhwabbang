@@ -128,7 +128,7 @@ function origin(m: MemberEntry): string {
 /**
  * Ruling E-80, collection on: what the server knows of a member. A row with no
  * `profile_updated_at` has no profile yet, which only a sign-in can fill; the
- * provider is unknown until uni-auth defines it, which no sign-in fills.
+ * provider is unknown whenever the last sign-in's userinfo named none.
  */
 function ProfileLine({ member }: { member: MemberEntry }) {
   const provider = (
