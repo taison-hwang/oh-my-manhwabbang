@@ -129,7 +129,7 @@ func TestMetadata_badUserinfoEndpointIsIgnored(t *testing.T) {
 }
 
 func TestUserinfo_pictureWithUnicodeControlIsDropped(t *testing.T) {
-	for _, pic := range []string{"https://x.example/a\u0085b", "https://x.example/a‎b", "https://x.example/ä"} {
+	for _, pic := range []string{"https://x.example/a\u0085b", "https://x.example/a\u200eb", "https://x.example/ä"} {
 		s, m, _ := userinfoService(t, func(w http.ResponseWriter, _ *http.Request) {
 			b, _ := json.Marshal(map[string]any{"sub": "sub-a", "picture": pic})
 			_, _ = w.Write(b)
