@@ -1001,14 +1001,17 @@ CREATE TABLE IF NOT EXISTS user_view_state (user_sub TEXT NOT NULL, /* view_stat
   CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,
       recipient_sub TEXT NOT NULL, kind TEXT NOT NULL,     -- signup_received | signup_approved | signup_rejected
       request_id INTEGER NOT NULL, subject_sub TEXT NOT NULL,
-      ended TEXT NOT NULL,                                 -- '' | withdrawn
+      ended TEXT NOT NULL, ended_by TEXT NOT NULL,         -- '' | withdrawn | approved | rejected
+      ended_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, hidden_at INTEGER NOT NULL);
   ```
 
   Rules (spec `docs/service-plan/signup-approval.md` §3): one request per `sub`; at most 50 pending; a
   pending request older than 30 days is deleted by the daily sweep; a withdrawn request is deleted at once and
   its admin notifications are marked `withdrawn`; approved and rejected rows are the decision record and are
-  kept. A notification is deleted 90 days after it was made, and only the newest 200 per recipient are kept.
+  kept. When a sub whose request was decided asks again (a removed member), the old row is replaced and its
+  decision (action, decider, time) is first copied onto that request's admin notifications, so they keep
+  reading as decided. A notification is deleted 90 days after it was made, and only the newest 200 per recipient are kept.
   Hiding and reading touch only the recipient's own rows. The app reaches none of this over HTTP yet.
 
 ### 3.7 Connecting the two databases

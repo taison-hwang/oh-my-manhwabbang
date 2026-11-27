@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS notifications (
     kind          TEXT NOT NULL CHECK (kind IN ('signup_received', 'signup_approved', 'signup_rejected')),
     request_id    INTEGER NOT NULL,
     subject_sub   TEXT NOT NULL,
-    ended         TEXT NOT NULL DEFAULT '' CHECK (ended IN ('', 'withdrawn')),
+    ended         TEXT NOT NULL DEFAULT '' CHECK (ended IN ('', 'withdrawn', 'approved', 'rejected')),
+    ended_by      TEXT NOT NULL DEFAULT '',
+    ended_at      INTEGER NOT NULL DEFAULT 0,
     created_at    INTEGER NOT NULL,
     seen_at       INTEGER NOT NULL DEFAULT 0,
     hidden_at     INTEGER NOT NULL DEFAULT 0
@@ -208,6 +210,13 @@ func (s *Store) Submit(ctx context.Context, sub string, admins []string) (r Requ
 			if err := mayResubmit(old.State); err != nil {
 				return err
 			}
+			// The admins' notifications of the old request read its decision
+			// from its row; keep a copy on them before the row goes.
+			if _, err := tx.ExecContext(ctx, `UPDATE notifications SET ended = ?, ended_by = ?, ended_at = ?
+				WHERE request_id = ? AND kind = ?`, string(old.State), old.DecidedBy, unixOrZero(old.DecidedAt),
+				old.ID, string(SignupReceived)); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM signup_requests WHERE id = ?`, old.ID); err != nil {
 				return err
 			}
@@ -318,7 +327,7 @@ func (s *Store) Withdraw(ctx context.Context, sub string) error {
 // while its request is pending.
 func (s *Store) Notifications(ctx context.Context, recipient string) ([]Notification, int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.kind, n.subject_sub, n.created_at, n.seen_at, n.ended,
-		r.state, r.decided_at, r.decided_by
+		n.ended_by, n.ended_at, r.state, r.decided_at, r.decided_by
 		FROM notifications n LEFT JOIN signup_requests r ON r.id = n.request_id
 		WHERE n.recipient_sub = ? AND n.hidden_at = 0
 		ORDER BY n.created_at DESC, n.id DESC`, recipient)
@@ -330,11 +339,11 @@ func (s *Store) Notifications(ctx context.Context, recipient string) ([]Notifica
 	unread := 0
 	for rows.Next() {
 		var n Notification
-		var kind, ended string
-		var created, seen int64
+		var kind, ended, endedBy string
+		var created, seen, endedAt int64
 		var state, decidedBy sql.NullString
 		var decidedAt sql.NullInt64
-		if err := rows.Scan(&n.ID, &kind, &n.Subject, &created, &seen, &ended, &state, &decidedAt, &decidedBy); err != nil {
+		if err := rows.Scan(&n.ID, &kind, &n.Subject, &created, &seen, &ended, &endedBy, &endedAt, &state, &decidedAt, &decidedBy); err != nil {
 			return nil, 0, err
 		}
 		n.Kind, n.CreatedAt, n.Seen = Kind(kind), time.Unix(created, 0), seen != 0
@@ -342,6 +351,8 @@ func (s *Store) Notifications(ctx context.Context, recipient string) ([]Notifica
 			switch {
 			case ended == "withdrawn":
 				n.Status = StatusWithdrawn
+			case ended != "":
+				n.Status, n.Action, n.DecidedBy, n.DecidedAt = StatusDecided, State(ended), endedBy, timeOrZero(endedAt)
 			case !state.Valid:
 				n.Status = StatusGone
 			case State(state.String) == Pending:
@@ -411,6 +422,13 @@ func (s *Store) Sweep(ctx context.Context) error {
 			FROM notifications) WHERE rn > ?)`, MaxNotificationsPerUser)
 		return err
 	})
+}
+
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
 }
 
 func timeOrZero(v int64) time.Time {

@@ -219,7 +219,7 @@ func dump(t *testing.T, s *Store) string {
 	var out string
 	for _, q := range []string{
 		`SELECT id, sub, state, requested_at, decided_at, decided_by FROM signup_requests ORDER BY id`,
-		`SELECT id, recipient_sub, kind, request_id, subject_sub, ended, created_at, seen_at, hidden_at FROM notifications ORDER BY id`,
+		`SELECT id, recipient_sub, kind, request_id, subject_sub, ended, ended_by, ended_at, created_at, seen_at, hidden_at FROM notifications ORDER BY id`,
 	} {
 		rows, err := s.db.Query(q)
 		if err != nil {
@@ -284,21 +284,26 @@ func TestRejectedSubCannotSubmitAgain(t *testing.T) {
 }
 
 func TestApprovedSubSubmittingAgainStartsANewRequest(t *testing.T) {
-	// A member removed later may ask again (spec S4); the old notifications
-	// must keep pointing at the decision they announced.
-	s, _, _ := newStore(t)
-	old, _ := ok2(s.Submit(ctx, "applicant", []string{"admin"}))
-	ok1(s.Approve(ctx, "applicant", "admin"))
-	again, created := ok2(s.Submit(ctx, "applicant", []string{"admin"}))
+	// A member removed later may ask again (spec S4); every admin's notification
+	// of the first request must keep reading as the decision it announced.
+	s, c, _ := newStore(t)
+	old, _ := ok2(s.Submit(ctx, "applicant", []string{"admin-a", "admin-b"}))
+	c.add(time.Hour)
+	at := c.now()
+	ok1(s.Approve(ctx, "applicant", "admin-a"))
+	c.add(time.Hour)
+	again, created := ok2(s.Submit(ctx, "applicant", []string{"admin-a", "admin-b"}))
 	if !created || again.ID == old.ID || again.State != Pending {
 		t.Fatalf("resubmit after approval = %+v (created %v)", again, created)
 	}
-	ns, unread := notes(t, s, "admin")
-	if len(ns) != 2 || unread != 1 {
-		t.Fatalf("admin notifications = %+v (unread %d), want the old one gone-or-decided and one new pending", ns, unread)
-	}
-	if ns[1].Status == StatusPending {
-		t.Fatalf("the first request's notification now reads the second request: %+v", ns[1])
+	for _, who := range []string{"admin-a", "admin-b"} {
+		ns, unread := notes(t, s, who)
+		if len(ns) != 2 || unread != 1 || ns[0].Status != StatusPending {
+			t.Fatalf("%s: %+v (unread %d), want the new pending one first and one unread", who, ns, unread)
+		}
+		if first := ns[1]; first.Status != StatusDecided || first.Action != Approved || first.DecidedBy != "admin-a" || !first.DecidedAt.Equal(at) {
+			t.Fatalf("%s: the first request's notification lost its decision: %+v", who, first)
+		}
 	}
 }
 
@@ -510,7 +515,7 @@ func TestSweep_keepsNinetyDaysAndTwoHundredPerRecipient(t *testing.T) {
 func TestTablesHoldNoProfileColumns(t *testing.T) {
 	s, _, _ := newStore(t)
 	allowed := []string{"id", "sub", "state", "requested_at", "decided_at", "decided_by",
-		"recipient_sub", "kind", "request_id", "subject_sub", "ended", "created_at", "seen_at", "hidden_at"}
+		"recipient_sub", "kind", "request_id", "subject_sub", "ended", "ended_by", "ended_at", "created_at", "seen_at", "hidden_at"}
 	for _, table := range []string{"signup_requests", "notifications"} {
 		rows, err := s.db.Query(`SELECT name FROM pragma_table_info(?)`, table)
 		if err != nil {
