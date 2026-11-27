@@ -3254,21 +3254,24 @@ interface NotificationsSeenRequest {
 * **Approve** = the member add of A-21 plus the decision: the sub becomes a plain member (`members`, not admin) with a
   `member_audit` row `add` whose `detail` is the request key `signup:<request id>:<requested_at>`, the request turns
   `approved` with the decider and time, and the applicant gets one `signup_approved` notification. A sub that is already
-  a member (configuration or table) is not an error: no row is added, no audit row is written (nothing in the allow
-  list changed), and the request still turns `approved`.
-* **Reject** turns the request `rejected` and writes a `member_audit` row `reject_signup` with the same request key as
+  a member (configuration or table) is not an error: no member row is added or changed, the decision is recorded as a
+  `member_audit` row `approve_signup` with the same key, and the request still turns `approved`.
+* **Reject** turns the request `rejected` and writes a `member_audit` row `reject_signup` with the request key as
   `detail`; the applicant gets one `signup_rejected` notification. `GET /api/members`'s audit list therefore can carry
-  `reject_signup`, an action A-21's `MemberAuditEntry` union does not name yet.
+  `approve_signup` and `reject_signup`, actions A-21's `MemberAuditEntry` union does not name yet.
 * **Write order across the two files.** auth.db and user.db are separate SQLite files, so a decision is not one
-  transaction (§3.6). Both decisions write auth.db first (the decision and the notification) and user.db second (the
-  member and `add`, or `reject_signup`), all under the process's member lock. The decision the list shows is therefore
-  the one that stands: once a request reads `approved` or `rejected`, the other decision answers `409
-  already_decided`. If the user.db write fails, the response is `500` and sending the same decision again finds the
-  request already carrying it, looks for its user.db half by the request key, writes what is missing and answers
-  `200`; it ends with one member row and one `add` row (or one `reject_signup` row), the request decided and one
-  notification. A request whose half is there answers `409`, so a member an admin removed after the approval is not
-  brought back. Between the failure and the retry an approved sub is not yet a member; it may also file a new request
-  (A-22 lets an approved sub ask again).
+  transaction (§3.6). Both decisions write auth.db first (the decision and the notification) and user.db second, in
+  one user.db transaction (the member and `add`, or `approve_signup`, or `reject_signup`), all under the process's
+  member lock. The decision the list shows is therefore the one that stands: once a request reads `approved` or
+  `rejected`, the other decision answers `409 already_decided`.
+* **Completing an interrupted decision.** Whether a decided request's user.db half was written is read from the
+  audit row carrying its request key, which that half writes in its own transaction; it is never inferred from who is
+  a member now. A call of the same decision on a request without that row writes the half and answers `200`; with
+  the row it answers `409`. The half is written as auth.db recorded the decision: the audit row's actor and time, and
+  an added member's `added_by` and `added_at`, are the decider and decision time, whoever sends the completing call.
+  So a member removed after a completed approval is not brought back by replaying it, and an interrupted approval ends
+  with one member row and one keyed audit row. Between the failure and the completion an approved sub is not yet a
+  member; it may also file a new request (A-22 lets an approved sub ask again).
 
 ### 7.13 Endpoint summary against prd 6.3
 

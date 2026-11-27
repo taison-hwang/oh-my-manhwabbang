@@ -32,7 +32,7 @@ type AuditEntry struct {
 	ID     int64
 	At     int64
 	Actor  string
-	Action string // add | remove | grant_admin | revoke_admin | reject_signup
+	Action string // add | remove | grant_admin | revoke_admin | approve_signup | reject_signup
 	Target string
 	Detail string
 }
@@ -108,17 +108,6 @@ func (db *DB) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
 
 // AddMember inserts sub as a plain member and records it, in one transaction.
 func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
-	return db.addMember(ctx, actor, sub, note, note)
-}
-
-// AddSignupMember is AddMember for an approved signup request (ruling E-81):
-// no note, and the audit row's detail is the request's key, which HasAudit
-// finds again.
-func (db *DB) AddSignupMember(ctx context.Context, actor, sub, key string) error {
-	return db.addMember(ctx, actor, sub, "", key)
-}
-
-func (db *DB) addMember(ctx context.Context, actor, sub, note, detail string) error {
 	if !ValidMemberSub(sub) || utf8.RuneCountInString(note) > MaxNoteLen || actor == "" {
 		return fmt.Errorf("userdata: member sub or note rejected: %w", ErrInvalidArgument)
 	}
@@ -133,19 +122,46 @@ func (db *DB) addMember(ctx context.Context, actor, sub, note, detail string) er
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrMemberExists
 		}
-		return audit(ctx, tx, now, actor, "add", sub, detail)
+		return audit(ctx, tx, now, actor, "add", sub, note)
 	})
 }
 
-// RecordSignupRejection records that actor rejected sub's signup request,
-// with the request's key as the detail.
-func (db *DB) RecordSignupRejection(ctx context.Context, actor, sub, key string) error {
-	if !ValidMemberSub(sub) || actor == "" {
-		return fmt.Errorf("userdata: rejection sub or actor rejected: %w", ErrInvalidArgument)
+// RecordSignupApproval is the user.db half of a signup approval (ruling
+// E-81), written as the decision auth.db recorded: decider and time come from
+// there, not from whoever completes it. sub becomes a plain member with an
+// `add` row, or, when it already is one (configMember says so for the
+// configuration's lists), an `approve_signup` row records the decision. Either
+// row carries the request's key as its detail, so HasAudit tells a completed
+// approval from an interrupted one by what was written, not by who is a
+// member now.
+func (db *DB) RecordSignupApproval(ctx context.Context, decider, sub, key string, at int64, configMember bool) error {
+	if !ValidMemberSub(sub) || decider == "" || key == "" {
+		return fmt.Errorf("userdata: approval sub, decider or key rejected: %w", ErrInvalidArgument)
 	}
-	now := db.now().Unix()
 	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		return audit(ctx, tx, now, actor, "reject_signup", sub, key)
+		if !configMember {
+			res, err := tx.ExecContext(ctx,
+				`INSERT INTO members (sub, note, admin, added_by, added_at) VALUES (?,'',0,?,?) ON CONFLICT(sub) DO NOTHING`,
+				sub, decider, at)
+			if err != nil {
+				return fmt.Errorf("adding member %q: %w", sub, err)
+			}
+			if n, _ := res.RowsAffected(); n == 1 {
+				return audit(ctx, tx, at, decider, "add", sub, key)
+			}
+		}
+		return audit(ctx, tx, at, decider, "approve_signup", sub, key)
+	})
+}
+
+// RecordSignupRejection is the user.db half of a signup rejection, written as
+// the decision auth.db recorded, with the request's key as the detail.
+func (db *DB) RecordSignupRejection(ctx context.Context, decider, sub, key string, at int64) error {
+	if !ValidMemberSub(sub) || decider == "" || key == "" {
+		return fmt.Errorf("userdata: rejection sub, decider or key rejected: %w", ErrInvalidArgument)
+	}
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return audit(ctx, tx, at, decider, "reject_signup", sub, key)
 	})
 }
 

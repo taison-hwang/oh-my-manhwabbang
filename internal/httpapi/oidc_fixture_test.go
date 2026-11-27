@@ -253,11 +253,11 @@ func (u hookedUser) AddMember(ctx context.Context, actor, sub, note string) erro
 func (u hookedUser) RemoveMember(ctx context.Context, actor, sub string) error {
 	return u.real.RemoveMember(ctx, actor, sub)
 }
-func (u hookedUser) AddSignupMember(ctx context.Context, actor, sub, key string) error {
-	return u.real.AddSignupMember(ctx, actor, sub, key)
+func (u hookedUser) RecordSignupApproval(ctx context.Context, decider, sub, key string, at int64, config bool) error {
+	return u.real.RecordSignupApproval(ctx, decider, sub, key, at, config)
 }
-func (u hookedUser) RecordSignupRejection(ctx context.Context, actor, sub, key string) error {
-	return u.real.RecordSignupRejection(ctx, actor, sub, key)
+func (u hookedUser) RecordSignupRejection(ctx context.Context, decider, sub, key string, at int64) error {
+	return u.real.RecordSignupRejection(ctx, decider, sub, key, at)
 }
 func (u hookedUser) HasAudit(ctx context.Context, action, target, detail string) (bool, error) {
 	return u.real.HasAudit(ctx, action, target, detail)

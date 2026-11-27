@@ -589,8 +589,8 @@ func TestSignups_approvingAgainDoesNotUndoARemoval(t *testing.T) {
 	}
 }
 
-// SGI-2 criterion 8: approving someone who is already a member records the
-// decision and nothing in the allow list.
+// SGI-2 criterion 8: approving someone who is already a member changes no
+// member row and records the decision as approve_signup.
 func TestSignups_approvingAnExistingMemberAddsNothing(t *testing.T) {
 	e, f := newSignupEnv(t)
 	admin := freshAdmin(t, e, f, subAdmin)
@@ -608,6 +608,10 @@ func TestSignups_approvingAnExistingMemberAddsNothing(t *testing.T) {
 	}
 	if adds := auditActions(t, e, "add"); len(adds) != 1 || adds[0].Detail != "가족" {
 		t.Fatalf("add audit = %+v, want only the manual add", adds)
+	}
+	if marks := auditActions(t, e, "approve_signup"); len(marks) != 2 || marks[0].Actor != subAdmin || marks[1].Actor != subAdmin ||
+		!strings.HasPrefix(marks[0].Detail, "signup:") || !strings.HasPrefix(marks[1].Detail, "signup:") {
+		t.Fatalf("approve_signup audit = %+v, want one per approval, by the admin, with the request key", marks)
 	}
 	for _, sub := range []string{subApplicant, subReader} {
 		wantReason(t, admin.call(e, http.MethodPost, "/api/signups/"+sub+"/approve", ""), http.StatusConflict, CodeConflict, "already_decided")
@@ -847,5 +851,177 @@ func TestSignups_concurrentRetriesCompleteARejectOnce(t *testing.T) {
 	wg.Wait()
 	if n := len(auditActions(t, e, "reject_signup")); n != 1 {
 		t.Fatalf("%d reject_signup rows after concurrent retries, want 1", n)
+	}
+}
+
+// signupModel is the rule of arch §7.12 (A-23) for one request, written
+// independently of the handlers: auth.db takes the decision first, user.db
+// its half second, a later call of the same decision completes a missing half
+// as the recorded decision, and anything else on a decided request is 409.
+type signupModel struct {
+	state         string // pending | approved | rejected
+	decider       string
+	half          bool // the user.db half was written
+	member        bool // a row in the members table
+	approvedAdded bool // the approval's half added the member (an add row)
+}
+
+func (m *signupModel) decide(by, to, fail string) int {
+	switch {
+	case m.state == "pending":
+		if fail == "auth.db" {
+			return http.StatusInternalServerError
+		}
+		m.state, m.decider = to, by
+	case m.state != to || m.half:
+		return http.StatusConflict
+	}
+	if fail == "user.db" {
+		return http.StatusInternalServerError
+	}
+	m.half = true
+	if to == "approved" && !m.member {
+		m.member, m.approvedAdded = true, true
+	}
+	return http.StatusOK
+}
+
+func (m *signupModel) add() int {
+	if m.member {
+		return http.StatusConflict
+	}
+	m.member = true
+	return http.StatusCreated
+}
+
+func (m *signupModel) remove() int {
+	if !m.member {
+		return http.StatusNotFound
+	}
+	m.member = false
+	return http.StatusNoContent
+}
+
+// The transition table the Orchestrator asked for on SGI-2's third check:
+// approve and reject × where a write fails × what comes next × whether the
+// applicant was already a member. Every cell checks the answer of each step
+// and, after it, the request, the members table, the audit rows carrying the
+// request key (decider and time are the recorded decision's), and the
+// applicant's result notification.
+func TestSignups_transitionTable(t *testing.T) {
+	opposite := map[string]string{"approved": "rejected", "rejected": "approved"}
+	verb := map[string]string{"approved": "approve", "rejected": "reject"}
+	for _, to := range []string{"approved", "rejected"} {
+		for _, fail := range []string{"none", "auth.db", "user.db"} {
+			for _, then := range []string{"manual add", "remove", "other admin retries", "opposite decision", "old request resent"} {
+				for _, before := range []bool{false, true} {
+					name := fmt.Sprintf("%s/fail %s/%s/member before %v", to, fail, then, before)
+					t.Run(name, func(t *testing.T) {
+						e, f := newSignupEnv(t)
+						a, b := freshAdmin(t, e, f, subAdmin), freshAdmin(t, e, f, subAdmin2)
+						m := &signupModel{state: "pending"}
+						if before {
+							addMember(t, e, a, subApplicant)
+							m.member = true
+						}
+						submit(t, e, subApplicant)
+						step := func(label string, w *httptest.ResponseRecorder, want int) {
+							t.Helper()
+							if w.Code != want {
+								t.Fatalf("%s = %d %s, want %d", label, w.Code, w.Body.String(), want)
+							}
+							checkSignupState(t, e, m)
+						}
+						decide := func(br *browser, by, dec, fail string) {
+							t.Helper()
+							heal := func() {}
+							switch fail {
+							case "auth.db":
+								heal = failWrites(t, authDBPath(e), "signup_requests")
+							case "user.db":
+								table := "members"
+								if dec == "rejected" || m.member {
+									table = "member_audit"
+								}
+								heal = failWrites(t, e.user.Path(), table)
+							}
+							w := br.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/"+verb[dec], "")
+							heal()
+							step(by+" "+verb[dec], w, m.decide(by, dec, fail))
+						}
+
+						decide(a, subAdmin, to, fail)
+						f.advance(time.Minute)
+						switch then {
+						case "manual add":
+							step("manual add", a.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`), m.add())
+						case "remove":
+							step("remove", a.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""), m.remove())
+						case "other admin retries":
+							decide(b, subAdmin2, to, "none")
+						case "opposite decision":
+							decide(b, subAdmin2, opposite[to], "none")
+						case "old request resent":
+							decide(a, subAdmin, to, "none")
+						}
+						f.advance(time.Minute)
+						if m.state == "pending" {
+							decide(b, subAdmin2, to, "none")
+						} else {
+							decide(b, subAdmin2, m.state, "none")
+						}
+						decide(a, subAdmin, m.state, "none")
+					})
+				}
+			}
+		}
+	}
+}
+
+func checkSignupState(t *testing.T, e *env, m *signupModel) {
+	t.Helper()
+	q, ok, err := e.srv.oidc.Signups().Get(t.Context(), subApplicant)
+	if err != nil || !ok {
+		t.Fatalf("the request is gone: %v %v", ok, err)
+	}
+	if string(q.State) != m.state || (m.state != "pending" && q.DecidedBy != m.decider) {
+		t.Fatalf("request %s by %q, want %s by %q", q.State, q.DecidedBy, m.state, m.decider)
+	}
+	if got := memberRows(t, e, subApplicant) == 1; got != m.member {
+		t.Fatalf("member %v, want %v", got, m.member)
+	}
+	key := signupKey(q)
+	keyed := map[string][]userdata.AuditEntry{}
+	for _, action := range []string{"add", "approve_signup", "reject_signup"} {
+		for _, row := range auditActions(t, e, action) {
+			if row.Detail == key {
+				keyed[action] = append(keyed[action], row)
+			}
+		}
+	}
+	want := map[string]int{}
+	if m.half {
+		switch {
+		case m.state == "rejected":
+			want["reject_signup"] = 1
+		case m.approvedAdded:
+			want["add"] = 1
+		default:
+			want["approve_signup"] = 1
+		}
+	}
+	for _, action := range []string{"add", "approve_signup", "reject_signup"} {
+		if len(keyed[action]) != want[action] {
+			t.Fatalf("%d %s rows with the request key, want %d", len(keyed[action]), action, want[action])
+		}
+		for _, row := range keyed[action] {
+			if row.Actor != q.DecidedBy || row.At != q.DecidedAt.Unix() {
+				t.Fatalf("%s row by %s at %d, want the recorded decision's %s at %d", action, row.Actor, row.At, q.DecidedBy, q.DecidedAt.Unix())
+			}
+		}
+	}
+	results := resultNotes(t, e, subApplicant, signup.SignupApproved) + resultNotes(t, e, subApplicant, signup.SignupRejected)
+	if decided := m.state != "pending"; results != map[bool]int{true: 1, false: 0}[decided] {
+		t.Fatalf("%d result notifications with the request %s", results, m.state)
 	}
 }
