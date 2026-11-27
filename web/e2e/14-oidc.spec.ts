@@ -1478,21 +1478,31 @@ test.describe('E-74 oidc mode', () => {
     await context.close()
   })
 
-  /** Records every state of the self row, with the tab's visibility when it was drawn. */
+  /**
+   * Records every state of the self row, with the tab's visibility when it was
+   * drawn — in the window and, for a tab that goes on to load another document
+   * (a logged-out tab is sent to the server's sign-in page), in its sessionStorage.
+   */
   const RECORD_SELF_ROW = (): void => {
     const w = window as unknown as { selfLog: string[]; restored: boolean }
     w.selfLog = []
     w.restored = false
+    const keep = (entry: string): void => {
+      w.selfLog.push(entry)
+      const kept = JSON.parse(sessionStorage.getItem('selfLog') ?? '[]') as string[]
+      sessionStorage.setItem('selfLog', JSON.stringify([...kept, entry]))
+    }
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) {
         w.restored = true
+        sessionStorage.setItem('restored', '1')
         const row = document.querySelector('[data-testid="self-row"]')
-        w.selfLog.push(`restored:${row?.textContent ?? ''}|${String(row?.querySelectorAll('img').length ?? 0)}`)
+        keep(`restored:${row?.textContent ?? ''}|${String(row?.querySelectorAll('img').length ?? 0)}`)
       }
     })
     new MutationObserver(() => {
       const row = document.querySelector('[data-testid="self-row"]')
-      if (row !== null) w.selfLog.push(`${document.visibilityState}:${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
+      if (row !== null) keep(`${document.visibilityState}:${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   }
 
@@ -1550,8 +1560,10 @@ test.describe('E-74 oidc mode', () => {
     await page.goBack({ waitUntil: 'commit' })
     await page.waitForTimeout(1_500)
     const state = await page.evaluate(() => {
-      const w = window as unknown as { selfLog?: string[]; restored?: boolean }
-      return { restored: w.restored ?? false, log: w.selfLog ?? [] }
+      return {
+        restored: sessionStorage.getItem('restored') === '1',
+        log: JSON.parse(sessionStorage.getItem('selfLog') ?? '[]') as string[],
+      }
     })
     expect(state.restored, 'Chrome restored the page from its back/forward cache, the case under test').toBe(true)
     const fromRestore = state.log.slice(state.log.findIndex((f) => f.startsWith('restored:')))
@@ -1566,27 +1578,27 @@ test.describe('E-74 oidc mode', () => {
   })
 
   /**
-   * Records, in the page, whether anything of `marks` was drawn after the tab
-   * first stopped drawing (the root's session-pending placeholder): from then on
-   * the session it drew is over, and not one frame may show it.
+   * Records, in the tab's sessionStorage (it outlives a move to the server's
+   * sign-in page), whether anything of `marks` was drawn after the tab first
+   * stopped drawing (the root's session-pending placeholder): from then on the
+   * session it drew is over, and not one frame may show it.
    */
   const RECORD_AFTER_DROP = (marks: string[]): void => {
-    const w = window as unknown as { dropSeen: boolean; leaked: string[] }
-    w.dropSeen = false
-    w.leaked = []
     new MutationObserver(() => {
-      if (document.querySelector('[data-testid="session-pending"]') !== null) w.dropSeen = true
-      if (!w.dropSeen) return
+      if (document.querySelector('[data-testid="session-pending"]') !== null) sessionStorage.setItem('dropSeen', '1')
+      if (sessionStorage.getItem('dropSeen') !== '1') return
       const text = document.body.innerText
-      for (const m of marks) if (text.includes(m)) w.leaked.push(m)
+      const leaked = JSON.parse(sessionStorage.getItem('leaked') ?? '[]') as string[]
+      const now = marks.filter((m) => text.includes(m) && !leaked.includes(m))
+      if (now.length > 0) sessionStorage.setItem('leaked', JSON.stringify([...leaked, ...now]))
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   }
 
   async function afterDrop(page: Page): Promise<{ dropSeen: boolean; leaked: string[] }> {
-    return page.evaluate(() => {
-      const w = window as unknown as { dropSeen: boolean; leaked: string[] }
-      return { dropSeen: w.dropSeen, leaked: [...new Set(w.leaked)] }
-    })
+    return page.evaluate(() => ({
+      dropSeen: sessionStorage.getItem('dropSeen') === '1',
+      leaked: JSON.parse(sessionStorage.getItem('leaked') ?? '[]') as string[],
+    }))
   }
 
   const MARKS = {

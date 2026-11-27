@@ -2208,8 +2208,9 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
   - the back/forward cache (`pagehide`/`pageshow` with `persisted`) and a background freeze (`freeze`/`resume`):
     stop drawing as the page is stored or frozen, re-read when it is back;
   - back in view (`visibilitychange`): a quiet re-read that drops only if the server now names someone else.
-  A tab whose session ended shows the 세션이 끝났습니다 screen; a tab whose browser now holds another account
-  draws that account. Ordinary tab switches cost one `GET /api/auth/status` and no blank frame.
+  A tab whose session ended re-reads its shell data unauthenticated, and the existing 401 handling (E-74 §2.7: no
+  reason, so no automatic sign-in) sends it to the server's sign-in page — a new document; a tab whose browser now
+  holds another account draws that account. Ordinary tab switches cost one `GET /api/auth/status` and no blank frame.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
 break opportunity stays inside the 400 px dialog.
