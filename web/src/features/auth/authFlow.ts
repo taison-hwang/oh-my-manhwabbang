@@ -126,10 +126,30 @@ export function shortSub(sub: string): string {
 
 /**
  * The name an account is shown by (ruling E-80): its name, else its email, else
- * null — the caller then shows the short id it already prints.
+ * null. A member row then shows the short id; the session's own account does
+ * not (`selfLabel`).
  */
 export function displayName(profile: { name?: string; email?: string }): string | null {
   if (profile.name !== undefined && profile.name !== '') return profile.name
   if (profile.email !== undefined && profile.email !== '') return profile.email
   return null
+}
+
+export const SELF_UNKNOWN = '계정 정보 확인 필요'
+export const SELF_UNKNOWN_HINT = '다시 로그인하면 이름·이메일이 표시됩니다.'
+export const SELF_SIGNED_IN = '로그인됨'
+
+/**
+ * What the session's own account is shown by (MB-6, user 2026-11-28): never its
+ * id. With neither name nor email, a server that collects profiles has none
+ * for this session yet — a login under the scopes before — and says how to get
+ * one; a server that collects nothing just says who is signed in is someone.
+ */
+export function selfLabel(
+  user: { name?: string; email?: string },
+  collected: boolean,
+): { text: string; hint?: string } {
+  const shown = displayName(user)
+  if (shown !== null) return { text: shown }
+  return collected ? { text: SELF_UNKNOWN, hint: SELF_UNKNOWN_HINT } : { text: SELF_SIGNED_IN }
 }

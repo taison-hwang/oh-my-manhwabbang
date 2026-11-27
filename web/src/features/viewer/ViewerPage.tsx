@@ -22,7 +22,7 @@ import { useMediaQuery } from "../../lib/useMediaQuery";
 import { useShellData } from "../../lib/shellData";
 import { useUiStore } from "../../store/ui";
 import { settleMutations, type Settled } from "./settleMutations";
-import { SidebarLogout } from "../auth/SidebarLogout";
+import { HeaderAccount } from "../auth/LogoutButton";
 import {
   registerChromeFocusHold,
   selectStaleAckOwed,
@@ -1302,9 +1302,9 @@ export function ViewerPage() {
         onDirChange={applyDir}
         onFitChange={applyFit}
         account={
-          auth.mode === "oidc" ? (
-            <SidebarLogout rail={false} beforeSubmit={settleProgress} />
-          ) : undefined
+          auth.mode === "none" ? undefined : (
+            <HeaderAccount beforeSubmit={settleProgress} />
+          )
         }
         onCover={
           detail !== undefined &&

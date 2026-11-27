@@ -848,6 +848,8 @@ export interface AuthStatus {
   end_session_available: boolean
   /** The signed-in uni-auth user; present only in oidc mode with a session. */
   user?: AuthUser
+  /** Ruling E-80, MB-6: with a session, while display profiles are collected; absent otherwise. */
+  profiles_collected?: true
 }
 
 export interface AuthUser {

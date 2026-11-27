@@ -520,6 +520,9 @@ type AuthStatus struct {
 	Mode                string    `json:"mode"`
 	EndSessionAvailable bool      `json:"end_session_available"`
 	User                *AuthUser `json:"user,omitempty"`
+	// ProfilesCollected: ruling E-80, MB-6. Only with a session and only true, so
+	// a server that collects nothing sends the body it sent before the field.
+	ProfilesCollected bool `json:"profiles_collected,omitempty"`
 }
 
 // AuthUser is the signed-in uni-auth user of `auth.mode: oidc` (A-20). The

@@ -7,7 +7,6 @@ import {
   Settings,
   type LucideIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
 
 import { cn } from '../../lib/cn'
 import { formatCount } from '../../lib/format'
@@ -58,8 +57,6 @@ export interface SidebarProps {
   onOpenSettings: () => void
   onOpenShortcuts: () => void
   variant?: 'full' | 'rail'
-  /** Footer slot under 설정 — the logout, which only an authenticated mode has. */
-  account?: ReactNode
   className?: string
 }
 
@@ -144,7 +141,6 @@ export function Sidebar({
   onOpenSettings,
   onOpenShortcuts,
   variant = 'full',
-  account,
   className,
 }: SidebarProps) {
   const rail = variant === 'rail'
@@ -251,7 +247,6 @@ export function Sidebar({
             <Command size={rail ? 16 : 13} aria-hidden={true} />
           </Button>
         </div>
-        {account}
       </div>
     </nav>
   )

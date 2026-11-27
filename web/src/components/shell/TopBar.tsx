@@ -1,4 +1,5 @@
 import { ArrowDownNarrowWide, ArrowLeft, LayoutGrid, List, Menu, Search } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import { cn } from '../../lib/cn'
 import { commandKeyHint } from '../../lib/platform'
@@ -55,6 +56,8 @@ export interface TopBarProps {
   onViewChange: (view: ViewMode) => void
   /** Opens the overlay sidebar; the trigger exists below 1024px (rail + mobile). */
   onOpenDrawer: () => void
+  /** The right end (MB-6): who is signed in and the logout; nothing in no-auth mode. */
+  account?: ReactNode
   className?: string
 }
 
@@ -70,6 +73,7 @@ export function TopBar({
   view,
   onViewChange,
   onOpenDrawer,
+  account,
   className,
 }: TopBarProps) {
   return (
@@ -232,6 +236,9 @@ export function TopBar({
           aria-label="보기 방식"
           className="flex-none whitespace-nowrap"
         />
+        {/* Last, so the right end is the account's: a notifications icon goes just before it
+            when signup requests land (ui-spec §4.2: notifications → account → logout). */}
+        {account}
       </div>
       <VisuallyHidden>{view === 'grid' ? '그리드 보기' : '리스트 보기'}</VisuallyHidden>
     </header>

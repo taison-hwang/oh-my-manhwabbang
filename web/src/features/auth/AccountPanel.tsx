@@ -5,7 +5,7 @@ import { authEndSessionUrl, authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { VisuallyHidden } from '../../components/ds/VisuallyHidden'
-import { displayName, shortSub } from './authFlow'
+import { selfLabel, shortSub } from './authFlow'
 
 type CopyNote = 'none' | 'copied' | 'manual'
 
@@ -16,11 +16,11 @@ const COPY_NOTE: Readonly<Record<CopyNote, string>> = {
 }
 
 /**
- * A sub shortened, with the whole of it one press away — keyboard and touch
+ * A sub shortened — or with `reveal`, not shown at all until asked for — with the whole of it one press away — keyboard and touch
  * alike, since a hover title is out of reach of both. Rendered as siblings so
  * the whole id can take a line of its own in the caller's wrapping row.
  */
-export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
+export function SubId({ sub, copy = false, reveal = false }: { sub: string; copy?: boolean; reveal?: boolean }) {
   const [open, setOpen] = useState(false)
   const [note, setNote] = useState<CopyNote>('none')
   const fullId = useId()
@@ -48,14 +48,20 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
           setOpen(!open)
         }}
       >
-        <VisuallyHidden>사용자 ID 전체 보기: </VisuallyHidden>
-        <span>{short}</span>
+        {reveal ? (
+          '사용자 ID 보기'
+        ) : (
+          <>
+            <VisuallyHidden>사용자 ID 전체 보기: </VisuallyHidden>
+            <span>{short}</span>
+          </>
+        )}
       </button>
-      {copy && (
+      {copy && (!reveal || open) && (
         <Button
           variant="ghost"
           className="text-xs"
-          aria-label={`ID ${short} 복사`}
+          aria-label={reveal ? '사용자 ID 복사' : `ID ${short} 복사`}
           onClick={() => {
             void copyWhole()
           }}
@@ -63,7 +69,7 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
           복사
         </Button>
       )}
-      {copy && (
+      {copy && (!reveal || open) && (
         <span role="status" className="text-xs text-ink-dim">
           {COPY_NOTE[note]}
         </span>
@@ -86,8 +92,9 @@ export function AccountPanel() {
   const status = useCachedAuthStatus()
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   const { user } = status
-  const shown = displayName(user)
-  // Status has no collection flag; a server that collects nothing sends none of these.
+  const label = selfLabel(user, status.profiles_collected === true)
+  const email = user.name !== undefined && user.name !== '' && user.email !== undefined && user.email !== '' ? user.email : null
+  // MB-5's rule, kept: a server that collects nothing sends none of these.
   const hasProfile = user.email !== undefined || user.name !== undefined || user.avatar_url !== undefined
 
   return (
@@ -95,12 +102,23 @@ export function AccountPanel() {
       <h3 className="h6">계정</h3>
       <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
         <Avatar key={user.sub} sub={user.sub} src={user.avatar_url} />
-        {shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
-        <SubId sub={user.sub} />
+        <span data-testid="account-name" className="min-w-0 break-all text-ink">
+          {label.text}
+        </span>
         {user.is_admin && <span>관리자</span>}
+        {email !== null && (
+          <span data-testid="account-email" className="min-w-0 basis-full break-all">
+            {email}
+          </span>
+        )}
+        {label.hint !== undefined && <span className="basis-full">{label.hint}</span>}
         {(user.login_provider !== undefined || hasProfile) && (
           <span className="basis-full" data-testid="account-provider">{`로그인 제공자 ${user.login_provider ?? '확인 불가'}`}</span>
         )}
+      </p>
+      {/* Not on show (MB-6): asked for, as when an admin needs it to add this account. */}
+      <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+        <SubId sub={user.sub} copy reveal />
       </p>
       <div className="flex flex-wrap gap-2">
         <form method="post" action={authLogoutUrl()} encType="application/x-www-form-urlencoded" onSubmit={announceLogout}>

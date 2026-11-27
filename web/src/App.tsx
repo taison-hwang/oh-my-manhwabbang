@@ -12,7 +12,7 @@ import { useIsMobile, useIsRail } from './lib/useMediaQuery'
 import { useUiStore } from './store/ui'
 import { LoginScreen } from './features/auth/LoginScreen'
 import { OidcSignIn } from './features/auth/OidcSignIn'
-import { ShellLogout } from './features/auth/SidebarLogout'
+import { HeaderAccount } from './features/auth/LogoutButton'
 
 /**
  * The application shell (ui-spec §3).
@@ -129,11 +129,6 @@ export function App() {
   const sidebar = (variant: 'full' | 'rail') => (
     <Sidebar
       variant={variant}
-      account={
-        // Keyed on the route: the viewer's button unmounts with the viewer, so a
-        // wait left behind by moving on posts nothing. This one does the same.
-        shell.auth.mode === 'oidc' ? <ShellLogout key={location.pathname} rail={variant === 'rail'} /> : null
-      }
       roots={shell.roots}
       counts={shell.counts}
       scope={scope}
@@ -199,6 +194,13 @@ export function App() {
               onOpenDrawer={() => {
                 setDrawerOpen(true)
               }}
+              // Keyed on the route: the viewer's button unmounts with the viewer, so a
+              // wait left behind by moving on posts nothing. This one does the same.
+              account={
+                shell.auth.mode === 'oidc' || shell.auth.mode === 'password' ? (
+                  <HeaderAccount key={location.pathname} />
+                ) : undefined
+              }
             />
             <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
               {inViewer ? null : <Outlet />}

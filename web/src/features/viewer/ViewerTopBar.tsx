@@ -77,7 +77,7 @@ export interface ViewerTopBarProps {
   onModeChange: (mode: DisplayMode) => void
   onDirChange: (dir: ReadingDirection) => void
   onFitChange: (fit: FitMode) => void
-  /** The logout, which only an authenticated mode has: the viewer hides the sidebar that carries it. */
+  /** Who is signed in and the logout, at the right end as in the library's top bar (MB-6). */
   account?: ReactNode
 }
 
@@ -271,7 +271,6 @@ export function ViewerTopBar({
         <Library size={13} aria-hidden={true} />
         라이브러리
       </Button>
-      {account}
 
       {/* The screen's one level-1 heading — the viewer had none (10-23 a11y
           audit #5). A role rather than an <h1>: base.css styles `h1` (42px,
@@ -343,6 +342,8 @@ export function ViewerTopBar({
       {modeSeg}
       {dirSeg}
       {fitSeg}
+      {/* The right end, as in the library's top bar (MB-6). */}
+      {account !== undefined && <div className="ml-auto flex min-w-0 items-center">{account}</div>}
     </div>
   )
 }

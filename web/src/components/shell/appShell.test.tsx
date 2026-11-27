@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
-import { act, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, type ReactElement } from 'react'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
@@ -8,6 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from '../../App'
 import { ApiError } from '../../api/errors'
+import { queryKeys } from '../../api/queries'
+import type { AuthStatus } from '../../api/types'
 import { DEFAULT_SHELL_DATA, ShellDataContext, type ShellData } from '../../lib/shellData'
 import { router } from '../../router'
 import { useUiStore } from '../../store/ui'
@@ -43,6 +46,7 @@ function renderShell(
   data: Partial<ShellData> = {},
   initialPath = '/',
   viewer: ReactElement = <p>viewer</p>,
+  client?: QueryClient,
 ): ReturnType<typeof createMemoryRouter> {
   const value: ShellData = { ...DEFAULT_SHELL_DATA, ...data }
   const memory = createMemoryRouter(
@@ -63,7 +67,8 @@ function renderShell(
     ],
     { initialEntries: [initialPath] },
   )
-  const tree: ReactElement = <RouterProvider router={memory} />
+  const routed: ReactElement = <RouterProvider router={memory} />
+  const tree = client === undefined ? routed : <QueryClientProvider client={client}>{routed}</QueryClientProvider>
   render(tree)
   return memory
 }
@@ -511,5 +516,51 @@ describe('theme (NFR-CMP-003)', () => {
     useUiStore.setState({ theme: 'system' })
     renderShell(LOADED_ROOTS)
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+  })
+})
+
+describe('who is signed in and the logout sit at the header’s right (MB-6)', () => {
+  const statusOf = (mode: 'oidc' | 'password'): AuthStatus => ({
+    auth_required: true,
+    authenticated: true,
+    mode,
+    end_session_available: false,
+    ...(mode === 'oidc' ? { user: { sub: '01a173a5-7c1e-7d2a-9b11-0123456789ab', is_admin: false, name: '홍길동' } } : {}),
+  })
+  const mount = (mode: 'oidc' | 'password') => {
+    const client = new QueryClient()
+    const status = statusOf(mode)
+    client.setQueryData(queryKeys.auth.status, status)
+    renderShell({ ...LOADED_ROOTS, auth: status }, '/', <p>viewer</p>, client)
+  }
+
+  it.each([
+    [1440, 'oidc'],
+    [900, 'oidc'],
+    [400, 'oidc'],
+    [1440, 'password'],
+    [400, 'password'],
+  ] as const)('at %ipx in %s mode: one logout, in the banner, none in any navigation or the drawer', async (width, mode) => {
+    stubViewport(width)
+    mount(mode)
+    const banner = screen.getByRole('banner')
+    const area = within(banner).getByTestId('header-account')
+    expect(within(area).getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+    expect(within(area).queryByTestId('self-name') !== null).toBe(mode === 'oidc')
+    expect(screen.getAllByRole('button', { name: '로그아웃' })).toHaveLength(1)
+    if (width < 1024) {
+      fireEvent.click(screen.getByRole('button', { name: '라이브러리 탐색 열기' }))
+      await screen.findByRole('dialog')
+    }
+    for (const nav of screen.getAllByRole('navigation', { hidden: true })) {
+      expect(within(nav).queryByRole('button', { name: '로그아웃', hidden: true })).toBeNull()
+      expect(within(nav).queryByTestId('self-name')).toBeNull()
+    }
+  })
+
+  it('draws nothing more in no-auth mode', () => {
+    renderShell({ ...LOADED_ROOTS })
+    expect(screen.queryByTestId('header-account')).toBeNull()
+    expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
   })
 })
