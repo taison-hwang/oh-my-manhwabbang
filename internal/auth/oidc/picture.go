@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -225,31 +226,42 @@ func guardAddress(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-var blockedNets = func() []*net.IPNet {
-	var out []*net.IPNet
+// blockedPrefixes is the one list of addresses a picture download never
+// connects to (ruling E-80 §2.6 points here). It is every entry of the IANA
+// IPv4 and IPv6 Special-Purpose Address Registries (2026-11-27), whether or
+// not the registry marks it globally reachable, plus multicast, the
+// deprecated IPv6 site-local range and the IPv4-compatible and
+// IPv4-translated forms. An IPv4-mapped address (::ffff:0:0/96) is judged by
+// the IPv4 address it carries.
+var blockedPrefixes = func() []netip.Prefix {
+	var out []netip.Prefix
 	for _, c := range []string{
-		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
-		"203.0.113.0/24", "240.0.0.0/4",
-		"64:ff9b::/96", "2001:db8::/32", "3fff::/20",
+		// IPv4 registry
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24",
+		"192.168.0.0/16", "192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+		"240.0.0.0/4", "255.255.255.255/32",
+		// IPv4 multicast
+		"224.0.0.0/4",
+		// IPv6 registry (::/128 and ::1/128 sit inside ::/96)
+		"::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23",
+		"2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10",
+		// IPv6 site-local (deprecated) and multicast
+		"fec0::/10", "ff00::/8",
 	} {
-		_, n, _ := net.ParseCIDR(c)
-		out = append(out, n)
+		out = append(out, netip.MustParsePrefix(c))
 	}
 	return out
 }()
 
-// blockedIP is loopback, private, link-local (169.254.0.0/16 holds the cloud
-// metadata address), unspecified, multicast and the other non-public ranges.
 func blockedIP(ip net.IP) bool {
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	for _, n := range blockedNets {
-		if n.Contains(ip) {
+	a = a.Unmap()
+	for _, p := range blockedPrefixes {
+		if p.Contains(a) {
 			return true
 		}
 	}

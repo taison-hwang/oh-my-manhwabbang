@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,18 +116,48 @@ func TestPicture_relaxationNeedsALoopbackIssuer(t *testing.T) {
 	}
 }
 
+// E-80 §2.6: every special-purpose range is refused at connect time and
+// public addresses are not. The table is written from the IANA registries,
+// not from blockedPrefixes, so a range dropped from either side fails here.
 func TestPicture_blockedAddresses(t *testing.T) {
-	for _, a := range []string{"127.0.0.1", "127.9.9.9", "::1", "10.1.2.3", "172.16.0.1", "192.168.1.1",
-		"169.254.169.254", "fe80::1", "fd00:ec2::254", "0.0.0.0", "::", "100.64.0.1", "224.0.0.1",
-		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "255.255.255.255",
-		"192.0.2.1", "198.51.100.7", "203.0.113.9", "2001:db8::1", "3fff::1", "3fff:fff::1"} {
-		if !blockedIP(net.ParseIP(a)) {
-			t.Errorf("%s is not blocked", a)
+	refused := []struct{ prefix, sample string }{
+		{"0.0.0.0/8", "0.1.2.3"}, {"10.0.0.0/8", "10.1.2.3"}, {"100.64.0.0/10", "100.127.0.1"},
+		{"127.0.0.0/8", "127.9.9.9"}, {"169.254.0.0/16", "169.254.169.254"}, {"172.16.0.0/12", "172.31.0.1"},
+		{"192.0.0.0/24", "192.0.0.170"}, {"192.0.2.0/24", "192.0.2.1"}, {"192.31.196.0/24", "192.31.196.1"},
+		{"192.52.193.0/24", "192.52.193.1"}, {"192.88.99.0/24", "192.88.99.1"}, {"192.168.0.0/16", "192.168.1.1"},
+		{"192.175.48.0/24", "192.175.48.6"}, {"198.18.0.0/15", "198.19.255.1"}, {"198.51.100.0/24", "198.51.100.7"},
+		{"203.0.113.0/24", "203.0.113.9"}, {"240.0.0.0/4", "250.1.2.3"}, {"255.255.255.255/32", "255.255.255.255"},
+		{"224.0.0.0/4", "239.255.255.250"},
+		{"::/96", "::1"}, {"::ffff:0:0:0/96", "::ffff:0:a00:1"}, {"64:ff9b::/96", "64:ff9b::a00:1"},
+		{"64:ff9b:1::/48", "64:ff9b:1::1"}, {"100::/64", "100::1"}, {"2001::/23", "2001:1ff::1"},
+		{"2001:db8::/32", "2001:db8::1"}, {"2002::/16", "2002:c000:201::1"}, {"2620:4f:8000::/48", "2620:4f:8000::42"},
+		{"3fff::/20", "3fff:fff::1"}, {"5f00::/16", "5f00::1"}, {"fc00::/7", "fd00:ec2::254"},
+		{"fe80::/10", "fe80::1"}, {"fec0::/10", "fec0::1"}, {"ff00::/8", "ff02::1"},
+	}
+	var want, got []string
+	for _, r := range refused {
+		want = append(want, r.prefix)
+		if !blockedIP(net.ParseIP(r.sample)) {
+			t.Errorf("%s (in %s) is not refused", r.sample, r.prefix)
 		}
 	}
-	for _, a := range []string{"142.250.196.97", "2404:6800:4004:80a::2001", "211.249.220.24"} {
+	for _, p := range blockedPrefixes {
+		got = append(got, p.String())
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		t.Errorf("blockedPrefixes and this table differ:\n code %v\n test %v", got, want)
+	}
+	for _, a := range []string{"::", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254"} {
+		if !blockedIP(net.ParseIP(a)) {
+			t.Errorf("%s is not refused", a)
+		}
+	}
+	for _, a := range []string{"142.250.196.97", "211.249.220.24", "1.1.1.1", "::ffff:1.1.1.1",
+		"2404:6800:4004:80a::2001", "2606:4700:4700::1111", "2001:4860:4860::8888"} {
 		if blockedIP(net.ParseIP(a)) {
-			t.Errorf("public %s is blocked", a)
+			t.Errorf("public %s is refused", a)
 		}
 	}
 }
