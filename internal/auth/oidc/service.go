@@ -67,6 +67,13 @@ type Config struct {
 	SessionTTL            time.Duration
 	BasePath              string
 	DBPath                string
+	// Scopes is the authorization request's scope; nil is openid alone.
+	// email or profile turns on the display profile of ruling E-80.
+	Scopes []string
+	// PictureHosts and AvatarDir are E-80 §2.6's download allow list and
+	// the directory the re-encoded avatars are kept in.
+	PictureHosts []string
+	AvatarDir    string
 
 	Hook       LoginHook
 	HTTPClient Doer
@@ -84,6 +91,11 @@ type Service struct {
 	now     func() time.Time
 	log     *slog.Logger
 	origin  string
+	scope   string
+	// issuerOrigin is the only origin userinfo is called on (E-80 §2.3).
+	issuerOrigin string
+	// profiles is nil unless the scopes ask for a display profile.
+	profiles *profiles
 
 	sidName, loginName string
 	sidPath, loginPath string
@@ -137,6 +149,23 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
+	s.scope = "openid"
+	if len(cfg.Scopes) > 0 {
+		s.scope = strings.Join(cfg.Scopes, " ")
+	}
+	if iu, err := url.Parse(cfg.Issuer); err == nil {
+		s.issuerOrigin = origin(iu)
+	}
+	if slices.Contains(cfg.Scopes, "email") || slices.Contains(cfg.Scopes, "profile") {
+		if _, err := st.db.ExecContext(ctx, profileSchema); err != nil {
+			_ = st.close()
+			return nil, fmt.Errorf("initialising auth.db profiles: %w", err)
+		}
+		pctx, cancel := context.WithCancel(context.Background())
+		s.profiles = &profiles{db: st.db, dir: cfg.AvatarDir, now: cfg.Now, log: cfg.Logger, ctx: pctx, cancel: cancel,
+			slots: make(chan struct{}, pictureWorkers), inflight: map[string]bool{},
+			fetcher: &pictureFetcher{hosts: cfg.PictureHosts, relaxedOrigin: relaxedOriginFor(cfg.Issuer)}}
+	}
 	// __Host- needs Path=/ and no Domain, which only an empty base path can
 	// give; it stops a sibling subdomain from planting these cookies (E-74 §2.4).
 	if cfg.BasePath == "" {
@@ -157,6 +186,9 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 func (s *Service) Close() error {
 	s.stopOnce.Do(func() { close(s.stop) })
 	<-s.done
+	if s.profiles != nil {
+		s.profiles.close()
+	}
 	return s.store.close()
 }
 
@@ -360,7 +392,7 @@ func (s *Service) authorize(m *metadata, e *pending) (Redirect, error) {
 	q.Set("response_type", "code")
 	q.Set("client_id", s.cfg.ClientID)
 	q.Set("redirect_uri", s.cfg.RedirectURL)
-	q.Set("scope", "openid")
+	q.Set("scope", s.scope)
 	q.Set("state", state)
 	q.Set("nonce", nonce)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
@@ -541,6 +573,7 @@ func (s *Service) Callback(r *http.Request) Result {
 		}); err != nil {
 			return fail(OutcomeLoginFailed, "", err)
 		}
+		s.refreshProfile(ctx, m, sub, accessToken)
 		return Result{Outcome: OutcomeRedirect, Redirect: Redirect{
 			Location: e.returnTo,
 			Cookies:  []*http.Cookie{s.sidCookie(id, CookieMaxAge), clear},
@@ -576,6 +609,7 @@ func (s *Service) Callback(r *http.Request) Result {
 		return fail(OutcomeLoginFailed, "", err)
 	}
 	s.log.Info("login succeeded", "sub", sub)
+	s.refreshProfile(ctx, m, sub, accessToken)
 	return Result{Outcome: OutcomeRedirect, Redirect: Redirect{
 		Location: e.returnTo,
 		Cookies:  []*http.Cookie{s.sidCookie(id, CookieMaxAge), clear},

@@ -66,6 +66,21 @@ func (c *Config) validateOIDC(add func(*Error)) {
 	if o.LegacyOwnerSub != "" && !slices.Contains(o.AllowedSubs, o.LegacyOwnerSub) {
 		add(s.errValue("auth.oidc.legacy_owner_sub", o.LegacyOwnerSub, "is not in auth.oidc.allowed_subs"))
 	}
+	if !slices.Contains(o.Scopes, "openid") {
+		add(s.errValue("auth.oidc.scopes", o.Scopes, "must include openid"))
+	}
+	for i, sc := range o.Scopes {
+		if !slices.Contains([]string{"openid", "email", "profile"}, sc) {
+			add(s.errValue("auth.oidc.scopes", sc, "is not one of openid, email, profile"))
+		} else if slices.Index(o.Scopes, sc) != i {
+			add(s.errValue("auth.oidc.scopes", sc, "is listed twice"))
+		}
+	}
+	for _, h := range o.PictureHosts {
+		if !validPictureHost(h) {
+			add(s.errValue("auth.oidc.picture_hosts", h, "must be a lower-case host name with no scheme, port, path or trailing dot"))
+		}
+	}
 	if a.SessionTTL <= 0 || a.SessionTTL > maxOIDCSessionTTL {
 		add(s.errValue("auth.session_ttl", a.SessionTTL, "must be a positive duration of at most %s in oidc mode", maxOIDCSessionTTL))
 	}
@@ -79,4 +94,18 @@ func IsLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
 	return ip != nil && ip.IsLoopback()
+}
+
+// validPictureHost admits a lower-case ASCII host name or IPv4 address, so the
+// exact comparison of E-80 has one spelling to compare against.
+func validPictureHost(h string) bool {
+	if h == "" || len(h) > 253 || h[0] == '.' || h[0] == '-' || h[len(h)-1] == '.' || strings.Contains(h, "..") {
+		return false
+	}
+	for _, c := range h {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return false
+		}
+	}
+	return true
 }

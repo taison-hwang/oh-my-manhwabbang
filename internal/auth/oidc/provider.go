@@ -35,6 +35,7 @@ type metadata struct {
 	TokenEndpoint         string `json:"token_endpoint"`
 	JWKSURI               string `json:"jwks_uri"`
 	EndSessionEndpoint    string `json:"end_session_endpoint"`
+	UserinfoEndpoint      string `json:"userinfo_endpoint"`
 }
 
 type provider struct {

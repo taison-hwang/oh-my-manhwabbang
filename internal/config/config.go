@@ -300,6 +300,18 @@ type OIDC struct {
 	AllowedSubs           []string `yaml:"allowed_subs"`
 	AdminSubs             []string `yaml:"admin_subs"`
 	LegacyOwnerSub        string   `yaml:"legacy_owner_sub"`
+	// Scopes is the authorization request's scope; email and profile turn on
+	// the display profile of ruling E-80. The default is openid alone.
+	Scopes []string `yaml:"scopes"`
+	// PictureHosts are the hosts a profile picture may be downloaded from
+	// (E-80). Empty, the default, downloads nothing.
+	PictureHosts []string `yaml:"picture_hosts"`
+}
+
+// ProfileEnabled reports whether the scopes ask uni-auth for a display
+// profile, which makes the server call userinfo after a login (E-80).
+func (o OIDC) ProfileEnabled() bool {
+	return slices.Contains(o.Scopes, "email") || slices.Contains(o.Scopes, "profile")
 }
 
 // IsOIDC reports whether the block selects uni-auth login.

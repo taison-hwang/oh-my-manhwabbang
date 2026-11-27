@@ -120,7 +120,7 @@ func defaultRoot() Root { return Root{Enabled: true} }
 
 // defaultAuth is what an `auth:` block looks like before its keys are read.
 func defaultAuth() Auth {
-	return Auth{SessionTTL: defaultSessionTTL, OIDC: OIDC{Issuer: defaultOIDCIssuer}}
+	return Auth{SessionTTL: defaultSessionTTL, OIDC: OIDC{Issuer: defaultOIDCIssuer, Scopes: []string{"openid"}}}
 }
 
 // scanWorkersFor is `0 => min(8, max(2, NumCPU/2))`: archive reading is I/O
