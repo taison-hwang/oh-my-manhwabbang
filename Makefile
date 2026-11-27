@@ -84,25 +84,26 @@ AVIF_ARTEFACTS   := $(foreach t,$(LINUX_TARGETS),dist/shelf-$(VERSION)-$(subst /
 # NFR-OPS-001's budget for the primary target, in bytes. `release` reports every
 # artefact's size and fails if linux/amd64 exceeds it.
 #
-# 33 816 576 bytes (32.25 MiB), per ruling **E-78** (decisions.md), which raised
-# the 32 MiB of ruling **E-19** (wave-4 E2E, confirmed by **E-21** §4) once E-74's
-# oidc mode and the phase-3 viewer work took the default build over it. E-19 in
+# 34 078 720 bytes (32.5 MiB), per ruling **E-78** §5 (decisions.md). E-78 raised
+# the 32 MiB of ruling **E-19** (wave-4 E2E, confirmed by **E-21** §4) to 32.25 MiB
+# once E-74's oidc mode and the phase-3 viewer work took the default build over it;
+# its §5 log moved it to 32.5 MiB on 2026-11-27 after MB-2~MB-4 and SGI-1. E-19 in
 # turn replaced a 20 MiB that was impl-plan §7.3 rounding up arch §1.2's "18 MB is fine for a NAS" — an estimate
 # whose base term (everything that is neither pdfium nor AVIF) was ~7 MB low,
 # mostly modernc.org/sqlite, the pure-Go SQLite CON-001's CGO_ENABLED=0 forces.
 # prd NFR-OPS-001 itself asks only for a single file with the SPA embedded and
 # names no size at all. Measured on linux/amd64 with this recipe's own flags and
-# go1.26.9 — these are MEASURED_* below, and `release` re-measures them:
+# go1.26.10 — these are MEASURED_* below, and `release` re-measures them:
 #
-#     default (noavif, static)   33 726 626   SPA + SQLite + codecs + pdfium
-#     + AVIF  (`-avif` variant)  35 303 689   AVIF = 1 577 063  (FR-IDX-011, 필수)
-#     -tags "noavif nopdf"       23 163 042   PDF  = 10 563 584 (FR-SRV-006, 필수)
+#     default (noavif, static)   33 833 122   SPA + SQLite + codecs + pdfium
+#     + AVIF  (`-avif` variant)  35 406 089   AVIF = 1 572 967  (FR-IDX-011, 필수)
+#     -tags "noavif nopdf"       23 306 402   PDF  = 10 526 720 (FR-SRV-006, 필수)
 #
 # Both deltas are against the default. (E-19's table also had an AVIF-enabled
 # `-tags nopdf` row, which is where arch §1.2's smaller PDF figure comes from; no
 # shipped artefact is built that way, so it is no longer measured.)
 #
-# E-78 leaves 89 950 bytes over the default build above, about 0.3%. E-19's
+# E-78 §5 leaves 245 598 bytes over the default build above, about 0.7%. E-19's
 # 32 MiB had been headroom over a build 7.4 MB smaller than the 2026-10-26 one —
 # most of the difference is the vendored fonts that E-46, E-53 and E-55 added —
 # and the 1% it still left after E-63 stopped embedding the SPA's JS and CSS
@@ -114,7 +115,7 @@ AVIF_ARTEFACTS   := $(foreach t,$(LINUX_TARGETS),dist/shelf-$(VERSION)-$(subst /
 # Korean webfont. Keep this in lockstep with
 # impl-plan §7.3 and README.md; internal/buildinfo/release_budget_test.go reads
 # all three and fails if any of them drift.
-SIZE_BUDGET := 33816576
+SIZE_BUDGET := 34078720
 
 # The measured sizes the table above and README.md quote. The budget always had
 # a guard; these had none, and README went on quoting E-19's measurement after the
@@ -136,10 +137,10 @@ SIZE_BUDGET := 33816576
 # A non-default TAGS skips the check (these figures describe TAGS=noavif), and
 # `make release MEASURED_CHECK=0` waives it for one run. `:=`, not `?=`, so an
 # exported MEASURED_CHECK in someone's environment cannot waive it for every run.
-MEASURED_TOOLCHAIN := go1.26.9
-MEASURED_DEFAULT   := 33726626
-MEASURED_AVIF      := 35303689
-MEASURED_NOPDF     := 23163042
+MEASURED_TOOLCHAIN := go1.26.10
+MEASURED_DEFAULT   := 33833122
+MEASURED_AVIF      := 35406089
+MEASURED_NOPDF     := 23306402
 MEASURED_SLACK     := 4096
 MEASURED_CHECK     := 1
 
