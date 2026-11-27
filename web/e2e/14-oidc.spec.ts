@@ -1546,7 +1546,8 @@ test.describe('E-74 oidc mode', () => {
     await expect.poll(() => pictureState(nav.getByTestId('self-row').locator('[data-avatar]'))).toBe('picture')
     await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(page.getByText(LOGGED_OUT)).toBeVisible()
-    await page.goBack()
+    // A page restored from the cache fires pageshow, not load, so wait for the commit only.
+    await page.goBack({ waitUntil: 'commit' })
     await page.waitForTimeout(1_500)
     const state = await page.evaluate(() => {
       const w = window as unknown as { selfLog?: string[]; restored?: boolean }
