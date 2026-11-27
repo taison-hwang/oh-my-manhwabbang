@@ -373,134 +373,17 @@ describe('SidebarLogout', () => {
       expect(screen.queryByTestId('self-name')).toBeNull()
     })
 
-    describe('a tab put away and brought back (verify MB-4 #1)', () => {
-      const setVisibility = (state: DocumentVisibilityState): void => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
-        act(() => {
-          document.dispatchEvent(new Event('visibilitychange'))
-        })
-      }
-      afterEach(() => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
-        vi.restoreAllMocks()
+    it('a logout from this tab tells the others (MB-4)', async () => {
+      const heard: unknown[] = []
+      const other = new BroadcastChannel('shelf.auth')
+      other.onmessage = (e: MessageEvent) => heard.push(e.data)
+      signedIn(false, { sub: SUB, is_admin: false })
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20))
       })
-
-      // Whoever renders last owns the query's fetcher, so the server is stubbed at fetch.
-      const mountWith = (next: () => Promise<unknown>) => {
-        vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-          next().then((body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })),
-        )
-        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        const alice = { sub: SUB, is_admin: true, name: '앨리스', avatar_url: '/api/auth/avatar' }
-        client.setQueryData(queryKeys.auth.status, { ...authStatus, authenticated: true, mode: 'oidc', user: alice })
-        render(
-          <QueryClientProvider client={client}>
-            <ShellLogout rail={false} />
-          </QueryClientProvider>,
-        )
-      }
-
-      it('withdraws the profile as the tab is hidden, and shows whoever the server now names', async () => {
-        const BOB = '01b0b000-0000-7000-8000-00000000000b'
-        let answer: (v: unknown) => void = () => undefined
-        mountWith(() => new Promise((resolve) => (answer = resolve)))
-        expect(screen.getByTestId('self-name')).toHaveTextContent('앨리스')
-        setVisibility('hidden')
-        const row = screen.getByTestId('self-row')
-        expect(row).not.toHaveTextContent('앨리스')
-        expect(row).not.toHaveTextContent('01a173a5')
-        expect(row.querySelector('img')).toBeNull()
-        setVisibility('visible')
-        expect(screen.getByTestId('self-row'), 'still withdrawn until the answer comes').not.toHaveTextContent('앨리스')
-        await act(async () => {
-          answer({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: BOB, is_admin: false, name: '밥' } })
-          await Promise.resolve()
-        })
-        expect(await screen.findByTestId('self-name')).toHaveTextContent('밥')
-        expect(screen.getByTestId('self-row')).not.toHaveTextContent('앨리스')
-      })
-
-      it('an answer that lands after the tab was put away again does not bring the profile back', async () => {
-        let answer: (v: unknown) => void = () => undefined
-        mountWith(() => new Promise((resolve) => (answer = resolve)))
-        setVisibility('hidden')
-        setVisibility('visible')
-        setVisibility('hidden')
-        await act(async () => {
-          answer({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: SUB, is_admin: true, name: '앨리스' } })
-          await new Promise((r) => setTimeout(r, 0))
-        })
-        expect(screen.queryByTestId('self-name')).toBeNull()
-      })
-
-      const tell = async (news: unknown): Promise<void> => {
-        const other = new BroadcastChannel('shelf.auth')
-        other.postMessage(news)
-        other.close()
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 20))
-        })
-      }
-
-      it('another tab’s logout withdraws the profile and does not re-read before the POST can land', async () => {
-        const next = vi.fn(() => new Promise<unknown>(() => undefined))
-        mountWith(next)
-        await tell({ kind: 'logout' })
-        expect(screen.queryByTestId('self-name')).toBeNull()
-        expect(screen.getByTestId('self-row')).not.toHaveTextContent('01a173a5')
-        expect(next).not.toHaveBeenCalled()
-      })
-
-      it('another tab’s sign-in as someone else withdraws the profile until the re-read names them', async () => {
-        const BOB = '01b0b000-0000-7000-8000-00000000000b'
-        mountWith(() =>
-          Promise.resolve({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: BOB, is_admin: false, name: '밥' } }),
-        )
-        await tell({ kind: 'signed-in', sub: BOB })
-        expect(await screen.findByTestId('self-name')).toHaveTextContent('밥')
-      })
-
-      it('a logout from this tab tells the others, and this tab does not hear itself', async () => {
-        const heard: unknown[] = []
-        const other = new BroadcastChannel('shelf.auth')
-        other.onmessage = (e: MessageEvent) => heard.push(e.data)
-        const next = vi.fn(() => new Promise<unknown>(() => undefined))
-        mountWith(next)
-        fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 20))
-        })
-        other.close()
-        expect(heard).toContainEqual({ kind: 'logout' })
-        expect(screen.getByTestId('self-name'), 'its own news does not withdraw this tab').toHaveTextContent('앨리스')
-      })
-
-      it('ignores messages that are not auth news', async () => {
-        const next = vi.fn(() => new Promise<unknown>(() => undefined))
-        mountWith(next)
-        await tell({ kind: 'something' })
-        await tell('logout')
-        expect(screen.getByTestId('self-name')).toHaveTextContent('앨리스')
-        expect(next).not.toHaveBeenCalled()
-      })
-
-      it('stays withdrawn when the re-read fails', async () => {
-        mountWith(() => Promise.reject(new Error('offline')))
-        setVisibility('hidden')
-        setVisibility('visible')
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 0))
-        })
-        expect(screen.queryByTestId('self-name')).toBeNull()
-      })
-
-      it('withdraws on pagehide, before the back/forward cache stores the page', () => {
-        mountWith(() => new Promise(() => undefined))
-        act(() => {
-          window.dispatchEvent(new Event('pagehide'))
-        })
-        expect(screen.queryByTestId('self-name')).toBeNull()
-      })
+      other.close()
+      expect(heard).toContainEqual({ kind: 'logout' })
     })
 
     it('is absent without a signed-in user', () => {

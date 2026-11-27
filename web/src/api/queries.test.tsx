@@ -1,3 +1,5 @@
+import '@testing-library/jest-dom/vitest'
+
 /**
  * The query-layer policies of WP-06 acceptance 4, tested against MSW:
  * 1 s scan polling that stops at idle, `202` → `Retry-After` retries capped at 10,
@@ -6,7 +8,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import type { ReactNode } from 'react'
@@ -45,7 +47,9 @@ import {
   MAX_IMAGE_ATTEMPTS,
   queryKeys,
   SCAN_POLL_MS,
+  resetSessionWatchForTests,
   useAuthStatus,
+  useSessionCurrent,
   useBook,
   useBookCoverImage,
   useCacheUsage,
@@ -1679,5 +1683,178 @@ describe('useSetSeriesDirection (E-69 §2.3)', () => {
         'ltr',
       )
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// One session per tab (MB-4, verify rounds 1-2 of C9)
+// ---------------------------------------------------------------------------
+
+describe('installSessionWatch + useSessionCurrent', () => {
+  const ALICE = { sub: 'sub-alice-0001', is_admin: true, name: '앨리스' }
+  const BOB = { sub: 'sub-bob-0002', is_admin: false, name: '밥' }
+  const oidcAs = (user: typeof ALICE | typeof BOB | null) => ({
+    ...authStatus,
+    mode: 'oidc' as const,
+    auth_required: true,
+    authenticated: user !== null,
+    ...(user === null ? {} : { user }),
+  })
+
+  let answers: unknown[] = []
+  let reads = 0
+  const serve = (...next: unknown[]): void => {
+    answers = next
+    reads = 0
+    server.use(
+      http.get(`${ORIGIN}/api/auth/status`, () => {
+        reads += 1
+        return HttpResponse.json((answers.length > 1 ? answers.shift() : answers[0]) as Record<string, unknown>)
+      }),
+    )
+  }
+
+  function Harness() {
+    const auth = useAuthStatus()
+    const current = useSessionCurrent()
+    if (!current) return <p data-testid="pending" />
+    return <p data-testid="who">{auth.data?.user?.name ?? 'nobody'}</p>
+  }
+
+  const tell = async (news: unknown): Promise<void> => {
+    const other = new BroadcastChannel('shelf.auth')
+    other.postMessage(news)
+    other.close()
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
+  }
+
+  const drawn: string[] = []
+  const mount = async (first: unknown) => {
+    resetSessionWatchForTests()
+    drawn.length = 0
+    serve(first)
+    const client = makeClient()
+    client.setQueryData(['someone-elses', 'reading'], 'alice’s shelf')
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>,
+    )
+    const observer = new MutationObserver(() => drawn.push(view.container.textContent ?? ''))
+    observer.observe(view.container, { subtree: true, childList: true, characterData: true })
+    await screen.findByText(oidcAs(ALICE).user?.name === undefined ? 'nobody' : '앨리스')
+    drawn.length = 0
+    return { client, view, observer }
+  }
+
+  afterEach(() => {
+    resetSessionWatchForTests()
+  })
+
+  it('another tab’s logout stops drawing at once, drops the whole cache, and waits for the POST to land', async () => {
+    const { client } = await mount(oidcAs(ALICE))
+    serve(oidcAs(ALICE), oidcAs(null))
+    await tell({ kind: 'logout' })
+    expect(screen.queryByText('앨리스')).toBeNull()
+    expect(client.getQueryData(['someone-elses', 'reading']), 'everything drawn from the session is gone').toBeUndefined()
+    expect(await screen.findByText('nobody', {}, { timeout: 2_000 })).toBeInTheDocument()
+    expect(reads, 'the first re-read still named alice; the next did not').toBeGreaterThanOrEqual(2)
+    expect(drawn.filter((d) => d.includes('앨리스')), 'alice is not drawn again while the logout lands').toEqual([])
+  })
+
+  it('another tab’s sign-in as someone else redraws as them, never as the account before', async () => {
+    await mount(oidcAs(ALICE))
+    serve(oidcAs(BOB))
+    await tell({ kind: 'signed-in', sub: BOB.sub })
+    expect(await screen.findByText('밥')).toBeInTheDocument()
+    expect(drawn.filter((d) => d.includes('앨리스'))).toEqual([])
+  })
+
+  it('another tab signing in as the same account changes nothing and asks nothing', async () => {
+    await mount(oidcAs(ALICE))
+    serve(oidcAs(ALICE))
+    await tell({ kind: 'signed-in', sub: ALICE.sub })
+    expect(screen.getByText('앨리스')).toBeInTheDocument()
+    expect(reads).toBe(0)
+    expect(drawn).toEqual([])
+  })
+
+  it('a page stored by the back/forward cache stops drawing first, and re-reads when it is shown again', async () => {
+    await mount(oidcAs(ALICE))
+    serve(oidcAs(BOB))
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    })
+    expect(screen.getByTestId('pending')).toBeInTheDocument()
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    })
+    expect(await screen.findByText('밥')).toBeInTheDocument()
+  })
+
+  it('a navigation away (not into the cache) leaves the page as it is', async () => {
+    await mount(oidcAs(ALICE))
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))
+    })
+    expect(screen.getByText('앨리스')).toBeInTheDocument()
+  })
+
+  it('a frozen tab stops drawing, and re-reads when it resumes', async () => {
+    await mount(oidcAs(ALICE))
+    serve(oidcAs(null))
+    act(() => {
+      document.dispatchEvent(new Event('freeze'))
+    })
+    expect(screen.getByTestId('pending')).toBeInTheDocument()
+    act(() => {
+      document.dispatchEvent(new Event('resume'))
+    })
+    expect(await screen.findByText('nobody')).toBeInTheDocument()
+  })
+
+  it('back in view, it checks quietly and drops only when the server names someone else', async () => {
+    await mount(oidcAs(ALICE))
+    serve(oidcAs(ALICE))
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(reads).toBe(1)
+    })
+    expect(drawn, 'same account: no blank frame').toEqual([])
+    serve(oidcAs(BOB))
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByText('밥')).toBeInTheDocument()
+  })
+
+  it('ignores messages that are not auth news', async () => {
+    await mount(oidcAs(ALICE))
+    await tell({ kind: 'something' })
+    await tell('logout')
+    expect(screen.getByText('앨리스')).toBeInTheDocument()
+    expect(drawn).toEqual([])
+  })
+
+  it('is not installed outside oidc mode: no channel, no re-read', async () => {
+    resetSessionWatchForTests()
+    serve({ ...authStatus, mode: 'password', auth_required: true, authenticated: true })
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <Harness />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('nobody')
+    reads = 0
+    await tell({ kind: 'logout' })
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    })
+    expect(screen.getByText('nobody')).toBeInTheDocument()
+    expect(reads).toBe(0)
   })
 })

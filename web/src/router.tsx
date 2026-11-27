@@ -11,6 +11,7 @@ import { createBrowserRouter } from 'react-router-dom'
 
 import { App } from './App'
 import {
+  useSessionCurrent,
   useAuthStatus,
   useLogin,
   useRoots,
@@ -174,11 +175,23 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
 function RootLayout() {
   return (
     <ShellDataProvider>
-      <App />
-      <Overlays />
-      <AuthFlowHost />
+      <SessionGate>
+        <App />
+        <Overlays />
+        <AuthFlowHost />
+      </SessionGate>
     </ShellDataProvider>
   )
+}
+
+/**
+ * Everything drawn from a session sits under this one gate (ruling E-80, MB-4):
+ * while the tab re-reads who is signed in after another tab's logout or sign-in,
+ * the back/forward cache or a freeze, nothing of the account before is drawn —
+ * not the open dialogs, not the closed drawer when it opens. oidc mode only.
+ */
+export function SessionGate({ children }: { children: ReactNode }) {
+  return useSessionCurrent() ? children : <div className="app" aria-busy={true} data-testid="session-pending" />
 }
 
 export const router = createBrowserRouter(

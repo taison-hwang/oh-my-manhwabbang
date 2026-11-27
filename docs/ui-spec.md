@@ -2195,17 +2195,24 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
 - a member's session asks for no member list and no one else's picture; the row is keyed by `sub`, so after a
   logout and another sign-in nothing of the account before is drawn. Server-rendered pages (sign-in, 403,
   logged out) carry no profile.
-- a tab put away (another tab in front, or the page stored by the back/forward cache) withdraws the name,
-  picture and id at once (an empty row holding the picture's box) and draws them again only after
-  `/api/auth/status` has been re-read on its return; a failed re-read keeps them withdrawn. Tabs that stay in view
-  (two windows side by side) hear each other on a `BroadcastChannel` (`shelf.auth`): a tab submitting either logout
-  form announces it and the others withdraw at once (no re-read yet — the POST may not have landed); a tab that
-  starts with a signed-in user announces its `sub` and the others re-read, withdrawing first when it is not theirs.
-  A logout or another account's sign-in in a second tab, or Back to a cached page, therefore never shows the
-  account before.
+- **one session per tab, enforced at the root.** Whatever a tab draws from its session — the self row, 설정 ›
+  계정, 회원, the admin-only controls, and that account's reading (이어보기, 읽는 중/완독 counts, progress marks,
+  the palette's recents) — is dropped in one place: on a signal that the session may have changed or ended, the
+  root (`router.tsx` `SessionGate`) stops drawing the app and its dialogs (an empty `.app` in their place), the
+  whole query cache is cleared, and drawing resumes only once `/api/auth/status` has been re-read. The signals
+  (`queries.ts` `installSessionWatch`, oidc mode only — password and no-auth servers install none of it):
+  - another tab's logout, announced on `BroadcastChannel('shelf.auth')` by either logout form as it submits — the
+    POST may not have landed yet, so the re-read repeats (250 ms, at most 5 s) until the server names someone else
+    or no one;
+  - another tab starting with a different signed-in `sub` (each tab announces its own once);
+  - the back/forward cache (`pagehide`/`pageshow` with `persisted`) and a background freeze (`freeze`/`resume`):
+    stop drawing as the page is stored or frozen, re-read when it is back;
+  - back in view (`visibilitychange`): a quiet re-read that drops only if the server now names someone else.
+  A tab whose session ended shows the 세션이 끝났습니다 screen; a tab whose browser now holds another account
+  draws that account. Ordinary tab switches cost one `GET /api/auth/status` and no blank frame.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
-break opportunity stays inside the 400 px dialog — and withdraws them in the same way.
+break opportunity stays inside the 400 px dialog.
 
 **Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
 before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`

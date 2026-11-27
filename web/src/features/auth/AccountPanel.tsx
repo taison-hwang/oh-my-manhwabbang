@@ -1,9 +1,6 @@
-import { useEffect, useId, useState } from 'react'
-import { flushSync } from 'react-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
 
-import { getAuthStatus } from '../../api/client'
-import { queryKeys, useCachedAuthStatus } from '../../api/queries'
+import { announceLogout, useCachedAuthStatus } from '../../api/queries'
 import { authEndSessionUrl, authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
@@ -80,105 +77,6 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
   )
 }
 
-const AUTH_CHANNEL = 'shelf.auth'
-
-type AuthNews = { kind: 'logout' } | { kind: 'signed-in'; sub: string }
-
-function isAuthNews(data: unknown): data is AuthNews {
-  if (typeof data !== 'object' || data === null) return false
-  const d = data as { kind?: unknown; sub?: unknown }
-  return d.kind === 'logout' || (d.kind === 'signed-in' && typeof d.sub === 'string')
-}
-
-let shared: BroadcastChannel | null | undefined
-
-/** One channel per document: a channel never receives its own messages, so the tab hears only the others. */
-function authChannel(): BroadcastChannel | null {
-  if (shared === undefined) shared = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(AUTH_CHANNEL)
-  return shared
-}
-
-function announce(news: AuthNews): void {
-  authChannel()?.postMessage(news)
-}
-
-/** Tells this browser's other tabs that this one is logging out (both logout forms call it on submit). */
-export function announceLogout(): void {
-  announce({ kind: 'logout' })
-}
-
-let announcedSub: string | null = null
-
-/**
- * Whether the signed-in user this tab holds is known to be current. Another tab
- * can log out or sign another account in while this one sits there holding the
- * old answer — put away (another tab in front, the back/forward cache) or side by
- * side in a second window. So the profile is withdrawn as the tab is hidden —
- * flushed, so a cached page is stored without it — or as another tab announces a
- * logout, and shown again only once /api/auth/status has been re-read: on the
- * tab's return, or when another tab announces a sign-in.
- */
-export function useSelfConfirmed(): boolean {
-  const client = useQueryClient()
-  const sub = useCachedAuthStatus()?.user?.sub
-  const [confirmed, setConfirmed] = useState(true)
-  useEffect(() => {
-    if (sub === undefined || sub === announcedSub) return
-    announcedSub = sub
-    announce({ kind: 'signed-in', sub })
-  }, [sub])
-  useEffect(() => {
-    let round = 0
-    const withdraw = (): void => {
-      round += 1
-      flushSync(() => {
-        setConfirmed(false)
-      })
-    }
-    const recheck = (): void => {
-      const mine = ++round
-      client
-        .fetchQuery({ queryKey: queryKeys.auth.status, queryFn: ({ signal }) => getAuthStatus({ signal }), staleTime: 0 })
-        .then(
-          () => {
-            if (mine === round) setConfirmed(true)
-          },
-          () => undefined,
-        )
-    }
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden') withdraw()
-      else recheck()
-    }
-    const onPageShow = (event: PageTransitionEvent): void => {
-      if (event.persisted) recheck()
-    }
-    const channel = authChannel()
-    const onNews = (event: MessageEvent): void => {
-      const news: unknown = event.data
-      if (!isAuthNews(news)) return
-      // A logout is announced before its POST lands, so re-reading now could still name the old account.
-      if (news.kind === 'logout') {
-        withdraw()
-        return
-      }
-      if (news.sub !== client.getQueryData<{ user?: { sub: string } }>(queryKeys.auth.status)?.user?.sub) withdraw()
-      recheck()
-    }
-    channel?.addEventListener('message', onNews)
-    document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', withdraw)
-    window.addEventListener('pageshow', onPageShow)
-    return () => {
-      channel?.removeEventListener('message', onNews)
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', withdraw)
-      window.removeEventListener('pageshow', onPageShow)
-    }
-  }, [client])
-  return confirmed
-}
-
 /**
  * 계정 — who is signed in and the two logouts of E-74 §2.12. Both are top-level form
  * POSTs: 모든 서비스에서 로그아웃 answers with a 302 to another origin, which `fetch`
@@ -186,7 +84,6 @@ export function useSelfConfirmed(): boolean {
  */
 export function AccountPanel() {
   const status = useCachedAuthStatus()
-  const confirmed = useSelfConfirmed()
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   const { user } = status
   const shown = displayName(user)
@@ -195,9 +92,9 @@ export function AccountPanel() {
     <section className="flex flex-col gap-2" data-testid="account-panel">
       <h3 className="h6">계정</h3>
       <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-        <Avatar key={user.sub} sub={confirmed ? user.sub : ''} src={confirmed ? user.avatar_url : undefined} />
-        {confirmed && shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
-        {confirmed && <SubId sub={user.sub} />}
+        <Avatar key={user.sub} sub={user.sub} src={user.avatar_url} />
+        {shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
+        <SubId sub={user.sub} />
         {user.is_admin && <span>관리자</span>}
       </p>
       <div className="flex flex-wrap gap-2">

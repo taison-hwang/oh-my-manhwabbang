@@ -2,13 +2,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { LogOut } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
-import { useCachedAuthStatus } from '../../api/queries'
+import { announceLogout, useCachedAuthStatus } from '../../api/queries'
 import type { AuthUser } from '../../api/types'
 import { authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
-import { announceLogout, SubId, useSelfConfirmed } from './AccountPanel'
+import { SubId } from './AccountPanel'
 import { displayName } from './authFlow'
 
 type Phase = 'idle' | 'saving' | 'stalled'
@@ -127,20 +127,10 @@ export function SidebarLogout({
 export function ShellLogout({ rail }: { rail: boolean }) {
   const client = useQueryClient()
   const user = useCachedAuthStatus()?.user
-  const confirmed = useSelfConfirmed()
   return (
     <div className="flex flex-col gap-2">
-      {user !== undefined && (confirmed ? <SelfRow key={user.sub} user={user} rail={rail} /> : <PendingRow rail={rail} />)}
+      {user !== undefined && <SelfRow key={user.sub} user={user} rail={rail} />}
       <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
-    </div>
-  )
-}
-
-/** The self row's place while the tab re-reads who is signed in: no one's name, picture or id. */
-function PendingRow({ rail }: { rail: boolean }) {
-  return (
-    <div data-testid="self-row" aria-busy={true} className={rail ? 'flex justify-center' : 'flex min-h-6 items-center gap-2'}>
-      <Avatar sub="" />
     </div>
   )
 }

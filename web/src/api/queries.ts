@@ -30,7 +30,8 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 
 import {
   cancelScan,
@@ -1072,12 +1073,188 @@ export function installUnauthorizedInvalidation(queryClient: QueryClient): () =>
 export function useAuthStatus(options: EnabledOption = {}): UseQueryResult<AuthStatus> {
   const queryClient = useQueryClient()
   useEffect(() => installUnauthorizedInvalidation(queryClient), [queryClient])
-  return useQuery({
+  const result = useQuery({
     queryKey: queryKeys.auth.status,
     queryFn: ({ signal }) => getAuthStatus({ signal }),
     enabled: options.enabled ?? true,
     retry: retryQuery,
   })
+  const oidc = result.data?.mode === 'oidc'
+  useEffect(() => (oidc ? installSessionWatch(queryClient) : undefined), [queryClient, oidc])
+  const sub = result.data?.user?.sub
+  useEffect(() => {
+    if (oidc && sub !== undefined) announceSignedIn(sub)
+  }, [oidc, sub])
+  return result
+}
+
+// ---------------------------------------------------------------------------
+// One session per tab (ruling E-80, MB-4)
+// ---------------------------------------------------------------------------
+//
+// In oidc mode a tab can go on holding what one account's session answered —
+// a name, a picture, the member list, that account's reading — after another
+// tab logged out or signed another account in, or after the page was stored by
+// the back/forward cache or frozen in the background. Withdrawing it screen by
+// screen missed screens twice (a closed drawer, an open dialog); so on any such
+// signal the root stops drawing the app (`useSessionCurrent`), the whole query
+// cache is dropped, and drawing resumes only once /api/auth/status has been
+// re-read. Password and no-auth servers install none of this.
+
+const AUTH_CHANNEL = 'shelf.auth'
+
+type AuthNews = { kind: 'logout' } | { kind: 'signed-in'; sub: string }
+
+function isAuthNews(data: unknown): data is AuthNews {
+  if (typeof data !== 'object' || data === null) return false
+  const d = data as { kind?: unknown; sub?: unknown }
+  return d.kind === 'logout' || (d.kind === 'signed-in' && typeof d.sub === 'string')
+}
+
+let channel: BroadcastChannel | null | undefined
+
+/** One channel per document: a channel never receives its own messages, so a tab hears only the others. */
+function authChannel(): BroadcastChannel | null {
+  if (channel === undefined) channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(AUTH_CHANNEL)
+  return channel
+}
+
+/** Tells this browser's other tabs that this one is logging out; both oidc logout forms call it on submit. */
+export function announceLogout(): void {
+  authChannel()?.postMessage({ kind: 'logout' } satisfies AuthNews)
+}
+
+let announcedSub: string | null = null
+
+function announceSignedIn(sub: string): void {
+  if (sub === announcedSub) return
+  announcedSub = sub
+  authChannel()?.postMessage({ kind: 'signed-in', sub } satisfies AuthNews)
+}
+
+let sessionCurrent = true
+const sessionListeners = new Set<() => void>()
+
+function setSessionCurrent(value: boolean): void {
+  if (value === sessionCurrent) return
+  sessionCurrent = value
+  // Flushed: on pagehide and freeze the page is stored or stopped right after.
+  flushSync(() => {
+    for (const notify of sessionListeners) notify()
+  })
+}
+
+/** Whether the session this tab draws is known to be the browser's current one; the root draws nothing while not. */
+export function useSessionCurrent(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      sessionListeners.add(notify)
+      return () => sessionListeners.delete(notify)
+    },
+    () => sessionCurrent,
+  )
+}
+
+/** A logout's POST may not have landed when it is announced: re-read until it has, for this long at most. */
+const LOGOUT_SETTLE_TRIES = 20
+const LOGOUT_SETTLE_MS = 250
+
+/**
+ * Listens for the signals that this tab's session may have changed or ended
+ * and drops everything drawn from it (see above). Returns the uninstall function.
+ */
+export function installSessionWatch(queryClient: QueryClient): () => void {
+  let round = 0
+  let disposed = false
+  const drawnSub = (): string | undefined => queryClient.getQueryData<AuthStatus>(queryKeys.auth.status)?.user?.sub
+  const reread = (): Promise<AuthStatus> =>
+    queryClient.fetchQuery({ queryKey: queryKeys.auth.status, queryFn: ({ signal }) => getAuthStatus({ signal }), staleTime: 0 })
+
+  /** Stops drawing, drops the cache, and resumes once `settled` says the re-read answer is the one to draw. */
+  const drop = (settled: (status: AuthStatus, tries: number) => boolean): void => {
+    const mine = ++round
+    setSessionCurrent(false)
+    queryClient.clear()
+    const attempt = (tries: number): void => {
+      reread().then(
+        (status) => {
+          if (disposed || mine !== round) return
+          if (settled(status, tries) || tries >= LOGOUT_SETTLE_TRIES) setSessionCurrent(true)
+          else window.setTimeout(() => {
+            attempt(tries + 1)
+          }, LOGOUT_SETTLE_MS)
+        },
+        () => {
+          if (!disposed && mine === round && tries < LOGOUT_SETTLE_TRIES)
+            window.setTimeout(() => {
+              attempt(tries + 1)
+            }, LOGOUT_SETTLE_MS)
+        },
+      )
+    }
+    attempt(0)
+  }
+  const dropUntilChanged = (): void => {
+    const before = drawnSub()
+    drop((status) => status.user?.sub !== before)
+  }
+  const dropAndReread = (): void => {
+    drop(() => true)
+  }
+
+  /** Back in view with no signal missed? Check quietly; drop only if the server names someone else or no one. */
+  const verify = (): void => {
+    if (!sessionCurrent) return
+    const before = drawnSub()
+    reread().then(
+      (status) => {
+        if (!disposed && status.user?.sub !== before) dropAndReread()
+      },
+      () => undefined,
+    )
+  }
+
+  const onNews = (event: MessageEvent): void => {
+    const news: unknown = event.data
+    if (!isAuthNews(news)) return
+    if (news.kind === 'logout') dropUntilChanged()
+    else if (news.sub !== drawnSub()) dropAndReread()
+  }
+  const onPageHide = (event: PageTransitionEvent): void => {
+    if (event.persisted) setSessionCurrent(false)
+  }
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) dropAndReread()
+  }
+  const onFreeze = (): void => {
+    setSessionCurrent(false)
+  }
+  const onVisibility = (): void => {
+    if (document.visibilityState === 'visible') verify()
+  }
+
+  const news = authChannel()
+  news?.addEventListener('message', onNews)
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
+  document.addEventListener('freeze', onFreeze)
+  document.addEventListener('resume', dropAndReread)
+  document.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    disposed = true
+    news?.removeEventListener('message', onNews)
+    window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', onPageShow)
+    document.removeEventListener('freeze', onFreeze)
+    document.removeEventListener('resume', dropAndReread)
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
+}
+
+/** A fresh document's state, for tests that install the watch more than once. */
+export function resetSessionWatchForTests(): void {
+  sessionCurrent = true
+  announcedSub = null
 }
 
 /**

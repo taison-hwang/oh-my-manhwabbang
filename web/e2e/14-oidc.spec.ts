@@ -1565,6 +1565,116 @@ test.describe('E-74 oidc mode', () => {
     await browser.close()
   })
 
+  /**
+   * Records, in the page, whether anything of `marks` was drawn after the tab
+   * first stopped drawing (the root's session-pending placeholder): from then on
+   * the session it drew is over, and not one frame may show it.
+   */
+  const RECORD_AFTER_DROP = (marks: string[]): void => {
+    const w = window as unknown as { dropSeen: boolean; leaked: string[] }
+    w.dropSeen = false
+    w.leaked = []
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="session-pending"]') !== null) w.dropSeen = true
+      if (!w.dropSeen) return
+      const text = document.body.innerText
+      for (const m of marks) if (text.includes(m)) w.leaked.push(m)
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+  }
+
+  async function afterDrop(page: Page): Promise<{ dropSeen: boolean; leaked: string[] }> {
+    return page.evaluate(() => {
+      const w = window as unknown as { dropSeen: boolean; leaked: string[] }
+      return { dropSeen: w.dropSeen, leaked: [...new Set(w.leaked)] }
+    })
+  }
+
+  const MARKS = {
+    alice: ['관리자 앨리스', LONG_EMAIL],
+    bob: [LONG_NAME],
+  } as const
+
+  for (const c of [
+    { who: 'alice', role: 'admin', then: 'switch' },
+    { who: 'bob', role: 'member', then: 'logout' },
+  ] as const) {
+    test(`(x11) @profile 400px: a second tab’s closed drawer after the first tab’s logout (${c.role}, then ${c.then})`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext({ baseURL: BASE, ...TOUCH })
+      await context.addInitScript(RECORD_AFTER_DROP, [...MARKS[c.who], SUB[c.who]])
+      const first = await context.newPage()
+      await signIn(first, c.who)
+      const second = await context.newPage()
+      const seen = guard(second)
+      await second.goto('/')
+      await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+      const drawer = second.getByRole('dialog', { name: '라이브러리 탐색' })
+      await expect(drawer.getByTestId('self-name')).toHaveText(c.who === 'alice' ? '관리자 앨리스' : LONG_NAME)
+      await second.keyboard.press('Escape')
+      await expect(drawer).toHaveCount(0)
+
+      await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+      await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
+      await expect(first.getByText(LOGGED_OUT)).toBeVisible()
+      await expect.poll(() => afterDrop(second).then((r) => r.dropSeen), 'the second tab dropped what it drew').toBe(true)
+      if (c.then === 'switch') {
+        await context.clearCookies()
+        await first.getByRole('link', { name: '다시 로그인' }).click()
+        await chooseUser(first, 'bob')
+        await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+        await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+        await expect(second.getByRole('dialog', { name: '라이브러리 탐색' }).getByTestId('self-name')).toHaveText(LONG_NAME)
+      } else {
+        await expect(second.getByTestId('self-row')).toHaveCount(0)
+        await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' })).toHaveCount(0)
+      }
+      const r = await afterDrop(second)
+      expect(r.leaked, `${c.who}: nothing of the session before, from the drop on`).toEqual([])
+      expect(await second.evaluate(() => document.body.innerText)).not.toContain(SUB[c.who].slice(0, 8))
+      expect(seen).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    })
+  }
+
+  for (const c of [
+    { who: 'alice', role: 'admin', open: '회원 목록' },
+    { who: 'bob', role: 'member', open: '계정' },
+  ] as const) {
+    test(`(x12) @profile 1440px: a second tab with 설정 open (${c.open}) when the first tab logs out from 설정 (${c.role})`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext({ baseURL: BASE })
+      await context.addInitScript(RECORD_AFTER_DROP, [...MARKS[c.who], SUB[c.who]])
+      const first = await context.newPage()
+      await signIn(first, c.who)
+      const second = await context.newPage()
+      const seen = guard(second)
+      await second.goto('/')
+      await openSettings(second)
+      const dialog = second.getByRole('dialog', { name: '설정' })
+      if (c.who === 'alice') {
+        const row = memberRow(second, SUB.alice)
+        await row.scrollIntoViewIfNeeded()
+        await expect(row.getByTestId('member-name')).toHaveText('관리자 앨리스')
+      } else {
+        await expect(dialog.getByTestId('account-panel')).toContainText(LONG_NAME)
+      }
+
+      await openSettings(first)
+      await first.getByRole('dialog', { name: '설정' }).getByTestId('account-panel').getByRole('button', { name: '로그아웃', exact: true }).click()
+      await expect(first.getByText(LOGGED_OUT)).toBeVisible()
+      await expect.poll(() => afterDrop(second).then((r) => r.dropSeen), 'the second tab dropped what it drew').toBe(true)
+      await expect(second.getByRole('dialog', { name: '설정' })).toHaveCount(0)
+      await expect(second.getByTestId('self-row')).toHaveCount(0)
+      const r = await afterDrop(second)
+      expect(r.leaked, `${c.who}: nothing of the session before, from the drop on`).toEqual([])
+      expect(await second.evaluate(() => document.body.innerText)).not.toContain(SUB[c.who].slice(0, 8))
+      expect(seen).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    })
+  }
+
   /** The self row and the logout stay inside the navigation, one above the other. */
   async function layoutHolds(page: Page, nav: ReturnType<Page['locator']>, where: string): Promise<void> {
     // At 400px the label matches the open drawer and the hidden sidebar: measure the one on screen.
