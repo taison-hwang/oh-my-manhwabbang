@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -31,6 +32,14 @@ type memberDTO struct {
 	Source  string `json:"source"` // "config" | "app"
 	AddedAt int64  `json:"added_at,omitempty"`
 	AddedBy string `json:"added_by,omitempty"`
+	// The display profile of ruling E-80. A member with no stored profile
+	// has none of these, so a screen can tell "not known yet" apart.
+	Email            string `json:"email,omitempty"`
+	EmailVerified    *bool  `json:"email_verified,omitempty"`
+	Name             string `json:"name,omitempty"`
+	AvatarURL        string `json:"avatar_url,omitempty"`
+	LoginProvider    string `json:"login_provider,omitempty"`
+	ProfileUpdatedAt int64  `json:"profile_updated_at,omitempty"`
 }
 
 type auditDTO struct {
@@ -102,6 +111,25 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) error
 	}
 	for _, e := range entries {
 		out.Audit = append(out.Audit, auditDTO{At: e.At, Actor: e.Actor, Action: e.Action, Target: e.Target, Detail: e.Detail})
+	}
+	if s.oidc.ProfileEnabled() {
+		profiles, err := s.oidc.Profiles(r.Context())
+		if err != nil {
+			s.log.Warn("reading the display profiles; members listed without them", "err", err)
+		}
+		for i := range out.Members {
+			m := &out.Members[i]
+			pr, ok := profiles[m.Sub]
+			if !ok {
+				continue
+			}
+			verified := pr.EmailVerified
+			m.Email, m.EmailVerified, m.Name, m.LoginProvider = pr.Email, &verified, pr.Name, pr.LoginProvider
+			m.ProfileUpdatedAt = pr.UpdatedAt.Unix()
+			if pr.HasAvatar {
+				m.AvatarURL = s.base + "/api/members/" + url.PathEscape(m.Sub) + "/avatar"
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -243,4 +271,13 @@ func (s *Server) writeMember(w http.ResponseWriter, r *http.Request, sub string)
 		}
 	}
 	return notFound("no such member")
+}
+
+// handleMemberAvatar is `GET /api/members/{sub}/avatar` (E-80): an admin's
+// view of a member's stored avatar.
+func (s *Server) handleMemberAvatar(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.memberGate(r); err != nil {
+		return err
+	}
+	return s.serveAvatar(w, r, r.PathValue("sub"))
 }

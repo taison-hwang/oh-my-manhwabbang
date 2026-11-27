@@ -522,10 +522,16 @@ type AuthStatus struct {
 	User                *AuthUser `json:"user,omitempty"`
 }
 
-// AuthUser is the signed-in uni-auth user of `auth.mode: oidc` (A-20).
+// AuthUser is the signed-in uni-auth user of `auth.mode: oidc` (A-20). The
+// profile fields are ruling E-80's: present only when the server collects
+// profiles and has a value for this user.
 type AuthUser struct {
-	Sub     string `json:"sub"`
-	IsAdmin bool   `json:"is_admin"`
+	Sub           string `json:"sub"`
+	IsAdmin       bool   `json:"is_admin"`
+	Email         string `json:"email,omitempty"`
+	Name          string `json:"name,omitempty"`
+	AvatarURL     string `json:"avatar_url,omitempty"`
+	LoginProvider string `json:"login_provider,omitempty"`
 }
 
 // --- request bodies --------------------------------------------------------

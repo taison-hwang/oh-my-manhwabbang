@@ -4,14 +4,20 @@
 package oidctest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,10 +38,30 @@ type Settings struct {
 	// SignWith signs tokens with another key while the JWKS still publishes
 	// the provider's own.
 	SignWith ed25519.PrivateKey
+
+	// RegisteredScopes is the client's registration; nil is openid and
+	// offline_access, as uni-auth records books today. A requested scope
+	// outside it is dropped silently, or, with RejectUnregistered, refused
+	// with invalid_scope.
+	RegisteredScopes   []string
+	RejectUnregistered bool
+	// Profiles is each sub's userinfo beyond sub. Picture is a URL, or one
+	// of "ok", "404", "text", "big" for this fake's own /pictures.
+	Profiles map[string]UserProfile
+	// Userinfo, when set, answers /userinfo in place of the profile.
+	Userinfo http.HandlerFunc
+}
+
+// UserProfile is the userinfo of one user. An empty field is left out.
+type UserProfile struct {
+	Email         string
+	EmailVerified bool
+	Name          string
+	Picture       string
 }
 
 type grant struct {
-	sub, nonce, challenge, redirect string
+	sub, nonce, challenge, redirect, scope string
 }
 
 // Provider is the fake. URL is its issuer.
@@ -68,6 +94,8 @@ func New(t testing.TB, clientID, audience string, now func() time.Time) *Provide
 	mux.HandleFunc("/.well-known/openid-configuration", p.discovery)
 	mux.HandleFunc("/jwks", p.jwks)
 	mux.HandleFunc("/token", p.token)
+	mux.HandleFunc("/userinfo", p.userinfo)
+	mux.HandleFunc("/pictures/", p.picture)
 	p.srv = httptest.NewServer(p.record(mux))
 	p.URL = p.srv.URL
 	t.Cleanup(p.srv.Close)
@@ -119,6 +147,7 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 		"authorization_endpoint": p.URL + "/authorize",
 		"token_endpoint":         p.URL + "/token",
 		"jwks_uri":               p.URL + "/jwks",
+		"userinfo_endpoint":      p.URL + "/userinfo",
 	}
 	if s.EndSession {
 		doc["end_session_endpoint"] = p.URL + "/logout"
@@ -142,12 +171,30 @@ func (p *Provider) Authorize(t testing.TB, location, sub string) string {
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
 		t.Fatalf("authorize request without PKCE S256: %s", location)
 	}
-	if q.Get("scope") != "openid" || q.Get("response_type") != "code" || q.Get("client_id") != p.ClientID {
+	scopes := strings.Fields(q.Get("scope"))
+	if len(scopes) == 0 || scopes[0] != "openid" || q.Get("response_type") != "code" || q.Get("client_id") != p.ClientID {
 		t.Fatalf("authorize request has the wrong scope, response_type or client_id: %s", location)
+	}
+	set := p.settings()
+	registered := set.RegisteredScopes
+	if registered == nil {
+		registered = []string{"openid", "offline_access"}
+	}
+	var granted []string
+	for _, sc := range scopes {
+		if !slices.Contains([]string{"openid", "email", "profile"}, sc) {
+			t.Fatalf("authorize request asks for scope %q: %s", sc, location)
+		}
+		if slices.Contains(registered, sc) {
+			granted = append(granted, sc)
+		} else if set.RejectUnregistered {
+			return callbackPath(t, q.Get("redirect_uri"), url.Values{"error": {"invalid_scope"}, "state": {q.Get("state")}})
+		}
 	}
 	code := token()
 	p.mu.Lock()
-	p.codes[code] = grant{sub: sub, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri")}
+	p.codes[code] = grant{sub: sub, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri"),
+		scope: strings.Join(granted, " ")}
 	p.mu.Unlock()
 	return callbackPath(t, q.Get("redirect_uri"), url.Values{"code": {code}, "state": {q.Get("state")}})
 }
@@ -200,11 +247,81 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	id := map[string]any{"iss": p.URL, "sub": g.sub, "aud": p.ClientID, "exp": now + 300, "iat": now,
 		"nonce": g.nonce, "tid": "default", "sid": "uni-sid-" + g.sub}
 	at := map[string]any{"iss": p.URL, "sub": g.sub, "aud": []string{p.Audience}, "exp": now + 300, "iat": now,
-		"tid": "default", "client_id": p.ClientID}
+		"tid": "default", "client_id": p.ClientID, "scope": g.scope}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id_token": p.sign("id", id), "access_token": p.sign("access", at), "token_type": "bearer",
 	})
 }
+
+// userinfo answers for the access token's sub with the fields its granted
+// scope covers, as uni-auth does. The token's signature is not checked.
+func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
+	s := p.settings()
+	if s.Userinfo != nil {
+		s.Userinfo(w, r)
+		return
+	}
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	parts := strings.Split(tok, ".")
+	if !ok || len(parts) != 3 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var c struct {
+		Sub   string `json:"sub"`
+		Scope string `json:"scope"`
+	}
+	if json.Unmarshal(raw, &c) != nil || c.Sub == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+	out := map[string]any{"sub": c.Sub}
+	prof := s.Profiles[c.Sub]
+	granted := strings.Fields(c.Scope)
+	if slices.Contains(granted, "email") && prof.Email != "" {
+		out["email"], out["email_verified"] = prof.Email, prof.EmailVerified
+	}
+	if slices.Contains(granted, "profile") {
+		if prof.Name != "" {
+			out["name"] = prof.Name
+		}
+		switch prof.Picture {
+		case "":
+		case "ok", "404", "text", "big":
+			out["picture"] = p.URL + "/pictures/" + prof.Picture
+		default:
+			out["picture"] = prof.Picture
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// picture serves the kinds a profile's Picture may name.
+func (p *Provider) picture(w http.ResponseWriter, r *http.Request) {
+	switch strings.TrimPrefix(r.URL.Path, "/pictures/") {
+	case "ok":
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(PNG)
+	case "text":
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("<html>this is not a picture</html>"))
+	case "big":
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(make([]byte, 2<<20))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// PNG is a 32×32 picture.
+var PNG = func() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 40, G: 120, B: 200, A: 255}), image.Point{}, draw.Src)
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}()
 
 func (p *Provider) sign(kind string, claims map[string]any) string {
 	s := p.settings()

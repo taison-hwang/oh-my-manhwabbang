@@ -36,6 +36,10 @@ type oidcFixture struct {
 	postLogout string
 	// legacyOwner is `legacy_owner_sub`; empty by default as shipped.
 	legacyOwner string
+	// scopes and pictureHosts are E-80's keys; unset, as shipped, they are
+	// left out of the file.
+	scopes       []string
+	pictureHosts []string
 
 	mu    sync.Mutex
 	clock time.Time
@@ -92,6 +96,12 @@ func (f *oidcFixture) yaml(base string) string {
 	}
 	if f.legacyOwner != "" {
 		fmt.Fprintf(&b, "    legacy_owner_sub: %q\n", f.legacyOwner)
+	}
+	if len(f.scopes) > 0 {
+		list("scopes", f.scopes)
+	}
+	if len(f.pictureHosts) > 0 {
+		list("picture_hosts", f.pictureHosts)
 	}
 	return b.String()
 }

@@ -23,6 +23,16 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) error 
 		if p, ok := principal.From(r.Context()); ok {
 			st.Authenticated = true
 			st.User = &AuthUser{Sub: p.Sub, IsAdmin: p.Admin}
+			pr, ok, err := s.oidc.Profile(r.Context(), p.Sub)
+			if err != nil {
+				s.log.Warn("reading the display profile; status sent without it", "err", err)
+			}
+			if ok {
+				st.User.Email, st.User.Name, st.User.LoginProvider = pr.Email, pr.Name, pr.LoginProvider
+				if pr.HasAvatar {
+					st.User.AvatarURL = s.base + "/api/auth/avatar"
+				}
+			}
 		}
 		writeJSON(w, http.StatusOK, st)
 		return nil

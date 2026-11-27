@@ -162,7 +162,11 @@ type envConfig struct {
 	browseBases []string
 	// oidc turns on `auth.mode: oidc` against a fake uni-auth (ruling E-74).
 	oidc *oidcFixture
+	// logger replaces the discarding logger, for tests that read the log.
+	logger *slog.Logger
 }
+
+func withLogger(l *slog.Logger) envOption { return func(c *envConfig) { c.logger = l } }
 
 // secondRootName is the fixture's second configured root (see envConfig).
 const secondRootName = "docs"
@@ -290,6 +294,10 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 	if ec.oidc != nil {
 		userData, now = ec.oidc.attach(e)
 	}
+	logger := discard()
+	if ec.logger != nil {
+		logger = ec.logger
+	}
 	e.srv, err = New(Options{
 		Config:       e.cfg,
 		Index:        e.idx,
@@ -302,7 +310,7 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 		Auth:         authenticator,
 		PerUser:      ec.perUser,
 		Static:       static,
-		Logger:       discard(),
+		Logger:       logger,
 		Now:          now,
 		StartedAt:    fixedStarted,
 		ConfigDigest: e.configDigest(),
