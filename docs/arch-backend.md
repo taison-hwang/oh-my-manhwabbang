@@ -3269,11 +3269,18 @@ interface NotificationsSeenRequest {
   a member now. A call of the same decision on a request without that row writes the half and answers `200`; with
   the row it answers `409`. The half is written as auth.db recorded the decision: the audit row's actor and time, and
   an added member's `added_by` and `added_at`, are the decider and decision time, whoever sends the completing call.
-  So a member removed after a completed approval is not brought back by replaying it. An interrupted approval of a sub
-  who was not a member ends with one member row and one keyed `add` row; between the failure and the completion that
-  sub is not yet a member, and may also file a new request (A-22 lets an approved sub ask again). An interrupted
-  approval of a sub who already is a member (configuration or table) changes no access at any point: the sub keeps
-  signing in through that membership, and completing it adds only the keyed `approve_signup` row, no member row.
+  So a member removed after a completed approval is not brought back by replaying it.
+* **What the approval half writes** is decided by the membership at the moment the half is written — the first
+  attempt or the completing one — not by the membership when the request was filed. A sub named in the configuration
+  gets the keyed `approve_signup` row and no member row. Any other sub gets the member row with a keyed `add` row if it
+  has no row then, and the keyed `approve_signup` row and no new member row if it has one then. So when nobody changes
+  the members table between the failure and the completion: a sub that was not a member gets no access until the
+  completion, which ends with one member row and one keyed `add` row (it may also file a new request meanwhile — A-22
+  lets an approved sub ask again); a sub that already was a member (configuration or table) keeps signing in through
+  that membership throughout, and the completion adds only the keyed `approve_signup` row. If an admin adds the sub
+  through `POST /api/members` in between, the completion finds that row and writes `approve_signup`; if an admin
+  removes a table member in between, the completion carries out the recorded approval and adds the member again with
+  a keyed `add` row. Either way the decider and time on the keyed row are the recorded decision's.
 
 ### 7.13 Endpoint summary against prd 6.3
 
