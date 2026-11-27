@@ -94,6 +94,22 @@ describe('SidebarLogout', () => {
       submit.mockRestore()
     })
 
+    it('tells the other tabs at the press, while 저장 중… still waits and before any POST (MB-4 9b)', async () => {
+      const submit = open()
+      const heard: unknown[] = []
+      const other = new BroadcastChannel('shelf.auth')
+      other.onmessage = (e: MessageEvent) => heard.push(e.data)
+      render(<SidebarLogout rail={false} beforeSubmit={() => new Promise<Result>(() => undefined)} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(screen.getByRole('button', { name: '저장 중…' })).toBeInTheDocument()
+      await waitFor(() => {
+        expect(heard).toContainEqual({ kind: 'logout' })
+      })
+      expect(submit).not.toHaveBeenCalled()
+      other.close()
+      submit.mockRestore()
+    })
+
     it('after the limit offers 저장 없이 로그아웃 and does not post by itself', async () => {
       const submit = open()
       const beforeSubmit = vi.fn<() => Promise<Result>>().mockResolvedValueOnce('timeout').mockReturnValue(never())

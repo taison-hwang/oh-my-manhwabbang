@@ -2198,19 +2198,26 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
 - **one session per tab, enforced at the root.** Whatever a tab draws from its session — the self row, 설정 ›
   계정, 회원, the admin-only controls, and that account's reading (이어보기, 읽는 중/완독 counts, progress marks,
   the palette's recents) — is dropped in one place: on a signal that the session may have changed or ended, the
-  root (`router.tsx` `SessionGate`) stops drawing the app and its dialogs (an empty `.app` in their place), the
-  whole query cache is cleared, and drawing resumes only once `/api/auth/status` has been re-read. The signals
-  (`queries.ts` `installSessionWatch`, oidc mode only — password and no-auth servers install none of it):
-  - another tab's logout, announced on `BroadcastChannel('shelf.auth')` by either logout form as it submits — the
-    POST may not have landed yet, so the re-read repeats (250 ms, at most 5 s) until the server names someone else
-    or no one;
-  - another tab starting with a different signed-in `sub` (each tab announces its own once);
-  - the back/forward cache (`pagehide`/`pageshow` with `persisted`) and a background freeze (`freeze`/`resume`):
-    stop drawing as the page is stored or frozen, re-read when it is back;
-  - back in view (`visibilitychange`): a quiet re-read that drops only if the server now names someone else.
-  A tab whose session ended re-reads its shell data unauthenticated, and the existing 401 handling (E-74 §2.7: no
-  reason, so no automatic sign-in) sends it to the server's sign-in page — a new document; a tab whose browser now
-  holds another account draws that account. Ordinary tab switches cost one `GET /api/auth/status` and no blank frame.
+  root (`router.tsx` `SessionGate`) stops drawing the app, closes its dialogs and drawer, and clears the whole
+  query cache (`queries.ts` `installSessionWatch`, oidc mode only — password and no-auth servers install none of
+  it: no channel, no re-read, no notice).
+  - **Another tab's logout** is announced on `BroadcastChannel('shelf.auth')` the moment its logout is pressed —
+    before L-2's 저장 중… wait and the 저장 없이 로그아웃 choice, not when the POST goes. From then on this tab
+    shows only **다른 탭에서 로그아웃하는 중입니다** and a **다시 불러오기** button (reloads the document), and
+    re-reads `/api/auth/status` every 250 ms, doubling to at most 5 s. It draws again on two answers only: **no
+    session** — it goes to the server's sign-in page, as the 401 handling does (E-74 §2.7); **another `sub`** — it
+    draws that session. While the same `sub` answers it keeps waiting, with no count or time limit. Another tab's
+    sign-in as someone else makes it ask at once; the same account's does not.
+  - **Another tab starting with a different `sub`** (each tab announces its own once), the **back/forward cache**
+    (`pagehide`/`pageshow` with `persisted`) and a **background freeze** (`freeze`/`resume`): blank while it
+    re-reads, then the session the server names, or the sign-in page for none.
+  - **Back in view** (`visibilitychange`): a quiet re-read that drops only if the server now names someone else or
+    no one. Ordinary tab switches cost one `GET /api/auth/status` and no blank frame.
+  - **A tab already on the server's sign-in page** has no script (E-74, CSP): it does not follow a later sign-in in
+    another tab. That is the intended behaviour — it shows nobody's profile, and its sign-in link or a reload
+    shows the session of that moment. The server's pages get no script, endpoint or refresh for this.
+  - Out of scope: a logout in another browser or device, a server-side expiry or member removal — such a tab
+    follows the 401 handling on its next API request.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
 break opportunity stays inside the 400 px dialog.

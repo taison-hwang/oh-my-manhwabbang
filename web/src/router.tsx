@@ -6,12 +6,12 @@
  * them out would buy a fast refresh that the router's own export already
  * prevents, at the cost of two files whose only reader is this one.
  */
-import { useCallback, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 
 import { App } from './App'
 import {
-  useSessionCurrent,
+  useSessionView,
   useAuthStatus,
   useLogin,
   useRoots,
@@ -19,6 +19,7 @@ import {
   useScanStatus,
   useSeriesList,
 } from './api/queries'
+import { Button } from './components/ds/Button'
 import { RouteErrorScreen } from './components/shell/RouteScaffold'
 import { LibraryPage } from './features/library/LibraryPage'
 import { useLibrarySettingsSync, useThemeSettingsSync } from './features/library/useLibrary'
@@ -29,6 +30,7 @@ import { ViewerPage } from './features/viewer/ViewerPage'
 import { ROUTER_BASENAME } from './lib/basePath'
 import { DEFAULT_SHELL_DATA, ShellDataContext, type ShellData } from './lib/shellData'
 import { useSeriesDirSeedMigration } from './store/seriesDir'
+import { useUiStore } from './store/ui'
 
 /**
  * The router (impl-plan §5.2, ui-spec §3).
@@ -185,13 +187,36 @@ function RootLayout() {
 }
 
 /**
- * Everything drawn from a session sits under this one gate (ruling E-80, MB-4):
- * while the tab re-reads who is signed in after another tab's logout or sign-in,
- * the back/forward cache or a freeze, nothing of the account before is drawn —
- * not the open dialogs, not the closed drawer when it opens. oidc mode only.
+ * Everything drawn from a session sits under this one gate (ruling E-80, MB-4
+ * r2 9b): while the tab re-reads who is signed in after another tab's logout or
+ * sign-in, the back/forward cache or a freeze, nothing of the account before is
+ * drawn — not the open dialogs, not the closed drawer when it opens. oidc only.
  */
 export function SessionGate({ children }: { children: ReactNode }) {
-  return useSessionCurrent() ? children : <div className="app" aria-busy={true} data-testid="session-pending" />
+  const view = useSessionView()
+  // A dialog or drawer opened in the session before does not reopen in the next one.
+  useEffect(() => {
+    if (view !== 'current') useUiStore.getState().closeForScreenChange()
+  }, [view])
+  if (view === 'current') return children
+  if (view === 'rereading') return <div className="app" aria-busy={true} data-testid="session-pending" />
+  return (
+    <div className="app" data-testid="session-pending">
+      <main className="flex flex-1 items-center justify-center p-8">
+        <div className="flex flex-col items-start gap-3">
+          <h1 className="h5">다른 탭에서 로그아웃하는 중입니다</h1>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              window.location.reload()
+            }}
+          >
+            다시 불러오기
+          </Button>
+        </div>
+      </main>
+    </div>
+  )
 }
 
 export const router = createBrowserRouter(

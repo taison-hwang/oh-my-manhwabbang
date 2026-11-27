@@ -49,7 +49,9 @@ import {
   SCAN_POLL_MS,
   resetSessionWatchForTests,
   useAuthStatus,
-  useSessionCurrent,
+  SESSION_CHECK_FIRST_MS,
+  SESSION_CHECK_MAX_MS,
+  useSessionView,
   useBook,
   useBookCoverImage,
   useCacheUsage,
@@ -1687,37 +1689,38 @@ describe('useSetSeriesDirection (E-69 §2.3)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// One session per tab (MB-4, verify rounds 1-2 of C9)
+// One session per tab (MB-4 r2 9a-9d, 20-22)
 // ---------------------------------------------------------------------------
 
-describe('installSessionWatch + useSessionCurrent', () => {
+describe('installSessionWatch + useSessionView', () => {
   const ALICE = { sub: 'sub-alice-0001', is_admin: true, name: '앨리스' }
   const BOB = { sub: 'sub-bob-0002', is_admin: false, name: '밥' }
-  const oidcAs = (user: typeof ALICE | typeof BOB | null) => ({
+  const oidcAs = (user: typeof ALICE | typeof BOB | null): Record<string, unknown> => ({
     ...authStatus,
-    mode: 'oidc' as const,
+    mode: 'oidc',
     auth_required: true,
     authenticated: user !== null,
     ...(user === null ? {} : { user }),
   })
 
-  let answers: unknown[] = []
-  let reads = 0
-  const serve = (...next: unknown[]): void => {
-    answers = next
-    reads = 0
+  let answer: () => Record<string, unknown> = () => oidcAs(ALICE)
+  let reads: number[] = []
+  const serve = (next: () => Record<string, unknown>): void => {
+    answer = next
+    reads = []
     server.use(
       http.get(`${ORIGIN}/api/auth/status`, () => {
-        reads += 1
-        return HttpResponse.json((answers.length > 1 ? answers.shift() : answers[0]) as Record<string, unknown>)
+        reads.push(Date.now())
+        return HttpResponse.json(answer())
       }),
     )
   }
+  let left = 0
 
   function Harness() {
     const auth = useAuthStatus()
-    const current = useSessionCurrent()
-    if (!current) return <p data-testid="pending" />
+    const view = useSessionView()
+    if (view !== 'current') return <p data-testid={view} />
     return <p data-testid="who">{auth.data?.user?.name ?? 'nobody'}</p>
   }
 
@@ -1725,16 +1728,20 @@ describe('installSessionWatch + useSessionCurrent', () => {
     const other = new BroadcastChannel('shelf.auth')
     other.postMessage(news)
     other.close()
+    // setImmediate: some cases fake setTimeout, and a channel delivers on a later turn.
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 20))
+      for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
     })
   }
 
   const drawn: string[] = []
-  const mount = async (first: unknown) => {
-    resetSessionWatchForTests()
+  const mount = async (first: Record<string, unknown>) => {
+    left = 0
+    resetSessionWatchForTests(() => {
+      left += 1
+    })
     drawn.length = 0
-    serve(first)
+    serve(() => first)
     const client = makeClient()
     client.setQueryData(['someone-elses', 'reading'], 'alice’s shelf')
     const view = render(
@@ -1742,56 +1749,153 @@ describe('installSessionWatch + useSessionCurrent', () => {
         <Harness />
       </QueryClientProvider>,
     )
-    const observer = new MutationObserver(() => drawn.push(view.container.textContent ?? ''))
-    observer.observe(view.container, { subtree: true, childList: true, characterData: true })
-    await screen.findByText(oidcAs(ALICE).user?.name === undefined ? 'nobody' : '앨리스')
+    const observer = new MutationObserver(() => drawn.push(view.container.innerHTML))
+    observer.observe(view.container, { subtree: true, childList: true, characterData: true, attributes: true })
+    await screen.findByText('앨리스')
     drawn.length = 0
-    return { client, view, observer }
+    reads = []
+    return { client }
   }
+  const aliceDrawn = (): string[] => drawn.filter((d) => d.includes('앨리스'))
 
   afterEach(() => {
+    vi.useRealTimers()
     resetSessionWatchForTests()
   })
 
-  it('another tab’s logout stops drawing at once, drops the whole cache, and waits for the POST to land', async () => {
+  it('another tab’s logout: at once only the notice state, the whole cache dropped', async () => {
     const { client } = await mount(oidcAs(ALICE))
-    serve(oidcAs(ALICE), oidcAs(null))
     await tell({ kind: 'logout' })
-    expect(screen.queryByText('앨리스')).toBeNull()
+    expect(screen.getByTestId('logging-out')).toBeInTheDocument()
     expect(client.getQueryData(['someone-elses', 'reading']), 'everything drawn from the session is gone').toBeUndefined()
-    expect(await screen.findByText('nobody', {}, { timeout: 2_000 })).toBeInTheDocument()
-    expect(reads, 'the first re-read still named alice; the next did not').toBeGreaterThanOrEqual(2)
-    expect(drawn.filter((d) => d.includes('앨리스')), 'alice is not drawn again while the logout lands').toEqual([])
+  })
+
+  it('while the server keeps naming the account before, it never draws again — no count or time limit (3rd verdict #1)', async () => {
+    await mount(oidcAs(ALICE))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], shouldAdvanceTime: true })
+    serve(() => oidcAs(ALICE))
+    await tell({ kind: 'logout' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(reads.length, 'kept asking').toBeGreaterThan(25)
+    expect(screen.getByTestId('logging-out')).toBeInTheDocument()
+    expect(aliceDrawn()).toEqual([])
+    expect(left).toBe(0)
+  })
+
+  it('the re-read interval grows from 250 ms to at most 5 s (ruling 22)', async () => {
+    await mount(oidcAs(ALICE))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], shouldAdvanceTime: false })
+    serve(() => oidcAs(ALICE))
+    await tell({ kind: 'logout' })
+    for (let i = 0; i < 60; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250)
+      })
+    }
+    const gaps = reads.slice(1).map((t, i) => t - (reads[i] ?? t))
+    expect(gaps.length).toBeGreaterThan(5)
+    expect(gaps[0]).toBeGreaterThanOrEqual(SESSION_CHECK_FIRST_MS)
+    for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeGreaterThanOrEqual(gaps[i - 1] ?? 0)
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(SESSION_CHECK_MAX_MS + 250)
+    expect(gaps).toContain(SESSION_CHECK_MAX_MS)
+  })
+
+  it('once the server names no one, it goes to the sign-in page and draws nothing on the way', async () => {
+    await mount(oidcAs(ALICE))
+    let n = 0
+    serve(() => (++n < 3 ? oidcAs(ALICE) : oidcAs(null)))
+    await tell({ kind: 'logout' })
+    await waitFor(() => {
+      expect(left).toBe(1)
+    })
+    expect(screen.getByTestId('logging-out')).toBeInTheDocument()
+    expect(aliceDrawn()).toEqual([])
+  })
+
+  it('once the server names someone else, it draws as them (a live tab, whenever the switch lands — 20 (다))', async () => {
+    await mount(oidcAs(ALICE))
+    let n = 0
+    serve(() => (++n < 3 ? oidcAs(ALICE) : oidcAs(BOB)))
+    await tell({ kind: 'logout' })
+    expect(await screen.findByText('밥', {}, { timeout: 3_000 })).toBeInTheDocument()
+    expect(aliceDrawn()).toEqual([])
+    expect(left).toBe(0)
+  })
+
+  it('a sign-in by someone else while waiting asks at once; the same account’s does not redraw', async () => {
+    await mount(oidcAs(ALICE))
+    vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true })
+    serve(() => oidcAs(ALICE))
+    await tell({ kind: 'logout' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    await tell({ kind: 'signed-in', sub: ALICE.sub })
+    expect(screen.getByTestId('logging-out')).toBeInTheDocument()
+    serve(() => oidcAs(BOB))
+    await tell({ kind: 'signed-in', sub: BOB.sub })
+    expect(reads.length, 'asked without waiting out the interval').toBeGreaterThanOrEqual(1)
+    expect(await screen.findByText('밥')).toBeInTheDocument()
+    expect(aliceDrawn()).toEqual([])
+  })
+
+  it('what was fetched while the session settled is dropped before drawing again', async () => {
+    const { client } = await mount(oidcAs(ALICE))
+    let n = 0
+    serve(() => {
+      if (++n === 1) {
+        client.setQueryData(['fetched', 'while settling'], 'alice’s again')
+        return oidcAs(ALICE)
+      }
+      return oidcAs(BOB)
+    })
+    await tell({ kind: 'logout' })
+    expect(await screen.findByText('밥', {}, { timeout: 2_000 })).toBeInTheDocument()
+    expect(client.getQueryData(['fetched', 'while settling'])).toBeUndefined()
   })
 
   it('another tab’s sign-in as someone else redraws as them, never as the account before', async () => {
     await mount(oidcAs(ALICE))
-    serve(oidcAs(BOB))
+    serve(() => oidcAs(BOB))
     await tell({ kind: 'signed-in', sub: BOB.sub })
     expect(await screen.findByText('밥')).toBeInTheDocument()
-    expect(drawn.filter((d) => d.includes('앨리스'))).toEqual([])
+    expect(aliceDrawn()).toEqual([])
   })
 
   it('another tab signing in as the same account changes nothing and asks nothing', async () => {
     await mount(oidcAs(ALICE))
-    serve(oidcAs(ALICE))
     await tell({ kind: 'signed-in', sub: ALICE.sub })
     expect(screen.getByText('앨리스')).toBeInTheDocument()
-    expect(reads).toBe(0)
+    expect(reads).toEqual([])
     expect(drawn).toEqual([])
   })
 
   it('a page stored by the back/forward cache stops drawing first, and re-reads when it is shown again', async () => {
     await mount(oidcAs(ALICE))
-    serve(oidcAs(BOB))
+    serve(() => oidcAs(BOB))
     act(() => {
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
     })
-    expect(screen.getByTestId('pending')).toBeInTheDocument()
+    expect(screen.getByTestId('rereading')).toBeInTheDocument()
     act(() => {
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
     })
     expect(await screen.findByText('밥')).toBeInTheDocument()
+  })
+
+  it('restored with no session, it goes to the sign-in page', async () => {
+    await mount(oidcAs(ALICE))
+    serve(() => oidcAs(null))
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    })
+    await waitFor(() => {
+      expect(left).toBe(1)
+    })
+    expect(aliceDrawn()).toEqual([])
   })
 
   it('a navigation away (not into the cache) leaves the page as it is', async () => {
@@ -1804,28 +1908,27 @@ describe('installSessionWatch + useSessionCurrent', () => {
 
   it('a frozen tab stops drawing, and re-reads when it resumes', async () => {
     await mount(oidcAs(ALICE))
-    serve(oidcAs(null))
+    serve(() => oidcAs(BOB))
     act(() => {
       document.dispatchEvent(new Event('freeze'))
     })
-    expect(screen.getByTestId('pending')).toBeInTheDocument()
+    expect(screen.getByTestId('rereading')).toBeInTheDocument()
     act(() => {
       document.dispatchEvent(new Event('resume'))
     })
-    expect(await screen.findByText('nobody')).toBeInTheDocument()
+    expect(await screen.findByText('밥')).toBeInTheDocument()
   })
 
   it('back in view, it checks quietly and drops only when the server names someone else', async () => {
     await mount(oidcAs(ALICE))
-    serve(oidcAs(ALICE))
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await waitFor(() => {
-      expect(reads).toBe(1)
+      expect(reads.length).toBe(1)
     })
     expect(drawn, 'same account: no blank frame').toEqual([])
-    serve(oidcAs(BOB))
+    serve(() => oidcAs(BOB))
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
@@ -1840,21 +1943,25 @@ describe('installSessionWatch + useSessionCurrent', () => {
     expect(drawn).toEqual([])
   })
 
-  it('is not installed outside oidc mode: no channel, no re-read', async () => {
-    resetSessionWatchForTests()
-    serve({ ...authStatus, mode: 'password', auth_required: true, authenticated: true })
-    render(
-      <QueryClientProvider client={makeClient()}>
-        <Harness />
-      </QueryClientProvider>,
-    )
-    await screen.findByText('nobody')
-    reads = 0
-    await tell({ kind: 'logout' })
-    act(() => {
-      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+  for (const mode of ['password', 'none'] as const) {
+    it(`is not installed in ${mode} mode: no re-read, no notice (ruling 22)`, async () => {
+      resetSessionWatchForTests()
+      serve(() => ({ ...authStatus, mode, auth_required: mode === 'password', authenticated: true }))
+      render(
+        <QueryClientProvider client={makeClient()}>
+          <Harness />
+        </QueryClientProvider>,
+      )
+      await screen.findByText('nobody')
+      reads = []
+      await tell({ kind: 'logout' })
+      act(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+        document.dispatchEvent(new Event('freeze'))
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(screen.getByText('nobody')).toBeInTheDocument()
+      expect(reads).toEqual([])
     })
-    expect(screen.getByText('nobody')).toBeInTheDocument()
-    expect(reads).toBe(0)
-  })
+  }
 })

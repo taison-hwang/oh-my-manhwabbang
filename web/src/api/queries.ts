@@ -114,6 +114,7 @@ import { SETTINGS_QUERY_KEY, settingsReadMark, withUnsavedSettings } from './set
 import {
   assertPageNumber,
   bookCoverUrl,
+  getBasePath,
   pageThumbUrl,
   seriesCoverUrl,
   type ThumbWidth,
@@ -1079,7 +1080,10 @@ export function useAuthStatus(options: EnabledOption = {}): UseQueryResult<AuthS
     enabled: options.enabled ?? true,
     retry: retryQuery,
   })
-  const oidc = result.data?.mode === 'oidc'
+  // Sticky: a dropped cache empties `data` for a moment, and the watch that dropped it must outlive that.
+  const oidcSeen = useRef(false)
+  if (result.data?.mode === 'oidc') oidcSeen.current = true
+  const oidc = oidcSeen.current
   useEffect(() => (oidc ? installSessionWatch(queryClient) : undefined), [queryClient, oidc])
   const sub = result.data?.user?.sub
   useEffect(() => {
@@ -1089,7 +1093,7 @@ export function useAuthStatus(options: EnabledOption = {}): UseQueryResult<AuthS
 }
 
 // ---------------------------------------------------------------------------
-// One session per tab (ruling E-80, MB-4)
+// One session per tab (ruling E-80, MB-4 r2 9a-9d)
 // ---------------------------------------------------------------------------
 //
 // In oidc mode a tab can go on holding what one account's session answered —
@@ -1097,9 +1101,9 @@ export function useAuthStatus(options: EnabledOption = {}): UseQueryResult<AuthS
 // tab logged out or signed another account in, or after the page was stored by
 // the back/forward cache or frozen in the background. Withdrawing it screen by
 // screen missed screens twice (a closed drawer, an open dialog); so on any such
-// signal the root stops drawing the app (`useSessionCurrent`), the whole query
-// cache is dropped, and drawing resumes only once /api/auth/status has been
-// re-read. Password and no-auth servers install none of this.
+// signal the root stops drawing the app (`useSessionView`), the whole query
+// cache is dropped, and drawing resumes only for a session the server names
+// afresh. Password and no-auth servers install none of this.
 
 const AUTH_CHANNEL = 'shelf.auth'
 
@@ -1119,7 +1123,7 @@ function authChannel(): BroadcastChannel | null {
   return channel
 }
 
-/** Tells this browser's other tabs that this one is logging out; both oidc logout forms call it on submit. */
+/** Tells this browser's other tabs that this one is logging out; both oidc logout forms call it as it is pressed. */
 export function announceLogout(): void {
   authChannel()?.postMessage({ kind: 'logout' } satisfies AuthNews)
 }
@@ -1132,32 +1136,43 @@ function announceSignedIn(sub: string): void {
   authChannel()?.postMessage({ kind: 'signed-in', sub } satisfies AuthNews)
 }
 
-let sessionCurrent = true
+/**
+ * What the root may draw: `current` — the app; `rereading` — nothing, while
+ * the tab asks the server who is signed in; `logging-out` — only the notice
+ * that another tab is logging out, until the server names no one or someone else.
+ */
+export type SessionView = 'current' | 'rereading' | 'logging-out'
+
+let sessionView: SessionView = 'current'
 const sessionListeners = new Set<() => void>()
 
-function setSessionCurrent(value: boolean): void {
-  if (value === sessionCurrent) return
-  sessionCurrent = value
+function setSessionView(value: SessionView): void {
+  if (value === sessionView) return
+  sessionView = value
   // Flushed: on pagehide and freeze the page is stored or stopped right after.
   flushSync(() => {
     for (const notify of sessionListeners) notify()
   })
 }
 
-/** Whether the session this tab draws is known to be the browser's current one; the root draws nothing while not. */
-export function useSessionCurrent(): boolean {
+export function useSessionView(): SessionView {
   return useSyncExternalStore(
     (notify) => {
       sessionListeners.add(notify)
       return () => sessionListeners.delete(notify)
     },
-    () => sessionCurrent,
+    () => sessionView,
   )
 }
 
-/** A logout's POST may not have landed when it is announced: re-read until it has, for this long at most. */
-const LOGOUT_SETTLE_TRIES = 20
-const LOGOUT_SETTLE_MS = 250
+/** The re-read interval: from the first to the cap, doubling; never a count or a time limit (ruling 9b). */
+export const SESSION_CHECK_FIRST_MS = 250
+export const SESSION_CHECK_MAX_MS = 5_000
+
+/** No session: the server's sign-in page, as the 401 handling sends a tab there (E-74 §2.7, `authFlow`). */
+let leaveForSignIn = (): void => {
+  window.location.assign(`${getBasePath()}/`)
+}
 
 /**
  * Listens for the signals that this tab's session may have changed or ended
@@ -1166,49 +1181,71 @@ const LOGOUT_SETTLE_MS = 250
 export function installSessionWatch(queryClient: QueryClient): () => void {
   let round = 0
   let disposed = false
+  let timer: number | undefined
+  let checkNow: () => void = () => undefined
   const drawnSub = (): string | undefined => queryClient.getQueryData<AuthStatus>(queryKeys.auth.status)?.user?.sub
+  /** The account this tab drew last; kept across a dropped cache. */
+  let shownSub = drawnSub()
   const reread = (): Promise<AuthStatus> =>
     queryClient.fetchQuery({ queryKey: queryKeys.auth.status, queryFn: ({ signal }) => getAuthStatus({ signal }), staleTime: 0 })
 
-  /** Stops drawing, drops the cache, and resumes once `settled` says the re-read answer is the one to draw. */
-  const drop = (settled: (status: AuthStatus, tries: number) => boolean): void => {
+  const start = (mode: 'rereading' | 'logging-out'): void => {
     const mine = ++round
-    setSessionCurrent(false)
+    window.clearTimeout(timer)
+    if (sessionView === 'current') shownSub = drawnSub() ?? shownSub
+    const before = shownSub
+    setSessionView(mode)
     queryClient.clear()
-    const attempt = (tries: number): void => {
-      reread().then(
-        (status) => {
-          if (disposed || mine !== round) return
-          if (settled(status, tries) || tries >= LOGOUT_SETTLE_TRIES) setSessionCurrent(true)
-          else window.setTimeout(() => {
-            attempt(tries + 1)
-          }, LOGOUT_SETTLE_MS)
-        },
-        () => {
-          if (!disposed && mine === round && tries < LOGOUT_SETTLE_TRIES)
-            window.setTimeout(() => {
-              attempt(tries + 1)
-            }, LOGOUT_SETTLE_MS)
-        },
-      )
+    let delay = SESSION_CHECK_FIRST_MS
+    const again = (): void => {
+      if (disposed || mine !== round) return
+      timer = window.setTimeout(attempt, delay)
+      delay = Math.min(delay * 2, SESSION_CHECK_MAX_MS)
     }
-    attempt(0)
+    function attempt(): void {
+      reread().then((status) => {
+        if (disposed || mine !== round) return
+        if (status.user === undefined) {
+          leaveForSignIn()
+          return
+        }
+        if (mode === 'logging-out' && status.user.sub === before) {
+          again()
+          return
+        }
+        // What the screens fetched while the session settled is the account before's.
+        queryClient.clear()
+        queryClient.setQueryData(queryKeys.auth.status, status)
+        shownSub = status.user.sub
+        setSessionView('current')
+      }, again)
+    }
+    checkNow = () => {
+      if (disposed || mine !== round) return
+      window.clearTimeout(timer)
+      attempt()
+    }
+    attempt()
   }
-  const dropUntilChanged = (): void => {
-    const before = drawnSub()
-    drop((status) => status.user?.sub !== before)
+  /** Any signal but a logout: while a logout is awaited it only asks again now; otherwise it drops and re-reads. */
+  const rereadOrCheck = (): void => {
+    if (sessionView === 'logging-out') checkNow()
+    else start('rereading')
   }
-  const dropAndReread = (): void => {
-    drop(() => true)
+  const stopDrawing = (): void => {
+    if (sessionView === 'current') setSessionView('rereading')
   }
 
   /** Back in view with no signal missed? Check quietly; drop only if the server names someone else or no one. */
   const verify = (): void => {
-    if (!sessionCurrent) return
+    if (sessionView !== 'current') {
+      rereadOrCheck()
+      return
+    }
     const before = drawnSub()
     reread().then(
       (status) => {
-        if (!disposed && status.user?.sub !== before) dropAndReread()
+        if (!disposed && sessionView === 'current' && status.user?.sub !== before) start('rereading')
       },
       () => undefined,
     )
@@ -1217,17 +1254,17 @@ export function installSessionWatch(queryClient: QueryClient): () => void {
   const onNews = (event: MessageEvent): void => {
     const news: unknown = event.data
     if (!isAuthNews(news)) return
-    if (news.kind === 'logout') dropUntilChanged()
-    else if (news.sub !== drawnSub()) dropAndReread()
+    if (news.kind === 'logout') {
+      if (sessionView !== 'logging-out') start('logging-out')
+    } else if (sessionView === 'logging-out') {
+      if (news.sub !== shownSub) checkNow()
+    } else if (news.sub !== (drawnSub() ?? shownSub)) start('rereading')
   }
   const onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) setSessionCurrent(false)
+    if (event.persisted) stopDrawing()
   }
   const onPageShow = (event: PageTransitionEvent): void => {
-    if (event.persisted) dropAndReread()
-  }
-  const onFreeze = (): void => {
-    setSessionCurrent(false)
+    if (event.persisted) rereadOrCheck()
   }
   const onVisibility = (): void => {
     if (document.visibilityState === 'visible') verify()
@@ -1237,24 +1274,26 @@ export function installSessionWatch(queryClient: QueryClient): () => void {
   news?.addEventListener('message', onNews)
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('pageshow', onPageShow)
-  document.addEventListener('freeze', onFreeze)
-  document.addEventListener('resume', dropAndReread)
+  document.addEventListener('freeze', stopDrawing)
+  document.addEventListener('resume', rereadOrCheck)
   document.addEventListener('visibilitychange', onVisibility)
   return () => {
     disposed = true
+    window.clearTimeout(timer)
     news?.removeEventListener('message', onNews)
     window.removeEventListener('pagehide', onPageHide)
     window.removeEventListener('pageshow', onPageShow)
-    document.removeEventListener('freeze', onFreeze)
-    document.removeEventListener('resume', dropAndReread)
+    document.removeEventListener('freeze', stopDrawing)
+    document.removeEventListener('resume', rereadOrCheck)
     document.removeEventListener('visibilitychange', onVisibility)
   }
 }
 
-/** A fresh document's state, for tests that install the watch more than once. */
-export function resetSessionWatchForTests(): void {
-  sessionCurrent = true
+/** A fresh document's state, for tests that install the watch more than once; `leave` stands in for the navigation. */
+export function resetSessionWatchForTests(leave?: () => void): void {
+  sessionView = 'current'
   announcedSub = null
+  if (leave !== undefined) leaveForSignIn = leave
 }
 
 /**

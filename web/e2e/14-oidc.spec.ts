@@ -798,6 +798,8 @@ test.describe('E-74 oidc mode', () => {
   }
 
   const LOGGED_OUT = '로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.'
+  const SIGNED_OUT_PAGE = '계속하려면 로그인하세요.'
+  const PENDING_NOTICE = '다른 탭에서 로그아웃하는 중입니다'
 
   const SIDEBAR_WAIT = [
     { name: '1440px sidebar, the write lands', touch: false, outcome: 'land' },
@@ -1506,11 +1508,11 @@ test.describe('E-74 oidc mode', () => {
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   }
 
-  test('(x9) @profile a second tab open beside a logout and another sign-in shows nothing of the account before', async ({
+  test('(x9) @profile a second tab beside a logout lands on the sign-in page with nothing of anyone, and shows the next account once reloaded', async ({
     browser,
   }) => {
     const context = await browser.newContext({ baseURL: BASE })
-    await context.addInitScript(RECORD_SELF_ROW)
+    await context.addInitScript(RECORD_AFTER_DROP, [...MARKS.alice, SUB.alice])
     const first = await context.newPage()
     const seenFirst = guard(first)
     await signIn(first, 'alice')
@@ -1520,23 +1522,27 @@ test.describe('E-74 oidc mode', () => {
     const row2 = second.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-row')
     await expect(row2.getByTestId('self-name')).toHaveText('관리자 앨리스')
     await expect.poll(() => pictureState(row2.locator('[data-avatar]'))).toBe('picture')
-    const drawnBefore = await second.evaluate(() => (window as unknown as { selfLog: string[] }).selfLog.length)
 
     // Both tabs stay visible, as two windows side by side do: the second learns from the first.
     await first.locator('nav[aria-label="라이브러리 탐색"]').getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(first.getByText(LOGGED_OUT)).toBeVisible()
-    await expect(row2.getByTestId('self-name'), 'withdrawn as the other tab logs out').toHaveCount(0)
-    await expect(second.locator('body')).not.toContainText(SUB.alice.slice(0, 8))
+    await expect(second.getByText(SIGNED_OUT_PAGE), 'the second tab goes to the server’s sign-in page').toBeVisible()
+    // Only once it is there does the first tab sign another account in (ruling 20 (나)), so the order is fixed.
     await context.clearCookies()
     await first.getByRole('link', { name: '다시 로그인' }).click()
     await chooseUser(first, 'bob')
     await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+    await expect(first.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-name')).toHaveText(LONG_NAME)
 
-    await expect(row2.getByTestId('self-name'), 'the other tab’s sign-in is re-read').toHaveText(LONG_NAME)
-    const after = await second.evaluate((n) => (window as unknown as { selfLog: string[] }).selfLog.slice(n), drawnBefore)
-    expect(after.length, 'the observer saw the row change').toBeGreaterThan(0)
-    for (const f of after) expect(f, 'nothing of alice from the logout on').not.toContain('관리자 앨리스')
-    expect(after.filter((f) => f.startsWith('visible:') && f.endsWith('|1')), 'bob has no picture: none drawn').toEqual([])
+    // Ruling 9c: the server's page has no script and does not follow; it shows nobody's profile.
+    await expect(second.getByText(SIGNED_OUT_PAGE)).toBeVisible()
+    const page2 = await second.evaluate(() => document.body.innerText)
+    for (const m of [...MARKS.alice, ...MARKS.bob]) expect(page2).not.toContain(m)
+    await second.reload()
+    await expect(row2.getByTestId('self-name'), 'reloaded, it shows the session of that moment').toHaveText(LONG_NAME)
+    const r = await afterDrop(second)
+    expect(r.dropSeen).toBe(true)
+    expect(r.leaked, 'nothing of alice from the drop on').toEqual([])
     expect(seenFirst).toEqual({ faults: [], foreign: [] })
     expect(seenSecond).toEqual({ faults: [], foreign: [] })
     await context.close()
@@ -1587,7 +1593,7 @@ test.describe('E-74 oidc mode', () => {
     new MutationObserver(() => {
       if (document.querySelector('[data-testid="session-pending"]') !== null) sessionStorage.setItem('dropSeen', '1')
       if (sessionStorage.getItem('dropSeen') !== '1') return
-      const text = document.body.innerText
+      const text = (document.body as HTMLElement | null)?.innerText ?? ''
       const leaked = JSON.parse(sessionStorage.getItem('leaked') ?? '[]') as string[]
       const now = marks.filter((m) => text.includes(m) && !leaked.includes(m))
       if (now.length > 0) sessionStorage.setItem('leaked', JSON.stringify([...leaked, ...now]))
@@ -1629,21 +1635,21 @@ test.describe('E-74 oidc mode', () => {
       await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
       await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
       await expect(first.getByText(LOGGED_OUT)).toBeVisible()
-      await expect.poll(() => afterDrop(second).then((r) => r.dropSeen), 'the second tab dropped what it drew').toBe(true)
+      await expect(second.getByText(SIGNED_OUT_PAGE), 'the second tab goes to the server’s sign-in page').toBeVisible()
+      await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' })).toHaveCount(0)
       if (c.then === 'switch') {
         await context.clearCookies()
         await first.getByRole('link', { name: '다시 로그인' }).click()
         await chooseUser(first, 'bob')
         await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+        await expect(second.getByText(SIGNED_OUT_PAGE)).toBeVisible()
+        await second.reload()
         await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
         await expect(second.getByRole('dialog', { name: '라이브러리 탐색' }).getByTestId('self-name')).toHaveText(LONG_NAME)
-      } else {
-        await expect(second.getByTestId('self-row')).toHaveCount(0)
-        await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' })).toHaveCount(0)
       }
       const r = await afterDrop(second)
+      expect(r.dropSeen).toBe(true)
       expect(r.leaked, `${c.who}: nothing of the session before, from the drop on`).toEqual([])
-      expect(await second.evaluate(() => document.body.innerText)).not.toContain(SUB[c.who].slice(0, 8))
       expect(seen).toEqual({ faults: [], foreign: [] })
       await context.close()
     })
@@ -1676,12 +1682,90 @@ test.describe('E-74 oidc mode', () => {
       await openSettings(first)
       await first.getByRole('dialog', { name: '설정' }).getByTestId('account-panel').getByRole('button', { name: '로그아웃', exact: true }).click()
       await expect(first.getByText(LOGGED_OUT)).toBeVisible()
-      await expect.poll(() => afterDrop(second).then((r) => r.dropSeen), 'the second tab dropped what it drew').toBe(true)
+      await expect(second.getByText(SIGNED_OUT_PAGE), 'the second tab goes to the server’s sign-in page').toBeVisible()
       await expect(second.getByRole('dialog', { name: '설정' })).toHaveCount(0)
-      await expect(second.getByTestId('self-row')).toHaveCount(0)
       const r = await afterDrop(second)
+      expect(r.dropSeen).toBe(true)
       expect(r.leaked, `${c.who}: nothing of the session before, from the drop on`).toEqual([])
-      expect(await second.evaluate(() => document.body.innerText)).not.toContain(SUB[c.who].slice(0, 8))
+      expect(seen).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    })
+  }
+
+  /** Every name, address and loaded picture of `marks`' account the page shows, for the hold below. */
+  async function shown(page: Page, marks: readonly string[]): Promise<{ text: string[]; pictures: number }> {
+    return page.evaluate((m) => {
+      const text = (document.body as HTMLElement | null)?.innerText ?? ''
+      const pictures = [...document.querySelectorAll('[data-avatar] img')].filter(
+        (img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0,
+      ).length
+      return { text: m.filter((x) => text.includes(x)), pictures }
+    }, [...marks])
+  }
+
+  for (const c of [
+    { width: 400, where: 'closed drawer, opened during the hold' },
+    { width: 1440, where: 'open 설정 › 회원' },
+  ] as const) {
+    test(`(x13) @profile ${String(c.width)}px: a logout POST held 8.5 s — the second tab (${c.where}) shows only the notice, then the sign-in page`, async ({
+      browser,
+    }) => {
+      test.setTimeout(90_000)
+      const context = await browser.newContext({ baseURL: BASE, ...(c.width === 400 ? TOUCH : {}) })
+      await context.addInitScript(RECORD_AFTER_DROP, [...MARKS.alice, SUB.alice])
+      const first = await context.newPage()
+      await signIn(first, 'alice')
+      const second = await context.newPage()
+      const seen = guard(second)
+      await second.goto('/')
+      if (c.width === 400) {
+        await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+        await expect(second.getByRole('dialog', { name: '라이브러리 탐색' }).getByTestId('self-name')).toHaveText('관리자 앨리스')
+        await second.keyboard.press('Escape')
+      } else {
+        await openSettings(second)
+        const row = memberRow(second, SUB.alice)
+        await row.scrollIntoViewIfNeeded()
+        await expect(row.getByTestId('member-name')).toHaveText('관리자 앨리스')
+      }
+
+      let release: () => void = () => undefined
+      const held = new Promise<void>((resolve) => (release = resolve))
+      await first.route('**/api/auth/logout', async (route) => {
+        if (route.request().method() === 'POST') await held
+        await route.continue()
+      })
+      const posted = Date.now()
+      if (c.width === 400) {
+        await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+        await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
+      } else {
+        await openSettings(first)
+        // The POST is held: do not wait for the navigation it starts.
+        await first
+          .getByRole('dialog', { name: '설정' })
+          .getByTestId('account-panel')
+          .getByRole('button', { name: '로그아웃', exact: true })
+          .click({ noWaitAfter: true })
+      }
+
+      await expect(second.getByText(PENDING_NOTICE), 'the notice, at once').toBeVisible()
+      await expect(second.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
+      await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' }), 'no drawer to open').toHaveCount(0)
+      await expect(second.getByRole('dialog', { name: '설정' })).toHaveCount(0)
+      // Held past the old 5 s limit, checking all along: the session is still alice's, and nothing of hers is drawn.
+      while (Date.now() - posted < 8_500) {
+        expect(await shown(second, [...MARKS.alice, SUB.alice])).toEqual({ text: [], pictures: 0 })
+        await second.waitForTimeout(500)
+      }
+      await expect(second.getByText(PENDING_NOTICE), 'still only the notice after 8.5 s').toBeVisible()
+      release()
+      await expect(first.getByText(LOGGED_OUT)).toBeVisible()
+      await expect(second.getByText(SIGNED_OUT_PAGE), 'after the POST lands: the server’s sign-in page').toBeVisible({ timeout: 15_000 })
+      expect(await shown(second, [...MARKS.alice, SUB.alice])).toEqual({ text: [], pictures: 0 })
+      const r = await afterDrop(second)
+      expect(r.dropSeen).toBe(true)
+      expect(r.leaked, 'nothing of alice from the drop on').toEqual([])
       expect(seen).toEqual({ faults: [], foreign: [] })
       await context.close()
     })

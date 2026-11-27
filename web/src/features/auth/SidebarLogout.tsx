@@ -53,20 +53,15 @@ export function SidebarLogout({
       setPhase('stalled')
       result = (await beforeSubmit?.()) ?? 'settled'
     }
-    if (!leaving.current) {
-      announceLogout()
-      formRef.current?.submit()
-    }
+    if (!leaving.current) formRef.current?.submit()
   }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    if (beforeSubmit === undefined) {
-      announceLogout()
-      return
-    }
+    // At the press, not at the POST: the other tabs stop drawing this session while L-2 still waits (ruling 9b).
+    announceLogout()
+    if (beforeSubmit === undefined) return
     if (phase === 'stalled') {
       leaving.current = true
-      announceLogout()
       return
     }
     if (phase === 'saving') {
@@ -74,10 +69,7 @@ export function SidebarLogout({
       return
     }
     const wait = beforeSubmit()
-    if (wait === null) {
-      announceLogout()
-      return
-    }
+    if (wait === null) return
     event.preventDefault()
     void settleThenSubmit(wait)
   }
