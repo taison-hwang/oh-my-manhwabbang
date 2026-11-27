@@ -668,6 +668,7 @@ test.describe('E-74 oidc mode', () => {
       if (c.touch) await logout.tap()
       else await logout.click()
       await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+      expect(await missedControls(bar), '저장 중…: every other control of the bar takes a press at its centre').toEqual([])
       // Off the bar, so no pointer rests on it to hold it up.
       if (!c.touch) await page.mouse.move(centre.x, centre.y)
 
@@ -692,6 +693,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(page.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await expect(leave).toBeVisible()
       if (c.touch) await page.screenshot({ path: shotPath('mb6-held-400-viewer.png') })
+      expect(await missedControls(bar), '저장 없이 로그아웃: every other control of the bar takes a press at its centre').toEqual([])
       expect(await screen(), 'the button centre is what a tap or click lands on').toEqual({
         fullscreen: c.fullscreen,
         leaveHit: true,
@@ -1510,10 +1512,12 @@ test.describe('E-74 oidc mode', () => {
       const saving = h.nav.getByRole('button', { name: '저장 중…' })
       await expect(saving).toBeVisible()
       expect(await centreHits(h.page, '저장 중…'), '저장 중… under the pointer').toBe(true)
+      expect(await missedControls(h.nav), "저장 중…: the header's other controls take a press").toEqual([])
       const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
       await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
       await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await headerHolds(h.page, h.nav, `${c.name}, stalled`, true)
+      expect(await missedControls(h.nav), "저장 없이 로그아웃: the header's other controls take a press").toEqual([])
       expect(await centreHits(h.page, '저장 없이 로그아웃'), 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout).toBe(0)
       if (c.touch) await leave.tap()
@@ -1949,6 +1953,102 @@ test.describe('E-74 oidc mode', () => {
   })
 
   /**
+   * MB-6's rule for both bars, as a table: at every width the account (picture, label, logout)
+   * ends the bar's first row, the logout against the bar's right padding; what wraps when a row
+   * overflows is the other controls, never the account; the account adds no row (the bar is as
+   * tall with the account hidden); every control is on screen and none overlaps another.
+   */
+  const RULE_WIDTHS = [360, 400, 600, 740, 768, 900, 1024, 1280, 1440] as const
+  async function barRule(bar: ReturnType<Page['locator']>): Promise<string[]> {
+    return bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
+      if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
+      const logout = area.querySelector('form[action$="/api/auth/logout"] button')?.getBoundingClientRect()
+      if (logout === undefined) return ['no logout']
+      const fails: string[] = []
+      const box = b.getBoundingClientRect()
+      const padRight = parseFloat(getComputedStyle(b).paddingRight)
+      const sel = 'input, select, button, [role="radiogroup"], [role="group"], [role="heading"]'
+      const visible = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        return r.width >= 8 && r.height >= 8 && getComputedStyle(el).visibility !== 'hidden'
+      }
+      const outside = [...b.querySelectorAll(sel)].filter((el) => !area.contains(el) && visible(el))
+      const top = outside.filter((el) => !outside.some((o) => o !== el && o.contains(el)))
+      const items = [...top, area].map((el) => ({
+        name: el === area ? 'account' : (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 12),
+        r: el.getBoundingClientRect(),
+      }))
+      const firstTop = Math.min(...items.map((i) => i.r.top))
+      const a = area.getBoundingClientRect()
+      if (a.top - firstTop > 12) fails.push(`account on a later row (top ${a.top.toFixed(0)} vs first row ${firstTop.toFixed(0)})`)
+      const gap = box.right - padRight - logout.right
+      if (Math.abs(gap) > 1) fails.push(`logout ${gap.toFixed(0)}px from the right padding`)
+      for (const i of items) {
+        if (i.r.left < -1 || i.r.right > window.innerWidth + 1) fails.push(`${i.name} off screen`)
+      }
+      for (let x = 0; x < items.length; x++) {
+        for (let y = x + 1; y < items.length; y++) {
+          const p = items[x].r
+          const q = items[y].r
+          if (p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1) {
+            fails.push(`${items[x].name} overlaps ${items[y].name}`)
+          }
+        }
+      }
+      const withIt = box.height
+      const display = area.style.display
+      area.style.display = 'none'
+      const without = b.getBoundingClientRect().height
+      area.style.display = display
+      if (Math.abs(withIt - without) > 1) fails.push(`adds a row: ${withIt.toFixed(0)} vs ${without.toFixed(0)}px without it`)
+      if (fails.length > 0) {
+        fails.push(
+          `at: ${items.map((i) => `${i.name} ${[i.r.left, i.r.top, i.r.width, i.r.height].map((v) => v.toFixed(0)).join(',')}`).join(' ; ')}`,
+        )
+      }
+      return fails
+    })
+  }
+
+  test('(z) @profile the account ends the first row of the library bar and the viewer bar at every width (MB-6 rule)', async ({
+    browser,
+  }) => {
+    test.setTimeout(600_000)
+    const fails: string[] = []
+    for (const user of ['alice', 'bob', 'erin', 'frank'] as const) {
+      for (const touch of [true, false]) {
+        const widths = RULE_WIDTHS.filter((w) => (w < 768) === touch)
+        const context = await browser.newContext({
+          baseURL: BASE,
+          viewport: { width: widths[0], height: 900 },
+          ...(touch ? { hasTouch: true, isMobile: true } : {}),
+        })
+        const page = await context.newPage()
+        await signIn(page, user)
+        const { cloverSid, cloverBook } = await facts(page)
+        for (const width of widths) {
+          await page.setViewportSize({ width, height: 900 })
+          await page.goto('/')
+          await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
+          for (const f of await barRule(libraryHeader(page))) fails.push(`${user} ${String(width)} library: ${f}`)
+          await openViewerDirect(page, cloverSid, cloverBook, 1)
+          const bar = viewerTopBar(page)
+          if (touch) {
+            const box = await viewer(page).boundingBox()
+            await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+          } else await wakeChrome(page)
+          await expect(bar).toHaveAttribute('data-visible', 'true')
+          for (const f of await barRule(bar)) fails.push(`${user} ${String(width)} viewer: ${f}`)
+        }
+        await context.close()
+      }
+    }
+    expect(fails).toEqual([])
+  })
+
+  /**
    * The account area at the right end of a top bar (MB-6): on screen, at the bar's
    * right, on one line, and over none of the bar's other controls; the logout whole
    * and on screen. `notice` allows the stalled notice, which lies over the content
@@ -1978,7 +2078,14 @@ test.describe('E-74 oidc mode', () => {
       const without = b.getBoundingClientRect().height
       ;(area as HTMLElement).style.display = display
       return {
-        addsNoRow: transient || Math.abs(withIt - without) <= 1 ? true : `${String(withIt)} vs ${String(without)} without it`,
+        addsNoRow:
+          transient || Math.abs(withIt - without) <= 1
+            ? true
+            : `${String(withIt)} vs ${String(without)} without it; children ${[...b.querySelectorAll(':scope > *, :scope > * > *')]
+                .map((c) => c.getBoundingClientRect())
+                .filter((r) => r.width > 0)
+                .map((r) => [r.left, r.top, r.width, r.height].map((v) => v.toFixed(0)).join(','))
+                .join(' ; ')}`,
         onScreen: a.left >= -1 && a.right <= window.innerWidth + 1,
         atRight: box.right - a.right <= 24,
         buttonWhole: button.left >= a.left - 1 && button.right <= window.innerWidth + 1 && button.bottom <= window.innerHeight && button.width >= 36,
@@ -1986,7 +2093,9 @@ test.describe('E-74 oidc mode', () => {
           (picture === undefined || (Math.abs(picture.top + picture.height / 2 - (button.top + button.height / 2)) <= 2)) &&
           (!nameDrawn || (name !== null && name.getClientRects().length === 1 && nameBox.height <= 24)),
         nameInside: !nameDrawn || (nameBox.left >= a.left - 1 && nameBox.right <= button.left + 1),
-        overlapsNothing: overlaps.length === 0,
+        overlapsNothing:
+          overlaps.length === 0 ||
+          `area ${[a.left, a.top, a.right, a.bottom].map((v) => v.toFixed(0)).join(',')} over ${overlaps.map((o) => [o.left, o.top, o.right, o.bottom].map((v) => v.toFixed(0)).join(',')).join(' ; ')}`,
       }
     }, notice)
     expect(r, where).toEqual({ addsNoRow: true, onScreen: true, atRight: true, buttonWhole: true, oneLine: true, nameInside: true, overlapsNothing: true })
@@ -2006,6 +2115,27 @@ test.describe('E-74 oidc mode', () => {
       return parts.join('\n')
     })
     expect(all.includes(sub) || all.includes(sub.slice(0, 8)), `${where}: no id`).toBe(false)
+  }
+
+  /** The bar's controls outside the account whose centre a press would not reach (something lies over them). */
+  async function missedControls(bar: ReturnType<Page['locator']>): Promise<string[]> {
+    return bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const area = b?.querySelector('[data-testid="header-account"]')
+      if (b === undefined) return ['no bar']
+      return [...b.querySelectorAll('input, select, button, [role="radiogroup"] label')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          // A seg option's radio is visually hidden (1 px): the label around it is what takes the press.
+          return !(area?.contains(el) ?? false) && r.width >= 8 && r.height >= 8
+        })
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          return at === null || !el.contains(at)
+        })
+        .map((el) => (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim() || el.outerHTML.slice(0, 60))
+    })
   }
 
   async function centreHits(page: Page, label: string): Promise<boolean> {

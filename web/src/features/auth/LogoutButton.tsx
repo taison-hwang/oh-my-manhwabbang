@@ -88,7 +88,7 @@ export function LogoutButton({
       action={authLogoutUrl()}
       encType="application/x-www-form-urlencoded"
       onSubmit={onSubmit}
-      className="relative flex-none"
+      className="flex-none"
     >
       <Button
         type="submit"
@@ -103,12 +103,13 @@ export function LogoutButton({
         <LogOut size={14} aria-hidden={true} />
         <span className={iconOnly ? 'max-lg:sr-only' : undefined}>{LABEL[phase]}</span>
       </Button>
-      {/* Over the content below rather than in the bar, so the notice moves nothing in it. */}
+      {/* Not positioned against the form: the bar is the containing block, so the notice opens
+          under the whole bar, over the content, and covers none of the bar's controls. */}
       {phase === 'stalled' && (
         <p
           id={noticeId}
           role="status"
-          className="absolute right-0 top-full z-10 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] rounded-md bg-surface px-3 py-2 text-xs text-ink shadow-md"
+          className="absolute right-4 top-full z-10 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] rounded-md bg-surface px-3 py-2 text-xs text-ink shadow-md"
         >
           읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.
         </p>
@@ -124,13 +125,7 @@ export function LogoutButton({
  * nothing, as before. The default `beforeSubmit` waits for the page write a
  * reader leaving the viewer for the library leaves in flight.
  */
-export function HeaderAccount({
-  beforeSubmit,
-  className,
-}: {
-  beforeSubmit?: () => Promise<Settled> | null
-  className?: string
-}) {
+export function HeaderAccount({ beforeSubmit }: { beforeSubmit?: () => Promise<Settled> | null }) {
   const client = useQueryClient()
   const status = useCachedAuthStatus()
   const wait = beforeSubmit ?? (() => settleWrites(client))
@@ -142,7 +137,6 @@ export function HeaderAccount({
       user={status.user}
       collected={status.profiles_collected === true}
       wait={wait}
-      className={className}
     />
   )
 }
@@ -151,12 +145,10 @@ function SelfAccount({
   user,
   collected,
   wait,
-  className,
 }: {
   user: AuthUser
   collected: boolean
   wait: () => Promise<Settled> | null
-  className: string | undefined
 }) {
   const label = selfLabel(user, collected)
   const hintId = useId()
@@ -166,13 +158,9 @@ function SelfAccount({
       role="group"
       aria-label={`계정 ${label.text}`}
       aria-describedby={label.hint === undefined ? undefined : hintId}
-      // Flex basis 0 and a grid whose name track may fall to 0: the bar wraps on
-      // the picture and the logout alone, so a long name truncates instead of
-      // taking a row of its own; the large grow fills up to the whole name first.
-      className={cn(
-        'ml-auto grid max-w-max grow-[100] basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]',
-        className,
-      )}
+      // Flex basis 0 and a grid whose label track may fall to 0: the bar places the
+      // picture and the logout alone, and the label takes only the room left over.
+      className="grid max-w-max grow basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]"
     >
       <Avatar sub={user.sub} src={user.avatar_url} />
       {/* Below 768 the name is read, not drawn: the picture and the logout keep their room. */}

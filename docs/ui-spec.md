@@ -906,7 +906,7 @@ Left → right:
    Options: `이름` / `수정일` / `최근 읽은 순` / `용량` / `권 수` (`name|mtime|read|size|vols`).
 6. **View toggle** — `.seg` with two `.seg-opt` radios: `그리드` / `리스트`. Checked option is an accent field.
 7. **Account** (**MB-6**, user 2026-11-28) — in oidc mode only, the bar's last child, after the box of 5 and
-   6, so it ends the bar at its right edge; below 768 px it ends the search row instead (§8.7). 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
+   6, and it ends the bar's first row at its right edge at every width (§8.7). 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
    The notifications icon of SG-1 (docs/service-plan/signup-approval.md) is not built yet; it goes just before
    the account when it is. Picture, the self label (§8.7), logout. Password and no-auth modes draw nothing here, as
    before MB-6 (password mode has no logout control in the app; the pixel baselines are no-auth scenes and do not move). The sidebar, the drawer and
@@ -1616,7 +1616,7 @@ display:flex; flex-wrap:wrap; align-items:center; gap:12px`. Left → right:
 | Fit | `너비` / `높이` / `화면` / `원본` — **four again** (**E-44**, which re-amended prd FR-VWR-005 after **E-27** had cut it to three; 화면 is third, icon lucide `Maximize` — §6.2) |
 
 Item 7, the **account** (**MB-6**, user 2026-11-28): the same account area as the library's top bar (§4.2 item 7,
-§8.7), with `margin-left:auto`, so it ends the bar on whatever row it lands; it never adds a row (§8.7). It
+§8.7): it ends the bar's first row at its right edge at every width; the view controls take the rows below. It
 replaces the logout that sat after `라이브러리`: the viewer has one account area and one logout, and no second
 header. While a logout waits for the page write the bar stays up (the chrome hold of L-2), past the auto-hide and
 at 400 px too: 저장 중… stays on screen and is disabled — pressing it does nothing — and once the wait runs out
@@ -2219,19 +2219,29 @@ label is read wherever it is not drawn.
 
 - **≥ 768 px:** the label is drawn on one line, `truncate` (`max-width` 9rem, 14rem from 1024 px), with the label
   as its `title`; it never pushes the logout or the bar's other controls. From 1024 px the logout reads `로그아웃`
-  with its icon; below that the idle logout is its icon alone, named `로그아웃`, and the library bar drops its
-  `SORT` caption, so the account fits beside the sort box at 768 and 900.
+  with its icon; below that the idle logout is its icon alone, named `로그아웃`. With an account the library bar
+  shows its `SORT` caption from 1280 px and lets the sort select take its natural width.
 - **< 768 px:** the label is **visually hidden** (`sr-only`) and read through the area's name; the picture and the
   logout always show. 저장 중… and 저장 없이 로그아웃 always show their words.
-- L-2's notice under 저장 없이 로그아웃 is laid **over the content below the bar** (absolute, right-aligned under the
-  button), so it moves nothing in the bar.
-- **It never adds a row** to either bar. The bar wraps on the picture and the logout alone (flex basis 0, and a
-  grid whose label track may fall to 0); the area then grows up to the whole label, so a long label truncates in
-  the room its row has left. With an account the search field's flex basis is 220 px (its minimum), and below
-  768 px the library's sort box is ordered after the account (`order:1`), so the account ends the search row: the
-  sort row has no room for it. Below 768 px the viewer orders it between 방향 and 맞춤, on 방향's row, for the same
-  reason. The focus order stays the DOM's at every width. None of this applies without an account, so the
-  no-auth bars and their pixel baselines do not move.
+- L-2's notice under 저장 없이 로그아웃 opens **under the whole bar**, over the content, right-aligned with the bar's
+  padding (absolute against the bar, not the button), so it moves nothing in the bar and covers none of its
+  controls: while 저장 중… or 저장 없이 로그아웃 shows, every other control of the bar takes a press at its centre.
+- **Rows (the rule, MB-6).** In both bars the account (picture, label, logout) ends the **first row**: the
+  logout's right edge sits on the bar's right padding at every width. When a row overflows, what moves down is
+  the other controls — the library's sort box, the viewer's view controls — never the account, and the label
+  gives way first (truncated, or 0 wide). With an account each bar is three groups: navigation, the controls,
+  the account. Below 720 px (library) or 1140 px (viewer) the three do not fit one row, so the controls take the
+  rows below the first; at and above it they sit on the first row between the two. Each group is placed on its
+  minimum (the account on its picture and logout, the navigation on the search field's 220 px or on 뒤로 and
+  라이브러리, the title track 0) and then grows in this order: the controls, the navigation (the search up to
+  400 px, the title), the account's label. The focus order stays the DOM's. Without an account the groups are
+  `display: contents`, so the no-auth bars and their pixel baselines do not move.
+- **What the e2e table measures** (`14-oidc.spec.ts` (z)): at 360, 400, 600, 740, 768, 900, 1024, 1280 and 1440 px,
+  for a short name, a 64-character name, an 80-character email and no profile, in the library bar and the viewer
+  bar — the account is on the first row; the logout's right edge is on the bar's right padding; the bar is as
+  tall with the account hidden; every control is on screen and none overlaps another. **Open at 360 px in the
+  library bar** (MB-6, waiting on a decision): the menu button and the search field's 220 px minimum leave 52 px
+  of the 328 px row, and the account needs 88 px, so there the account and the search field do not share a row.
 - 900 px (icon rail) uses the ≥ 768 rules. Nothing of the account is in the sidebar, the rail or the drawer.
 - a member's session asks for no member list and no one else's picture; the area is keyed by `sub`, so after a
   logout and another sign-in nothing of the account before is drawn. Server-rendered pages (sign-in, 403,

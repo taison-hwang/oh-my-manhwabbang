@@ -1303,7 +1303,7 @@ export function ViewerPage() {
         onFitChange={applyFit}
         account={
           auth.mode === "oidc" ? (
-            <HeaderAccount beforeSubmit={settleProgress} className="max-md:order-1" />
+            <HeaderAccount beforeSubmit={settleProgress} />
           ) : undefined
         }
         onCover={

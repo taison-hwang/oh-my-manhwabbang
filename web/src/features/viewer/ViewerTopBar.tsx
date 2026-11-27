@@ -174,6 +174,15 @@ const FIT_OPTIONS: readonly SegOption<FitMode>[] = [
  */
 const SEG_CLASS = 'flex-none whitespace-nowrap'
 
+// With an account (MB-6): the view controls grow first (they wrap otherwise), then the navigation
+// (the title, which truncates), the account's label last. Below 1140 px the three do not fit one
+// row, so the controls take the rows below and the account stays on the first. The navigation is
+// a grid so its title track can fall to 0 and the group still places on 뒤로 and 라이브러리 alone.
+const ACCOUNT_NAV =
+  'grid max-w-max grow-[100] basis-0 grid-cols-[max-content_max-content_minmax(0,max-content)] items-center gap-3'
+const ACCOUNT_CONTROLS =
+  'flex flex-wrap items-center gap-3 max-[1139px]:order-1 max-[1139px]:basis-full min-[1140px]:ml-auto min-[1140px]:max-w-max min-[1140px]:grow-[10000] min-[1140px]:basis-0'
+
 export function ViewerTopBar({
   visible,
   seriesName,
@@ -222,9 +231,7 @@ export function ViewerTopBar({
   const fitSeg = (
     <Seg
       aria-label="맞춤"
-      // Below 768 the account goes between 방향 and 맞춤: 방향's row is the one with room, and the
-      // account alone after 맞춤 would be a row of its own.
-      className={cn(SEG_CLASS, account !== undefined && 'max-md:order-2')}
+      className={SEG_CLASS}
       value={fit}
       options={FIT_OPTIONS}
       onChange={onFitChange}
@@ -238,6 +245,7 @@ export function ViewerTopBar({
       data-visible={visible ? 'true' : 'false'}
       className={cn(
         'z-chrome flex flex-wrap items-center gap-3 border-b-2 border-neutral-800 bg-bg px-4 py-2 transition-opacity',
+        account !== undefined && 'justify-between max-[1139px]:[&>[data-testid=header-account]]:ml-auto',
         // E-27: an awake bar is *in the column*, so the stage shrinks to fit
         // beside it instead of being covered by it — including when it has
         // wrapped to three rows. Asleep it goes back to being an overlay, so a
@@ -249,101 +257,107 @@ export function ViewerTopBar({
       )}
       style={{ transitionDuration: 'var(--chrome-fade)' }}
     >
-      {/* No `border-*` here (E-42): `.btn-secondary` is a raised cream pill,
-          and a border utility would be painted over it by a later layer. */}
-      <Button
-        variant="secondary"
-        className="gap-[7px] text-sm"
-        onClick={onBack}
-      >
-        <ArrowLeft size={13} aria-hidden={true} />
-        뒤로
-      </Button>
-
-      {/* E-34. A second destination, beside 뒤로 rather than instead of it:
-          뒤로 is the volume list this book came from, this is the whole shelf.
-          What it must *not* do is arrive there having reset the reader's view —
-          see `goLibrary` in `ViewerPage`. */}
-      <Button
-        variant="secondary"
-        data-role="viewer-library"
-        className="gap-[7px] text-sm"
-        onClick={onLibrary}
-      >
-        <Library size={13} aria-hidden={true} />
-        라이브러리
-      </Button>
-
-      {/* The screen's one level-1 heading — the viewer had none (10-23 a11y
-          audit #5). A role rather than an <h1>: base.css styles `h1` (42px,
-          heading face and weight) and the volume name would inherit it. */}
-      <div className="flex min-w-0 flex-col" role="heading" aria-level={1}>
-        {/* E-32: 800 → 700. Styled as a card title, not a display heading. */}
-        <span
-          className="truncate font-heading text-base font-bold text-ink"
-          lang={textLang(seriesName)}
+      {/* With an account: navigation, the view controls and the account are three groups, as in
+          the library's bar (MB-6, ui-spec §8.7). Without one the groups are `contents`. */}
+      <div className={account === undefined ? 'contents' : ACCOUNT_NAV}>
+        {/* No `border-*` here (E-42): `.btn-secondary` is a raised cream pill,
+            and a border utility would be painted over it by a later layer. */}
+        <Button
+          variant="secondary"
+          className="gap-[7px] text-sm"
+          onClick={onBack}
         >
-          {seriesName}
-        </span>
-        {/* `--ink-faint`, not `--color-neutral-500`. The ramps are a
-            theme-invariant absolute lightness scale (ui-spec §1.4), and this bar
-            is `--color-bg` inside `data-theme="dark"`: neutral-500 is 4.34 there
-            and 4.02 once the bar carries the paper grain, on the volume's own
-            name at 12px. `--ink-faint` is the same lightness band as a semantic
-            token — 6.28 dry, 5.76 washed. (Both washed figures moved at E-43,
-            which doubled `--paper-intensity`; the token itself was lifted two
-            steps in the same ruling.) */}
-        <span className="truncate text-xs text-ink-faint">{bookName}</span>
+          <ArrowLeft size={13} aria-hidden={true} />
+          뒤로
+        </Button>
+
+        {/* E-34. A second destination, beside 뒤로 rather than instead of it:
+            뒤로 is the volume list this book came from, this is the whole shelf.
+            What it must *not* do is arrive there having reset the reader's view —
+            see `goLibrary` in `ViewerPage`. */}
+        <Button
+          variant="secondary"
+          data-role="viewer-library"
+          className="gap-[7px] text-sm"
+          onClick={onLibrary}
+        >
+          <Library size={13} aria-hidden={true} />
+          라이브러리
+        </Button>
+
+        {/* The screen's one level-1 heading — the viewer had none (10-23 a11y
+            audit #5). A role rather than an <h1>: base.css styles `h1` (42px,
+            heading face and weight) and the volume name would inherit it. */}
+        <div className="flex min-w-0 flex-col" role="heading" aria-level={1}>
+          {/* E-32: 800 → 700. Styled as a card title, not a display heading. */}
+          <span
+            className="truncate font-heading text-base font-bold text-ink"
+            lang={textLang(seriesName)}
+          >
+            {seriesName}
+          </span>
+          {/* `--ink-faint`, not `--color-neutral-500`. The ramps are a
+              theme-invariant absolute lightness scale (ui-spec §1.4), and this bar
+              is `--color-bg` inside `data-theme="dark"`: neutral-500 is 4.34 there
+              and 4.02 once the bar carries the paper grain, on the volume's own
+              name at 12px. `--ink-faint` is the same lightness band as a semantic
+              token — 6.28 dry, 5.76 washed. (Both washed figures moved at E-43,
+              which doubled `--paper-intensity`; the token itself was lifted two
+              steps in the same ruling.) */}
+          <span className="truncate text-xs text-ink-faint">{bookName}</span>
+        </div>
       </div>
 
-      <div className="flex-1" />
+      <div className={account === undefined ? 'contents' : ACCOUNT_CONTROLS}>
+        {account === undefined && <div className="flex-1" />}
 
-      {/* E-33 §3. The server has always sent `BookPrefs.is_override` and no UI
-          had ever read it: a volume could be sitting on a direction, a mode and
-          a fit of its own with nothing on screen saying so, and no way back to
-          the global defaults short of matching them by hand on three segmented
-          controls.
+        {/* E-33 §3. The server has always sent `BookPrefs.is_override` and no UI
+            had ever read it: a volume could be sitting on a direction, a mode and
+            a fit of its own with nothing on screen saying so, and no way back to
+            the global defaults short of matching them by hand on three segmented
+            controls.
 
-          It is a button because it *does* something — one press clears all
-          three (`onResetPrefs`).
+            It is a button because it *does* something — one press clears all
+            three (`onResetPrefs`).
 
-          ## It is **filled**, not outlined — and that is an AA fix
+            ## It is **filled**, not outlined — and that is an AA fix
 
-          It shipped as `color: --color-hot` on a transparent ground because the
-          token had not landed yet and an inline hex was not an option. That is
-          `--color-hot` on the viewer's ground: **2.83:1**, at 11px uppercase.
-          Worse than the 3.76 that E-32 §4 already rejected for this very chip,
-          and the ruling's remedy there was "adjust the foreground", which is
-          what `--on-hot` is: **4.9988** on the hot marker — the ceiling, since
-          E-35 moved it to pure black; this line said 4.55 for the shipped ink it
-          replaced. E-43 then lifted this chip out of the paper wash, because at
-          `--paper-intensity: 1` even the ceiling washes to 4.46 and there is no
-          darker ink to reach for (`base.css`, the note above `.dialog-backdrop`
-          in the texture block). Light ink cannot get
-          there at all — even pure white is 4.20 on the hot marker, which is
-          why the foreground is dark.
+            It shipped as `color: --color-hot` on a transparent ground because the
+            token had not landed yet and an inline hex was not an option. That is
+            `--color-hot` on the viewer's ground: **2.83:1**, at 11px uppercase.
+            Worse than the 3.76 that E-32 §4 already rejected for this very chip,
+            and the ruling's remedy there was "adjust the foreground", which is
+            what `--on-hot` is: **4.9988** on the hot marker — the ceiling, since
+            E-35 moved it to pure black; this line said 4.55 for the shipped ink it
+            replaced. E-43 then lifted this chip out of the paper wash, because at
+            `--paper-intensity: 1` even the ceiling washes to 4.46 and there is no
+            darker ink to reach for (`base.css`, the note above `.dialog-backdrop`
+            in the texture block). Light ink cannot get
+            there at all — even pure white is 4.20 on the hot marker, which is
+            why the foreground is dark.
 
-          Both colours are Tailwind utilities now (`bg-hot` / `text-on-hot`,
-          tailwind.config.ts), so nothing here is spelled inline any more. */}
-      {isOverride && (
-        <button
-          type="button"
-          data-role="viewer-override-chip"
-          className="flex-none whitespace-nowrap rounded-md bg-hot px-[7px] py-[3px] text-2xs uppercase tracking-[.08em] text-on-hot"
-          onClick={onResetPrefs}
-        >
-          {OVERRIDE_CHIP_LABEL}
-        </button>
-      )}
+            Both colours are Tailwind utilities now (`bg-hot` / `text-on-hot`,
+            tailwind.config.ts), so nothing here is spelled inline any more. */}
+        {isOverride && (
+          <button
+            type="button"
+            data-role="viewer-override-chip"
+            className="flex-none whitespace-nowrap rounded-md bg-hot px-[7px] py-[3px] text-2xs uppercase tracking-[.08em] text-on-hot"
+            onClick={onResetPrefs}
+          >
+            {OVERRIDE_CHIP_LABEL}
+          </button>
+        )}
 
-      {onCover !== undefined && (
-        <Button variant="secondary" onClick={onCover}>
-          표지로
-        </Button>
-      )}
-      {modeSeg}
-      {dirSeg}
-      {fitSeg}
+        {onCover !== undefined && (
+          <Button variant="secondary" onClick={onCover}>
+            표지로
+          </Button>
+        )}
+        {modeSeg}
+        {dirSeg}
+        {fitSeg}
+      </div>
       {/* The right end, as in the library's top bar (MB-6). */}
       {account}
     </div>
