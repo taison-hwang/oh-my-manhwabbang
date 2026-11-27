@@ -317,6 +317,20 @@ func TestMembers_profilesCollectedFlag(t *testing.T) {
 		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "profiles_collected") {
 			t.Fatalf("members with collection off = %d %s", w.Code, w.Body.String())
 		}
+		// The response type as MB-3 (d492129) shipped it, re-encoded: the bytes match.
+		var before struct {
+			Members        []memberDTO `json:"members"`
+			Audit          []auditDTO  `json:"audit"`
+			CanManageAdmin bool        `json:"can_manage_admins"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &before); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		writeJSON(rec, http.StatusOK, before)
+		if rec.Body.String() != w.Body.String() {
+			t.Fatalf("the off body differs from MB-3's shape:\n got %s\nwant %s", w.Body.String(), rec.Body.String())
+		}
 	})
 	t.Run("on: true even for a member with no profile yet", func(t *testing.T) {
 		e, f, _ := profileEnv(t, map[string]oidctest.UserProfile{subAdmin: {Email: "admin@example.test"}})

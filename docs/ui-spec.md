@@ -2164,6 +2164,57 @@ Header: `.dialog-title` `flex:1` `설정` + `.btn.btn-secondary` `font-size:12px
 > a rounding rule — and the bar is `components/ds/ProgressBar` rather than the top bar's hand-rolled
 > `<span>`, which carries no `role="progressbar"`.
 
+### 8.7 Who is signed in, and the member list (`auth.mode: oidc` only — E-74, E-79, E-80)
+
+Password and no-auth servers draw **none** of this: no self row, no 계정 section, no 회원 section, and the
+pixel baselines (all no-auth scenes) do not move. In oidc mode the screen reads only §7.12's fields; nothing is
+guessed from the issuer, an email domain or the `sub`.
+
+**The picture (`components/ds/Avatar`).** One round box, 24 px (`h-6 w-6`), for every case:
+
+| Case | Drawn |
+|---|---|
+| no `avatar_url` | the default: a person glyph on one of six token tone pairs picked by FNV-1a over the whole `sub` |
+| `avatar_url` loads | the stored picture (`object-cover`) over the default, shown only once loaded |
+| `avatar_url` fails (404, network error, not an image) | the default, in the same box — no broken-image icon, no empty box, no shift |
+
+Only a same-origin path (`/…`, not `//…`) is ever loaded; the server re-encodes the picture and serves it from
+its own origin, so no request leaves the origin and `img-src` is not widened. Beside a visible name the picture is
+decorative (`aria-hidden`); standing alone it is `role="img"` with the name as its label.
+
+**The display name** is `name` → `email` → nothing (the short id the row already shows). Names and emails are
+React text, never markup: `<img onerror>` as a name reads as those characters.
+
+**Self row** — above the logout in the 1440 px sidebar, the 400 px drawer and the 900 px rail
+(`ShellLogout`), for admins and members alike, from `/api/auth/status`'s own `user` only:
+
+- sidebar and drawer: picture, display name (one line, `truncate`, never wider than the footer, never pushing
+  the logout down or sideways, including L-2's 저장 중… · notice · 저장 없이 로그아웃), then the short id that
+  opens the whole id (E-79 MB-2). No display name → picture and short id, exactly as before E-80;
+- rail: the picture alone, labelled `{display name} · 사용자 ID {sub}` (or `사용자 ID {sub}` with no display name);
+- a member's session asks for no member list and no one else's picture; the row is keyed by `sub`, so after a
+  logout and another sign-in nothing of the account before is drawn. Server-rendered pages (sign-in, 403,
+  logged out) carry no profile.
+
+설정 › **계정** shows the same picture and display name before the short id.
+
+**Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
+before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`
+each row adds:
+
+1. the display name (`name` → `email`) after the picture, wrapped, never cut; no display name → the note and the
+   short id carry the row as before;
+2. a line under it — `email` (whole, `break-all`), followed by ` (확인되지 않은 주소)` when `email_verified` is not
+   `true`; a profile with no email reads `이메일 없음`; then `로그인 제공자 {login_provider}`, or
+   `로그인 제공자 확인 불가` when the server gives none (no "next sign-in" wording: a sign-in does not fill it until
+   uni-auth defines the claim);
+3. a member with **no profile** (no `profile_updated_at` — not signed in since collection began) reads
+   `이메일·이름 확인 불가 — 이 회원이 다음에 로그인하면 채워집니다` instead of the email, so "not known yet" and
+   "no email" never look alike.
+
+Order, 제거 · 관리자 지정/해제, re-authentication, the audit list and the add form are unchanged; every action is
+keyed by the row's `sub`, so two members with one email stay two rows.
+
 ---
 
 ## 9. Component inventory
