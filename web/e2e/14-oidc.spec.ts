@@ -1389,6 +1389,8 @@ test.describe('E-74 oidc mode', () => {
       expect(await page.content(), `the logged-out page: ${text}`).not.toContain(text)
     }
     await expect(page.getByTestId('self-row')).toHaveCount(0)
+    // Another person at the same browser: uni-auth's own session goes too, or it signs alice in again.
+    await context.clearCookies()
     await page.getByRole('link', { name: '다시 로그인' }).click()
     await chooseUser(page, 'bob')
     await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
