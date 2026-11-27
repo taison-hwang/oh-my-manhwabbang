@@ -845,6 +845,7 @@ test.describe('E-74 oidc mode', () => {
         const at = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
         return button !== undefined && at !== null && button.contains(at)
       })
+      await expect(h.nav.getByTestId('self-row'), 'who is signed in stays in view beside the wait').toBeVisible()
       expect(hit, 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout, 'no logout without the reader choosing').toBe(0)
       expect(await h.page.getByRole('button', { name: '계속 기다리기' }).count()).toBe(0)
@@ -990,5 +991,199 @@ test.describe('E-74 oidc mode', () => {
     await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
     expect((await book(page, cloverBook)).progress?.last_page, 'still page 2').toBe(2)
     await bob.context.close()
+  })
+
+  /**
+   * What MB-2 adds must not trip the page's own guards: no CSP or Trusted Types
+   * report, no uncaught error, and no request to any origin but this server and
+   * its uni-auth (the default picture is drawn, not fetched).
+   */
+  function guard(page: Page): { faults: string[]; foreign: string[] } {
+    const faults: string[] = []
+    const foreign: string[] = []
+    const allowed = new Set([new URL(BASE).origin, new URL(ISSUER).origin])
+    page.on('console', (m) => {
+      if (/Content Security Policy|Trusted ?Type|TrustedHTML|TrustedScript/i.test(m.text())) faults.push(m.text())
+    })
+    page.on('pageerror', (e) => faults.push(e.message))
+    page.on('request', (r) => {
+      const origin = new URL(r.url()).origin
+      if (origin.startsWith('http') && !allowed.has(origin)) foreign.push(r.url())
+    })
+    return { faults, foreign }
+  }
+
+  async function signedInContext(browser: Browser, user: User, extra: Parameters<Browser['newContext']>[0] = {}) {
+    const context = await browser.newContext({ baseURL: BASE, ...extra })
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, user)
+    return { context, page, seen }
+  }
+
+  function memberRow(page: Page, sub: string) {
+    return page
+      .getByRole('dialog', { name: '설정' })
+      .getByRole('list', { name: '회원 목록' })
+      .getByRole('listitem')
+      .filter({ hasText: `${sub.slice(0, 8)}…` })
+  }
+
+  const DESKTOP = {} as const
+  const TOUCH = { viewport: { width: 400, height: 860 }, hasTouch: true, isMobile: true } as const
+
+  test('(s) every member row opens the whole id by keyboard and by touch, and copies it', async ({ browser }) => {
+    for (const [name, opts] of [
+      ['1440px, keyboard', DESKTOP],
+      ['400px, touch', TOUCH],
+    ] as const) {
+      const a = await signedInContext(browser, 'alice', {
+        ...opts,
+        permissions: ['clipboard-read', 'clipboard-write'],
+      })
+      await openSettings(a.page)
+      const row = memberRow(a.page, SUB.bob)
+      await expect(row.locator('[data-avatar]'), name).toHaveCount(1)
+      const toggle = row.getByRole('button', { name: /전체 보기/ })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      if (name.includes('touch')) await toggle.tap()
+      else {
+        await toggle.focus()
+        await a.page.keyboard.press('Enter')
+      }
+      await expect(toggle, name).toHaveAttribute('aria-expanded', 'true')
+      expect(await row.locator('code').textContent(), `${name}: the whole id, to the character`).toBe(SUB.bob)
+      const copy = row.getByRole('button', { name: /복사/ })
+      if (name.includes('touch')) await copy.tap()
+      else await copy.click()
+      await expect(row.getByRole('status')).toHaveText('복사했습니다')
+      expect(await a.page.evaluate(() => navigator.clipboard.readText()), name).toBe(SUB.bob)
+      expect(a.seen, name).toEqual({ faults: [], foreign: [] })
+      await a.context.close()
+    }
+  })
+
+  test('(s2) with no clipboard the copy opens the whole id to select, and nothing breaks', async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: BASE })
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined, configurable: true })
+    })
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, 'alice')
+    await openSettings(page)
+    const row = memberRow(page, SUB.bob)
+    await row.getByRole('button', { name: /복사/ }).click()
+    await expect(row.getByRole('status')).toHaveText('아래 ID를 선택해 복사하세요')
+    await expect(row.getByRole('button', { name: /전체 보기/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(await row.locator('code').textContent()).toBe(SUB.bob)
+    expect(seen).toEqual({ faults: [], foreign: [] })
+    await context.close()
+  })
+
+  test('(t) the add form says what is wrong before sending, and sends what the server reads', async ({ browser }) => {
+    const a = await signedInContext(browser, 'alice')
+    setReauthAgo(await sessionHash(a.context), 1)
+    let posts = 0
+    a.page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/members') posts += 1
+    })
+    await openSettings(a.page)
+    const panel = a.page.getByRole('dialog', { name: '설정' }).getByTestId('members-panel')
+    await expect(panel.getByTestId('member-guide')).toContainText('들어올 수 없습니다')
+    const id = panel.getByLabel('사용자 ID')
+    const note = panel.getByLabel('메모')
+
+    await note.fill('누나')
+    await note.press('Enter')
+    const alert = panel.getByRole('alert')
+    await expect(alert).toContainText('사용자 ID를 입력하세요')
+    expect(await id.getAttribute('aria-describedby')).toContain(await alert.getAttribute('id'))
+    expect(await id.evaluate((el) => (el as HTMLInputElement).validationMessage), 'no browser bubble').toBe('')
+
+    for (const [sub, memo, words] of [
+      ['abc/def', '', '영문·숫자와 - _ . :'],
+      ['a'.repeat(129), '', '128자 이하'],
+      ['abc', 'x'.repeat(41), '40자 이하'],
+    ] as const) {
+      await id.fill(sub)
+      await note.fill(memo)
+      await panel.getByRole('button', { name: '추가' }).click()
+      await expect(panel.getByRole('alert'), sub.slice(0, 10)).toContainText(words)
+    }
+    expect(posts, 'nothing refused reached the server').toBe(0)
+
+    await id.fill(`  ${SUB.mallory}\t `)
+    await note.fill(' mb2 ')
+    await panel.getByRole('button', { name: '추가' }).click()
+    const row = memberRow(a.page, SUB.mallory)
+    await expect(row).toContainText('mb2')
+    await expect(id).toHaveValue('')
+    expect(posts).toBe(1)
+    await row.getByRole('button', { name: /전체 보기/ }).click()
+    expect(await row.locator('code').textContent(), 'trimmed on the way').toBe(SUB.mallory)
+    await expect(row).toContainText('앱에서 추가')
+    await expect(row).toContainText(`추가한 사람 ${SUB.alice.slice(0, 8)}…`)
+    await row.getByRole('button', { name: '제거' }).click()
+    await row.getByRole('button', { name: '제거 확인' }).click()
+    await expect(row).toHaveCount(0)
+    expect(a.seen).toEqual({ faults: [], foreign: [] })
+    await a.context.close()
+  })
+
+  test('(u) the 403 page selects the whole id in one click and says who adds it', async ({ page }) => {
+    declareSignInPage(page)
+    expectConsoleError(page, /status of 403/, 'the refusal page answers 403')
+    await page.goto('/')
+    await page.getByRole('link', { name: 'uni-auth로 로그인' }).click()
+    await chooseUser(page, 'mallory')
+    await expect(page.getByText('관리자가 설정의 ‘회원’에 추가하면', { exact: false })).toBeVisible()
+    await page.locator('code').click()
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(SUB.mallory)
+    expect(await page.content(), 'only the sub of this callback').not.toContain(SUB.alice)
+    expect(await page.content()).not.toContain(SUB.bob)
+    await expect(page.getByTestId('self-row')).toHaveCount(0)
+  })
+
+  test('(v) the signed-in user sees their own picture and id by the logout: admin and member, sidebar, drawer, rail', async ({
+    browser,
+  }) => {
+    for (const [user, opts, where] of [
+      ['alice', DESKTOP, '1440px sidebar'],
+      ['bob', TOUCH, '400px drawer'],
+      ['bob', { viewport: { width: 900, height: 860 } }, '900px rail'],
+    ] as const) {
+      const u = await signedInContext(browser, user, opts)
+      if (where.includes('drawer')) await u.page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+      const nav = u.page.locator('[aria-label="라이브러리 탐색"]').last()
+      const row = nav.getByTestId('self-row')
+      await expect(row, where).toBeVisible()
+      await expect(row.locator('[data-avatar]')).toHaveCount(1)
+      const logout = nav.getByRole('button', { name: '로그아웃', exact: true })
+      const [rowBox, logoutBox] = [await row.boundingBox(), await logout.boundingBox()]
+      expect((rowBox?.y ?? 0) + (rowBox?.height ?? 0), `${where}: above the logout`).toBeLessThanOrEqual(logoutBox?.y ?? 0)
+      if (where.includes('rail')) {
+        await expect(row.getByRole('img', { name: `사용자 ID ${SUB[user]}` })).toBeVisible()
+        await expect(row.getByRole('button', { name: /전체 보기/ })).toHaveCount(0)
+      } else {
+        await expect(row).toContainText(`${SUB[user].slice(0, 8)}…`)
+        const toggle = row.getByRole('button', { name: /전체 보기/ })
+        if (where.includes('drawer')) await toggle.tap()
+        else await toggle.click()
+        expect(await row.locator('code').textContent(), where).toBe(SUB[user])
+      }
+      const other = user === 'alice' ? SUB.bob : SUB.alice
+      expect(await nav.innerHTML(), `${where}: nobody else's id`).not.toContain(other.slice(0, 8))
+      if (user === 'bob') {
+        expect((await api(u.page, 'GET', '/api/members')).status, 'a member is still refused the list').toBe(403)
+      }
+      if (where.includes('drawer')) await logout.tap()
+      else await logout.click()
+      await expect(u.page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
+      await expect(u.page.getByTestId('self-row'), `${where}: gone after logging out`).toHaveCount(0)
+      expect(await u.page.content()).not.toContain(SUB[user])
+      expect(u.seen, where).toEqual({ faults: [], foreign: [] })
+      await u.context.close()
+    }
   })
 })
