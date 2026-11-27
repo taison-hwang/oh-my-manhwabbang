@@ -22,6 +22,14 @@
 //
 // GET /_fake/events returns every authorization and end-session request in
 // order, so a test can assert which `prompt` the server sent.
+//
+// Display profiles (ruling E-80): -profiles names a JSON file of
+// {"<sub>": {"email", "email_verified", "name", "picture"}}, served by
+// /userinfo for the scopes granted. picture is "ok", "404", "text" or "big"
+// (this fake's /_fake/picture/<kind>) or a URL. -registered-scopes is the
+// client's registration (default openid,offline_access, as uni-auth records
+// books today); a requested scope outside it is dropped, or refused with
+// invalid_scope under -unregistered-scope reject.
 package main
 
 import (
@@ -34,6 +42,10 @@ import (
 	"flag"
 	"fmt"
 	"html/template"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"log"
 	"net"
 	"net/http"
@@ -56,15 +68,24 @@ const (
 type user struct{ Label, Sub string }
 
 type grant struct {
-	sub, nonce, challenge, redirect string
-	expires                         time.Time
+	sub, nonce, challenge, redirect, scope string
+	expires                                time.Time
+}
+
+// profile is one user's userinfo beyond sub.
+type profile struct {
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
 }
 
 // Event is one authorization or end-session request, as /_fake/events reports it.
 type Event struct {
 	Endpoint string `json:"endpoint"`
 	Prompt   string `json:"prompt,omitempty"`
-	// Outcome is "page", "code", "login_required", "access_denied" or "logged_out".
+	// Outcome is "page", "code", "login_required", "access_denied",
+	// "invalid_scope" or "logged_out".
 	Outcome string `json:"outcome"`
 	Sub     string `json:"sub,omitempty"`
 	Hint    bool   `json:"id_token_hint,omitempty"`
@@ -74,6 +95,9 @@ type provider struct {
 	issuer, clientID, audience, redirectURI, postLogoutURI string
 	users                                                  []user
 	key                                                    ed25519.PrivateKey
+	registered                                             []string
+	rejectUnregistered                                     bool
+	profiles                                               map[string]profile
 
 	mu       sync.Mutex
 	codes    map[string]grant
@@ -91,11 +115,31 @@ func main() {
 	redirectURI := flag.String("redirect-uri", "", "the one registered redirect_uri")
 	postLogout := flag.String("post-logout-redirect-uri", "", "the registered post_logout_redirect_uri, if any")
 	users := flag.String("users", "", "label=sub pairs, comma-separated")
+	registered := flag.String("registered-scopes", "openid,offline_access", "the client's registered scopes")
+	unregistered := flag.String("unregistered-scope", "drop", "drop or reject a requested scope outside the registration")
+	profiles := flag.String("profiles", "", "a JSON file of display profiles by sub")
 	flag.Parse()
 
 	p, err := newProvider(*clientID, *audience, *redirectURI, *postLogout, *users)
 	if err != nil {
 		log.Fatal(err)
+	}
+	p.registered = strings.Split(*registered, ",")
+	switch *unregistered {
+	case "drop":
+	case "reject":
+		p.rejectUnregistered = true
+	default:
+		log.Fatalf("-unregistered-scope %q is not drop or reject", *unregistered)
+	}
+	if *profiles != "" {
+		b, err := os.ReadFile(*profiles)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &p.profiles); err != nil {
+			log.Fatalf("-profiles: %v", err)
+		}
 	}
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
@@ -145,6 +189,8 @@ func (p *provider) routes() http.Handler {
 	mux.HandleFunc("POST /authorize", p.approve)
 	mux.HandleFunc("POST /token", p.token)
 	mux.HandleFunc("GET /logout", p.endSession)
+	mux.HandleFunc("GET /userinfo", p.userinfo)
+	mux.HandleFunc("GET /_fake/picture/{kind}", p.picture)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /_fake/events", p.listEvents)
 	return mux
@@ -163,11 +209,12 @@ func (p *provider) discovery(w http.ResponseWriter, _ *http.Request) {
 		"token_endpoint":                        p.issuer + "/token",
 		"jwks_uri":                              p.issuer + "/jwks",
 		"end_session_endpoint":                  p.issuer + "/logout",
+		"userinfo_endpoint":                     p.issuer + "/userinfo",
 		"response_types_supported":              []string{"code"},
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"EdDSA"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{"openid", "offline_access"},
+		"scopes_supported":                      []string{"openid", "offline_access", "profile", "email"},
 	})
 }
 
@@ -188,8 +235,8 @@ func (p *provider) checkAuthRequest(q url.Values) error {
 		return fmt.Errorf("unknown client_id %q", q.Get("client_id"))
 	case q.Get("redirect_uri") != p.redirectURI:
 		return fmt.Errorf("redirect_uri %q is not the registered one", q.Get("redirect_uri"))
-	case q.Get("scope") != "openid":
-		return fmt.Errorf("scope %q: the client requests openid only", q.Get("scope"))
+	case !validScope(q.Get("scope")):
+		return fmt.Errorf("scope %q: the client requests openid, then email or profile", q.Get("scope"))
 	case q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "":
 		return errors.New("PKCE S256 is required")
 	case q.Get("state") == "" || q.Get("nonce") == "":
@@ -201,6 +248,33 @@ func (p *provider) checkAuthRequest(q url.Values) error {
 		return fmt.Errorf("prompt %q is not one the client sends", q.Get("prompt"))
 	}
 	return nil
+}
+
+func validScope(scope string) bool {
+	f := strings.Fields(scope)
+	if len(f) == 0 || f[0] != "openid" {
+		return false
+	}
+	for _, s := range f {
+		if !slices.Contains([]string{"openid", "email", "profile"}, s) {
+			return false
+		}
+	}
+	return true
+}
+
+// grantScope is uni-auth's requested ∩ registered; ok is false when a scope
+// outside the registration must be refused.
+func (p *provider) grantScope(scope string) (string, bool) {
+	var out []string
+	for _, s := range strings.Fields(scope) {
+		if slices.Contains(p.registered, s) {
+			out = append(out, s)
+		} else if p.rejectUnregistered {
+			return "", false
+		}
+	}
+	return strings.Join(out, " "), true
 }
 
 func (p *provider) sessionSub(r *http.Request) string {
@@ -220,6 +294,11 @@ func (p *provider) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := q.Get("prompt")
+	if _, ok := p.grantScope(q.Get("scope")); !ok {
+		p.record(Event{Endpoint: "authorize", Prompt: prompt, Outcome: "invalid_scope"})
+		p.redirectBack(w, r, q, url.Values{"error": {"invalid_scope"}})
+		return
+	}
 	sub := p.sessionSub(r)
 	switch {
 	case prompt == "login" || (prompt == "" && sub == ""):
@@ -266,10 +345,11 @@ func (p *provider) approve(w http.ResponseWriter, r *http.Request) {
 
 func (p *provider) issueCode(sub string, q url.Values) string {
 	code := randomToken()
+	scope, _ := p.grantScope(q.Get("scope"))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.codes[code] = grant{sub: sub, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"),
-		redirect: q.Get("redirect_uri"), expires: time.Now().Add(codeLifetime)}
+		redirect: q.Get("redirect_uri"), scope: scope, expires: time.Now().Add(codeLifetime)}
 	return code
 }
 
@@ -324,11 +404,11 @@ func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 	id := map[string]any{"iss": p.issuer, "sub": g.sub, "aud": []string{p.clientID}, "exp": exp, "nbf": now,
 		"iat": now, "nonce": g.nonce, "tid": tenant, "sid": "fake-sid-" + randomToken()}
 	at := map[string]any{"iss": p.issuer, "sub": g.sub, "aud": []string{p.audience}, "exp": exp, "nbf": now,
-		"iat": now, "tid": tenant, "client_id": p.clientID, "scp": []string{"openid"}}
+		"iat": now, "tid": tenant, "client_id": p.clientID, "scp": strings.Fields(g.scope)}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id_token": p.sign(id), "access_token": p.sign(at), "token_type": "bearer",
-		"expires_in": int64(tokenTTL / time.Second), "scope": "openid",
+		"expires_in": int64(tokenTTL / time.Second), "scope": g.scope,
 	})
 }
 
@@ -398,6 +478,69 @@ func (p *provider) endSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = fmt.Fprint(w, `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>fake uni-auth</title></head>`+
 		`<body><h1>fake uni-auth</h1><p>uni-auth에서 로그아웃했습니다.</p></body></html>`)
+}
+
+// userinfo answers for a valid access token of this provider with the
+// fields its granted scope covers, as uni-auth does.
+func (p *provider) userinfo(w http.ResponseWriter, r *http.Request) {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	parts := strings.Split(tok, ".")
+	if !ok || len(parts) != 3 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	raw, err2 := base64.RawURLEncoding.DecodeString(parts[1])
+	var c struct {
+		Sub string   `json:"sub"`
+		Aud []string `json:"aud"`
+		Exp int64    `json:"exp"`
+		Scp []string `json:"scp"`
+	}
+	if err != nil || err2 != nil || !ed25519.Verify(p.key.Public().(ed25519.PublicKey), []byte(parts[0]+"."+parts[1]), sig) ||
+		json.Unmarshal(raw, &c) != nil || !slices.Contains(c.Aud, p.audience) || time.Now().Unix() > c.Exp {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+	out := map[string]any{"sub": c.Sub}
+	prof := p.profiles[c.Sub]
+	if slices.Contains(c.Scp, "email") && prof.Email != "" {
+		out["email"], out["email_verified"] = prof.Email, prof.EmailVerified
+	}
+	if slices.Contains(c.Scp, "profile") {
+		if prof.Name != "" {
+			out["name"] = prof.Name
+		}
+		switch prof.Picture {
+		case "":
+		case "ok", "404", "text", "big":
+			out["picture"] = p.issuer + "/_fake/picture/" + prof.Picture
+		default:
+			out["picture"] = prof.Picture
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+// picture serves a 64×64 PNG ("ok"), a 404, a body that is not an image
+// ("text") or one over the server's size limit ("big").
+func (p *provider) picture(w http.ResponseWriter, r *http.Request) {
+	switch r.PathValue("kind") {
+	case "ok":
+		img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+		draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 200, G: 90, B: 40, A: 255}), image.Point{}, draw.Src)
+		w.Header().Set("Content-Type", "image/png")
+		_ = png.Encode(w, img)
+	case "text":
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = fmt.Fprint(w, "<html>this is not a picture</html>")
+	case "big":
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(make([]byte, 2<<20))
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func (p *provider) listEvents(w http.ResponseWriter, _ *http.Request) {
