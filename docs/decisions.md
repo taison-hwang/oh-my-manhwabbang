@@ -4546,7 +4546,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
 - 호환: E-69 이전 서버는 `/2` 내보내기 파일을 거절한다. 되돌려 설치할 때 주의한다.
 - 남은 일: `make test-int-full` 미실행, 옛 작업 트리 정리와 푸시는 사용자 승인 대기(HANDOFF 맨 앞).
 
-## E-74 [일부 E-79로 개정: 허용 목록 원천·관리자·user.db v5] — **계정은 uni-auth에 맡긴다. `auth.mode: oidc`는 허용 목록에 든 소수 사용자가 각자 진행률을 갖게 하고, 컬렉션 전체에 닿는 쓰기는 관리자만 재인증 뒤에 한다** (사용자 결정 "계정 시스템은 이 기계에서 돌고 있는 uni-auth를 쓴다" 2026-11-08 23:2x, 추천안 Q1~Q12와 프로젝트 경계 변경 승인 2026-11-09 01:4x, Q9 보정 "운영 주소를 Cloudflare 터널로 공개" 2026-11-09 01:5x, 운영 주소 변경 "https://books.betterax.net" 2026-11-09 17:3x(작업 계획 시작 계약 3), 모두 Commander t1h 경유 · worker-2 초안 — 인증·HTTP 계약·user.db 스키마가 바뀐다, 개정 A-20) — BINDING
+## E-74 [일부 E-79로 개정: 허용 목록 원천·관리자·user.db v5] [일부 E-80으로 개정: scope·표시용 프로필] — **계정은 uni-auth에 맡긴다. `auth.mode: oidc`는 허용 목록에 든 소수 사용자가 각자 진행률을 갖게 하고, 컬렉션 전체에 닿는 쓰기는 관리자만 재인증 뒤에 한다** (사용자 결정 "계정 시스템은 이 기계에서 돌고 있는 uni-auth를 쓴다" 2026-11-08 23:2x, 추천안 Q1~Q12와 프로젝트 경계 변경 승인 2026-11-09 01:4x, Q9 보정 "운영 주소를 Cloudflare 터널로 공개" 2026-11-09 01:5x, 운영 주소 변경 "https://books.betterax.net" 2026-11-09 17:3x(작업 계획 시작 계약 3), 모두 Commander t1h 경유 · worker-2 초안 — 인증·HTTP 계약·user.db 스키마가 바뀐다, 개정 A-20) — BINDING
 
 ### 1. 문제
 
@@ -4558,7 +4558,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
 
 ### 2. 판정
 
-1. **사용자 결정.** [Q2·Q4는 E-79로 개정] 계정은 uni-auth를 쓴다(2026-11-08). 초안 e절 Q1~Q12의 추천안과 프로젝트 경계 변경을 승인한다(2026-11-09). 승인안: Q1 비밀번호 모드와 배타 선택, Q2 설정 허용 목록, Q3 짧은 TTL과 `prompt=none` 재인가, Q4 관리자는 설정 목록만, Q5 관리자 쓰기 전 재인증, Q6 별도 파일 `auth.db`의 서버 측 세션, Q7 `sub` 축약 표시와 `scope=openid`, Q8 표지·시리즈 방향은 공유하고 누구나 고치며 스캔 로그·설정 경로는 관리자만, Q9 LAN 전용 https(아래 보정으로 바뀜), Q10 uni-auth 클라이언트 등록은 별도 작업(2026-11-09 등록됨, §2.19), Q11 계정 삭제는 허용 목록에서 빼서 처리, Q12 역복사 명령을 둔다.
+1. **사용자 결정.** [Q2·Q4는 E-79로 개정] [Q7의 `scope=openid`는 E-80으로 개정: 설정으로 `email`·`profile`을 더할 수 있다] 계정은 uni-auth를 쓴다(2026-11-08). 초안 e절 Q1~Q12의 추천안과 프로젝트 경계 변경을 승인한다(2026-11-09). 승인안: Q1 비밀번호 모드와 배타 선택, Q2 설정 허용 목록, Q3 짧은 TTL과 `prompt=none` 재인가, Q4 관리자는 설정 목록만, Q5 관리자 쓰기 전 재인증, Q6 별도 파일 `auth.db`의 서버 측 세션, Q7 `sub` 축약 표시와 `scope=openid`, Q8 표지·시리즈 방향은 공유하고 누구나 고치며 스캔 로그·설정 경로는 관리자만, Q9 LAN 전용 https(아래 보정으로 바뀜), Q10 uni-auth 클라이언트 등록은 별도 작업(2026-11-09 등록됨, §2.19), Q11 계정 삭제는 허용 목록에서 빼서 처리, Q12 역복사 명령을 둔다.
    **Q9 보정(2026-11-09 01:5x).** 운영 주소는 `https://books.betterax.net`이고 Cloudflare 터널로 인터넷에 공개한다(01:5x에 승인한 주소는 `library` 하위 도메인이었고, 2026-11-09 17:3x 사용자 요청으로 `books`로 바꿨다. 바뀐 것은 주소뿐이다). LAN 전용 가안을 공개 터널로 바꾸는 명시적 승인이다. 나머지 승인안은 그대로다(§2.18). **3차 로드맵의 다른 기능(E-70~E-73, E-75~E-77 초안)은 이 승인에 들지 않는다.**
 2. **모드는 셋이고 설정으로 하나를 고른다.** `auth` 블록이 없으면 인증 없음(지금과 같다). `auth.mode: "password"`(생략하면 `password`)는 지금의 단일 비밀번호다. `auth.mode: "oidc"`는 uni-auth 로그인이다. 두 방식을 함께 켜지 않는다. 로그인 경로가 둘이 되고, 비밀번호 사용자에게 줄 `sub`가 없기 때문이다. uni-auth 장애 때의 비상 경로는 운영자가 `mode: password`로 바꿔 재시작하는 것이다. **단, 공개 터널은 oidc 모드 서버에만 잇는다.** password 모드나 인증 없음으로 바꾸려면 먼저 터널을 끊고 LAN에서만 쓴다(§2.18 공개 금지 조건). password 모드에는 같은 출처 검사가 없고, 터널 뒤에서는 비밀번호 시도 제한이 전체 버킷 하나가 되며, `Secure`도 빠지기 때문이다.
 3. **zip-viewer 서버가 BFF가 된다.** 인가 코드와 PKCE(S256)로 로그인하고, 토큰은 서버만 본다. 브라우저에는 세션 ID 쿠키만 간다. uni-auth 연동 클라이언트는 `client_secret`이 없는 public 클라이언트다.
@@ -4568,7 +4568,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
    - `shelf_sid` 속성: `Path={base_path}/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`(30일, 아래 만료 행 보관 기간). oidc 모드는 https가 전제이므로 `Secure`를 늘 붙인다(루프백 http 예외에서도 붙인다. 브라우저는 `localhost`·`127.0.0.1`을 안전한 출처로 본다).
    - 허용 여부와 관리자 여부는 쿠키에도 세션 행에도 싣지 않는다. **매 요청 현재 설정으로 판정한다.** [E-79로 개정: 현재 설정과 회원 표로 판정, 재계산 원칙은 유지]
    - `auth.db`는 user.db와 다른 파일이다. user.db는 잃으면 안 되는 사용자 데이터이고(NFR-DAT-004), 세션은 지워도 모두 로그아웃될 뿐이다. 두 파일에 걸친 트랜잭션은 두지 않는다.
-5. **로그인 시작** `GET {base_path}/api/auth/oidc/start?return=<경로>[&reauth=1]`.
+5. **로그인 시작** `GET {base_path}/api/auth/oidc/start?return=<경로>[&reauth=1]`. [E-80으로 개정: `scope`는 `auth.oidc.scopes`의 값이고 기본은 `openid`]
    - 무작위 `state`·`nonce`·`code_verifier`와 사전 인증 ID를 만든다. 사전 인증 ID는 쿠키 `shelf_login`으로 준다: `HttpOnly; Secure; SameSite=Lax; Max-Age=600`, `Path`는 `__Host-` 이름이면 `/`, 아니면 `{base_path}/api/auth/oidc/`.
    - 서버 메모리에 사전 인증 항목 `{state, 사전 인증 ID의 해시, code_verifier, nonce, return, reauth, prompt 폴백 플래그, 만료}`를 둔다. 기본 상한: 항목 10분 만료와 주기 정리, 전체 1 000개, 클라이언트 IP별 분당 20회(비밀번호 로그인 버킷과 별도). 상한에 닿으면 `429 rate_limited` + `Retry-After`다. 재기동하면 진행 중이던 로그인만 실패한다.
    - 클라이언트 IP는 `RemoteAddr`다. `server.trusted_proxy_headers`는 **끈 채로 둔다.** 이 키는 출처를 가리지 않고 `X-Forwarded-*`를 믿으므로, 공개된 서버에서 켜면 아무나 IP를 꾸며 IP별 제한을 피한다.
@@ -4577,7 +4577,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
    - `return`은 `{base_path}/`로 시작하는 경로만 받는다. `//`·`/\`·스킴·제어 문자가 있거나, 비어 있거나, `{base_path}/api/`로 시작하면 `{base_path}/`로 바꾼다. 값은 사전 인증 항목에 묶어 서버에 둔다.
    - `reauth=1`은 유효한(만료 전, 로그아웃 표시 없는) 세션이 있을 때만 받는다. 없으면 `401 unauthorized`다. 받으면 사전 인증 항목에 그 세션의 `id_hash`를 묶고, `prompt=login`만 붙인다(`prompt=none`보다 우선).
    - 디스커버리의 `authorization_endpoint`로 302한다. 파라미터는 `response_type=code`, `client_id`, `redirect_uri`(설정값 문자열 그대로), `scope=openid`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256`이다. `reauth=1`이면 `prompt=login`, 만료된 세션 행에서 온 재인가면 `prompt=none`을 붙인다(§2.7). 첫 진입에는 `prompt=none`을 붙이지 않는다.
-6. **콜백** `GET {base_path}/api/auth/oidc/callback?code&state`. 순서대로 검사하고, 하나라도 실패하면 세션을 만들지 않는다.
+6. **콜백** `GET {base_path}/api/auth/oidc/callback?code&state`. [E-80으로 개정: 프로필 수집을 켜면 허용된 `sub`의 세션을 만든 뒤 userinfo를 한 번 부른다. 이메일·이름·사진 주소도 로그에 남기지 않는다] 순서대로 검사하고, 하나라도 실패하면 세션을 만들지 않는다.
    1. `state`와 `shelf_login` 쿠키가 같은 사전 인증 항목을 가리켜야 한다. 다른 브라우저가 시작한 로그인을 이 브라우저에서 끝내는 login CSRF를 막는다. 맞지 않으면 아무 상태도 바꾸지 않는다. 그때 이 브라우저에 유효한 세션이 있으면 `{base_path}/`로 302하고(이미 끝난 로그인의 재시도·프리페치), 없으면 처음부터 다시 시작하는 화면을 보인다.
    2. 그다음에 `error` 파라미터를 처리한다(§2.7의 폴백, §2.9의 재인증 실패). 묶음이 확인된 항목에만 적용하므로 위조한 `?error=`는 흐름을 바꾸지 못한다.
    3. 항목을 1회용으로 표시한다. 같은 항목으로 다시 온 콜백은 1의 "맞지 않음"과 같이 처리한다.
@@ -4630,7 +4630,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
       **운영 주의:** uni-auth는 등록된 `post_logout_redirect_uris`와 문자열이 완전히 같은 값만 받는다. 2026-11-09 등록에서는 이 값이 게이트웨이 레코드에는 있지만 Hydra에 투영되지 않아(uni-auth 쪽 결함 추정) 값을 넣으면 end-session이 거절될 수 있다. 값을 넣기 전에 uni-auth에서 투영을 확인하고, 거절되면 빈 값으로 되돌린다.
     - 두 버튼은 디스커버리에 `end_session_endpoint`가 있으면 늘 보인다. 상태를 바꾸는 GET은 두지 않는다.
     - back-channel logout은 없다(uni-auth P1). 다른 서비스에서 로그아웃해도 이 서버의 세션은 TTL까지 남는다.
-13. **데이터 분리 — user.db v4.** [E-79로 개정: v5로 올려 `members`·`member_audit`를 더한다] 스키마 `'3'` → `'4'` 단계는 기존 규칙대로 `CREATE TABLE/INDEX IF NOT EXISTS`만 한다. 기존 테이블은 고치지 않는다.
+13. **데이터 분리 — user.db v4.** [E-79로 개정: v5로 올려 `members`·`member_audit`를 더한다] [E-80으로 개정: "이름·이메일은 저장하지 않는다"는 user.db에 한정된다. 표시용 프로필은 auth.db `user_profiles`에 둔다] 스키마 `'3'` → `'4'` 단계는 기존 규칙대로 `CREATE TABLE/INDEX IF NOT EXISTS`만 한다. 기존 테이블은 고치지 않는다.
     - 사용자별(새 테이블): `user_progress(user_sub, book_id, …progress의 열…, PRIMARY KEY(user_sub, book_id))`와 이어보기 인덱스, `user_book_prefs(user_sub, book_id, …)`, `user_settings(user_sub, …settings의 열…)`, `user_view_state(user_sub, …view_state의 열…)`(옛 테이블의 열을 그대로 따르고 `user_sub`만 앞에 더한다. `updated_at`도 그대로 있다), `users(user_sub PRIMARY KEY, first_seen_at, last_login_at)`. 이름·이메일은 저장하지 않는다.
     - 공유(그대로): `series_seen`, `book_covers`, `series_prefs`, `pending_relocations`.
     - **공유 권 표지의 방향(oidc 모드).** 사용자 지정 없는 권 표지의 절반 규칙(E-69 §2.2(b))은 유효 방향을 쓰는데, oidc 모드에서 `book_prefs`·`settings`는 사용자별이다. 공유 표지가 요청자마다 달라지지 않도록 oidc 모드의 권 표지와 그 캐시 키·`cover_cv`·선생성은 `series_prefs.reading_dir` → 설정 파일 `reader.reading_direction` 순서만 본다. 사용자별 책 방향과 사용자별 기본값은 표지에 쓰지 않는다(뷰어의 읽기 방향에는 그대로 쓴다). 선생성과 `GET /api/books/{bid}/cover`가 같은 규칙을 쓴다.
@@ -4667,7 +4667,7 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
     - **운영 배치 잠정 기준**(Commander 지시, 2026-11-09): oidc 모드 인스턴스 **하나**만 둔다. `server.listen: "127.0.0.1"`로 루프백에만 바인드해 터널 커넥터만 닿게 한다. LAN용 무인증 인스턴스는 두지 않는다. 같은 데이터 디렉터리·컬렉션을 무인증으로 내주는 두 번째 서버는 이 판정의 접근 제한을 통째로 우회한다.
     - **공개 금지 조건.** 다음 중 하나라도 참이면 터널을 잇지 않는다(이미 이어져 있으면 끊는다): oidc 모드 서버가 `0.0.0.0`이나 LAN 주소에 바인드되어 있다 · 같은 미디어·데이터를 내주는 무인증 또는 password 모드 인스턴스가 있다 · `server.trusted_proxy_headers`가 켜져 있다. 공개 전 점검(U-E)은 이 셋을 실제 프로세스·설정에서 확인한다(`ss -ltnp`의 바인드 주소, 실행 중인 `shelf` 프로세스와 설정 파일).
     - **설정 검사는 경고만 한다.** `mode: oidc`인데 `server.listen`이 루프백(`127.0.0.0/8`, `::1`, `localhost`)이 아니면 기동 때 `warn` 로그를 한 줄 남긴다. `mode: oidc`인데 `trusted_proxy_headers: true`이면 같은 방식으로 경고한다(이것은 공개 금지 조건이므로 점검에서 걸린다). 기동 실패로 막지는 않는다. LAN 리버스 프록시 뒤에 두는 배치(프록시가 다른 기계에 있는 경우)를 막지 않기 위해서다. 다른 인스턴스의 존재는 서버가 알 수 없으므로 점검 절차로만 확인한다.
-19. **설정**(arch §3.2 `auth:` 블록).
+19. **설정**(arch §3.2 `auth:` 블록). [E-80으로 개정: `scopes`·`picture_hosts` 키를 더하고, 운영에서 `email`·`profile`을 켜려면 uni-auth 등록 scope에 먼저 더한다]
 
     ```yaml
     auth:
@@ -4952,3 +4952,54 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
 - 문서: 이 항목과 `docs/service-plan/member-management.md`, `docs/service-plan/index.md` 색인 한 줄만 추가했다. intent·prd·arch·E-74 본문은 그대로다.
 - 코드: 없다.
 - 승인 뒤 한 일: E-79를 BINDING으로 바꾸고 intent.md(§4)·prd NFR-SEC-002·arch-backend 개정 A-21을 고쳤다(M-C2 첫 커밋).
+
+## E-80 — **`auth.mode: oidc`에서 운영자가 설정으로 켰을 때만 로그인한 사용자의 이메일·이름·사진을 uni-auth userinfo에서 받아 표시용으로 저장하고, 본인과 관리자에게 같은 출처 API로 내준다. 권한 판정·진행률은 계속 `sub`만 쓴다. E-74 Q7·§2.5·§2.6·§2.13·§2.19를 개정한다** (사용자 승인 2026-11-27 12:38, Commander 경유: D1 예, D2 b, D3 다 · `docs/status/decisions.tsv` 같은 날 행 · worker-2 초안·구현(MB-3) — HTTP 계약에 필드·끝점 추가, auth.db 새 표, user.db 무변경) — BINDING
+
+### 1. 문제
+
+- 회원 관리 화면에는 `sub`만 보여서 누가 누구인지 운영자가 알 수 없다. 기본 UI에도 로그인한 사람의 이름·아바타가 없다.
+- E-74는 `scope=openid`만 요청하고(Q7·§2.5) 이름·이메일을 저장하지 않는다(§2.13). 표시용 값을 받으려면 이 조항을 바꿔야 한다.
+- userinfo와 사진은 서버가 바깥에서 받는 새 입력이다. 사진 주소를 따라가는 다운로드는 SSRF 표면이다.
+
+### 2. 판정
+
+1. **사용자 결정.** D1 예: `openid email profile`을 요청하고 userinfo로 받은 값을 표시용으로 저장한다. 이를 위한 E-74 개정, books DB 백업·스키마 변경, uni-auth books 클라이언트 등록 scope 추가를 승인한다. D2 b: 실제 로그인 제공자 이름은 uni-auth가 새 claim으로 줄 때 표시한다(uni-auth 쪽 작업, 계약 미정). D3 다: 사진은 서버가 신뢰하는 호스트에서 제한된 다운로드로 받아 다시 인코딩해 같은 출처로 내준다. CSP에 외부 출처를 더하지 않는다. 승인하지 않은 것: uni-auth 관리 API, 이메일 검색으로 회원 추가. 조건: 권한 판정과 진행률은 `sub` 그대로, 기존 로그인 호환, 개인정보를 로그에 남기지 않음, 임의 계정 생성·인증 완화 없음.
+2. **켜는 방법.** `auth.oidc.scopes`(기본 `[openid]`)에 `email`이나 `profile`을 더하면 켜진다. 허용 값은 `openid`(필수)·`email`·`profile`뿐이고 다른 값·중복은 기동 오류다. 키가 없으면 인가 요청·콜백·외부 요청·응답 본문·DB 쓰기가 이 결정 전과 같다(`user_profiles` 표도 만들지 않는다).
+3. **userinfo.** 콜백에서 토큰 검증과 허용 판정이 끝나고 세션을 만든 뒤 discovery의 `userinfo_endpoint`를 access token으로 한 번 부른다. 끝점이 issuer와 같은 출처가 아니면 부르지 않는다(issuer가 https이므로 운영에서는 https만, 시험용 http 루프백 issuer는 E-74 §2.19의 조건 그대로). 5초, 본문 64 KiB 상한. 응답의 `sub`가 id_token의 `sub`와 다르면 전부 버린다. `email`·`email_verified`·`name`·`picture`만 읽고 제어·서식 문자를 지우고 길이 상한(이메일 254 B, 이름 256 B, 주소 2048 B)을 넘으면 그 값을 버린다. 재인증(`prompt=login`)과 만료 세션의 재인가(`prompt=none`) 콜백에서도 매번 갱신한다.
+4. **실패.** userinfo가 실패(연결·시간 초과·비 200·형식 오류·`sub` 불일치)하면 로그인은 그대로 성공하고 저장된 값을 유지한다. 성공했는데 없는 필드는 없음으로 덮어쓴다. 허용되지 않은 `sub`(not_allowed)는 userinfo를 부르지 않고 저장하지 않는다.
+5. **표시용 캐시이고 판정에 쓰지 않는다.** 허용·관리자 판정, 세션, 진행률 연결은 `sub`만 쓴다. 이메일이 같은 다른 `sub`는 다른 사람이고, 이메일이 바뀐 같은 `sub`는 같은 사람이다.
+6. **사진.** `auth.oidc.picture_hosts`(기본 빈 목록 = 다운로드 없음)에 든 호스트와 정확히 같은(소문자 ASCII, 부분·접미 일치 아님) `https`·포트 443·2048 B 이하·자격 증명 없는 주소만 받는다. 리다이렉트는 같은 규칙을 통과하는 주소로 최대 3번이다. 연결하는 순간의 IP가 루프백·사설·링크 로컬(메타데이터 169.254.169.254 포함)·CGNAT·문서용·멀티캐스트 대역이면 거부한다(이름 해석 뒤 연결 시점에 검사해 DNS 재바인딩을 막는다). 쿠키·인증 헤더·Referer를 보내지 않고, 전체 10초·본문 1 MiB 상한이다. 받은 바이트는 매직 바이트로 JPEG·PNG·WebP만 받고, 디코드 전에 머리 정보로 한 변 4096 px·전체 2048² px 이하를 확인한 뒤 디코드해 256 px 이하 JPEG로 다시 인코딩한 것만 `<cache_dir>/avatars/`에 둔다. 파일 이름은 `sub`의 해시이고 `sub` 원문이 아니다. 다운로드는 콜백 응답을 기다리게 하지 않고 동시 2개, 서버 종료 때 기다린다. 주소가 같고 파일이 있으면 다시 받지 않고, 주소가 바뀌거나 없어지면 지우고 새로 받는다. 실패해도 로그인은 성공하고 기본 아바타가 된다. 완화용 설정 키는 없다. 실바이너리 시험을 위해 issuer가 http 루프백일 때(E-74 §2.19가 허용하는 조건) issuer와 같은 출처의 주소에만 https·443·IP 대역 규칙을 풀고, https issuer에서는 이 경로에 닿지 않는다.
+7. **저장 위치와 되돌리기.** auth.db(지워도 모두 로그아웃될 뿐인 파일, E-74 §2.4)의 새 표 `user_profiles`(`user_sub` 키: 이메일, 검증 여부, 이름, 사진 원격 주소, 로그인 제공자, 갱신 시각)에 둔다. user.db 스키마는 그대로 `'5'`, auth.db `schema_version`도 그대로다. 옛 바이너리는 모르는 표를 무시하므로 되돌리기는 바이너리만 바꾸면 된다. 진행률 내보내기·가져오기에 들어가지 않는다. 회원을 제거해도 프로필 행은 `user_*` 행과 같이 남긴다(E-74 §2.16·E-79).
+8. **노출.** `GET /api/auth/status`의 `user`에 본인의 `email`·`name`·`avatar_url`·`login_provider`, `GET /api/members`의 각 회원에 `email`·`email_verified`·`name`·`avatar_url`·`login_provider`·`profile_updated_at`(프로필 행이 없으면 필드 없음), 아바타 끝점 `GET /api/auth/avatar`(세션)·`GET /api/members/{sub}/avatar`(관리자)를 더한다. 원격 사진 주소는 어떤 응답에도 나가지 않는다. 세션 없이 서버가 그리는 화면에는 프로필을 넣지 않는다. 계약은 arch §7.12 E-80 문단.
+9. **로그인 제공자.** 열은 두지만 지금은 항상 비어 있고 읽는 코드도 없다. uni-auth가 claim 계약을 정하면 별도 작업으로 채운다.
+10. **개인정보.** 이메일·이름·사진 주소는 서버 로그, `member_audit`, 진행률 내보내기, 오류 응답 본문에 나가지 않는다. 실패 로그는 사유와 `sub`까지만 쓴다.
+11. **운영 반영 순서.** (1) books 상태 디렉터리(auth.db·user.db) 백업 (2) uni-auth books 클라이언트 등록 scope에 `email`·`profile` 추가(uni-auth 쪽, 별도 승인된 선행 작업) (3) 사진 호스트 값을 정해 `picture_hosts`에 적음 (4) `scopes`를 켜고 재시작. 등록 전에 켜면 uni-auth가 scope를 조용히 빼면 프로필 없이 로그인되고, `invalid_scope`로 거부하면 로그인이 실패 화면으로 끝난다(우회·재시도 없음). 그래서 (2)가 먼저다. 되돌리기는 `scopes` 키를 지우고 재시작하면 수집이 멈추고, 바이너리를 옛것으로 바꿔도 세션·진행률은 그대로 읽힌다.
+
+### 3. E-74에서 바뀌는 문단
+
+E-74 본문의 해당 문단에는 "E-80으로 개정" 표시를 더했다.
+
+| E-74 | 내용 | 바뀌는 점 |
+| --- | --- | --- |
+| 제목 | — | 표시 추가 |
+| §2.1 Q7 | `sub` 축약 표시와 `scope=openid` | scope는 설정이고 기본이 `openid`. `sub` 표시는 프로필이 없을 때 그대로 |
+| §2.5 | 인가 요청 `scope=openid` | `auth.oidc.scopes` 값 |
+| §2.6 | 콜백 순서, 로그에 남기지 않는 값 | 세션 생성 뒤 userinfo 한 번(§2.3). 이메일·이름·사진 주소도 로그에 남기지 않는다 |
+| §2.13 | user.db에 이름·이메일을 저장하지 않는다 | user.db는 그대로. 표시용 프로필은 auth.db `user_profiles` |
+| §2.19 | 등록 scope는 `openid`·`offline_access`, 요청은 `openid`만 | `scopes`·`picture_hosts` 키 추가, `email`·`profile`은 등록에 먼저 더한 뒤 켠다 |
+
+### 4. 기각한 대안
+
+- **id_token claim만 쓰기.** uni-auth id_token에는 이메일·이름이 없다(조사 `~/.claude/herdr/handoff/zip-viewer/research/mb-1-member-identity.md`). userinfo가 필요하다.
+- **user.db에 저장(스키마 6).** 되돌리면 옛 바이너리가 v6 파일을 열지 않는다(E-74 §2.13). 표시용 캐시에 그 비용을 쓸 이유가 없다.
+- **CSP에 사진 출처 허용.** 사용자가 D3 다를 골랐다. 방문자 브라우저가 외부 주소를 부르고 주소가 응답에 나간다.
+- **완화용 설정 키(사설 IP 허용 등).** 운영 설정 실수 한 줄이 SSRF가 된다. 시험은 기존 루프백 issuer 조건에 묶는다.
+
+### 5. 검증
+
+- 구현·실행 근거는 MB-3 기록 `docs/progress/*--mb-3-member-profile.md`에 있다.
+
+### 6. 바뀐 것
+
+- 코드: `internal/config`(키 둘), `internal/auth/oidc`(userinfo·저장·사진), `internal/httpapi`(필드·끝점), `tools/fakeoidc`·`oidctest`(scope·userinfo·사진), `web/src/api/types.ts`(`AuthUser` 선택 필드 넷, 계약 검사용).
+- 문서: 이 항목, E-74 개정 표시, arch §3.2 설정·§7.12 E-80 문단·§7.13 표.

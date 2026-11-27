@@ -853,6 +853,10 @@ export interface AuthStatus {
 export interface AuthUser {
   sub: string
   is_admin: boolean
+  email?: string
+  name?: string
+  avatar_url?: string
+  login_provider?: string
 }
 
 /** One row of `GET /api/members` (ruling E-79). */

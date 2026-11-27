@@ -443,6 +443,11 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
     allowed_subs: []         # uni-auth `sub`s allowed in. Empty = nobody.
     admin_subs: []           # must be a subset of allowed_subs
     legacy_owner_sub: ""     # optional. Inherits the single-user data once (E-74 §2.14)
+    scopes: ["openid"]       # ruling E-80. openid (required) plus email and/or profile; anything else
+                             #   or a duplicate is a startup error. email/profile turn on the display profile:
+                             #   one userinfo call per login, stored in auth.db user_profiles.
+    picture_hosts: []        # ruling E-80 §2.6. Exact lower-case host names the profile picture may be
+                             #   downloaded from (https, port 443, public IPs only). Empty = no download.
                              # Startup fails (exit 2) on any rule of E-74 §2.19.
 
 log:
@@ -3072,13 +3077,17 @@ POST /api/auth/oidc/end-session                      -> 302 to uni-auth end_sess
 interface AuthUser {            // AMENDMENT A-20 (ruling E-74): AuthStatus.user
   sub: string;                  // uni-auth's opaque user id; shown shortened, never parsed
   is_admin: boolean;            // in auth.oidc.admin_subs, decided on this request
+  email?: string;               // ruling E-80: display profile, only with collection on (see below)
+  name?: string;
+  avatar_url?: string;          // same-origin path, only when a re-encoded picture is stored
+  login_provider?: string;      // always absent until uni-auth defines the claim (E-80 §2.9)
 }
 ```
 * `GET /api/auth/status` gains `mode: "none" | "password" | "oidc"`, `end_session_available: boolean` (oidc mode
   and the discovery document has `end_session_endpoint`) and, in oidc mode with a session,
   `user: AuthUser` (above). The two existing fields keep their meaning. The TypeScript type in
   `web/src/api/types.ts` changes in the implementing commit (E-74 §2.20).
-* Login is the authorization code flow with PKCE (S256) and `scope=openid`; the server is the BFF and keeps the
+* Login is the authorization code flow with PKCE (S256) and `scope=openid` (`auth.oidc.scopes`, ruling E-80); the server is the BFF and keeps the
   tokens. `state` is bound to the starting browser by the `shelf_login` cookie. Token checks, the `prompt=none`
   re-authorization, the 15-minute re-authentication for admin writes, the allow list and the admin list are
   E-74 §2.5–§2.9; the authorization table is E-74 §2.10.
@@ -3133,6 +3142,33 @@ interface MembersResponse {
 * Members and the audit trail (`member_audit`, append-only) live in user.db schema `'5'` and are not part of progress
   export or import.
 
+**Ruling E-80 — display profile (email, name, picture).** `auth.mode: oidc` with `auth.oidc.scopes` containing `email`
+or `profile` only. With the key absent (`[openid]`) no field below appears, both avatar routes answer
+`404 not_found` to a session, and nothing about A-20/A-21 changes. Normative text is E-80 §2.
+
+```
+GET /api/auth/avatar          -> 200 image/jpeg | 401 (no session) | 404 (no stored picture)
+GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (effective admin)
+```
+* `AuthStatus.user` gains `email?`, `name?`, `avatar_url?`, `login_provider?` (interface above), for the session's
+  own `sub` only. `avatar_url` is `{base_path}/api/auth/avatar`.
+* Each `GET /api/members` entry gains the fields below when that `sub` has a stored profile, config-named members
+  included; a `sub` with no profile row (never logged in since collection was turned on) has none of them, so the
+  screen can tell "unknown" apart from "empty". The `MemberEntry` interface in `web/src/api/types.ts` is extended by
+  the screen's commit (MB-4); until then these keys are on the wire only.
+
+  | field | type | when present |
+  |---|---|---|
+  | `email` | string | the provider gave one in the last successful userinfo answer |
+  | `email_verified` | boolean | every profile row (`false` when no email) |
+  | `name` | string | the provider gave one |
+  | `avatar_url` | string | a re-encoded picture is stored; `{base_path}/api/members/{sub}/avatar` |
+  | `login_provider` | string | never, until uni-auth defines the claim |
+  | `profile_updated_at` | number (unix seconds) | every profile row |
+* Avatar responses are the server's own 256 px JPEG re-encoding, never the downloaded bytes, with
+  `Content-Type: image/jpeg`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-cache`. The remote
+  picture URL is in no response. Server-rendered pages (login, 403, logged out) carry no profile.
+
 ### 7.13 Endpoint summary against prd 6.3
 
 | prd 6.3 | This spec | Status |
@@ -3152,6 +3188,7 @@ interface MembersResponse {
 | — | `/api/health`, `/api/continue`, `/api/books/{bid}/prefs`, `DELETE progress`, `/api/scan/cancel`, `/api/scan/log`, `/api/cache/*`, `/api/progress/*`, `/api/auth/*`, `POST /api/series/{sid}/rescan` | **added** — each required by an FR that prd 6.3's overview table did not enumerate |
 | — | `GET`/`PUT`/`DELETE /api/books/{bid}/cover`, `PUT /api/series/{sid}/prefs` | **added by amendment A-19** (ruling E-69) — the 권 표지 and the series reading direction, by the user's instruction of 2026-10-29; prd §9 has no such feature |
 | — | `GET`/`POST /api/members`, `PATCH`/`DELETE /api/members/{sub}` | **added by amendment A-21** (ruling E-79) — oidc-mode member management, approved 2026-11-12 |
+| — | `GET /api/auth/avatar`, `GET /api/members/{sub}/avatar` | **added by ruling E-80** — display profile pictures, approved 2026-11-27; only with `auth.oidc.scopes` collecting a profile |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
 
 ---
