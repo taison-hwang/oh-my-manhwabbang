@@ -905,6 +905,12 @@ Left → right:
    `<select class="input">` `width:auto; min-width:132px; cursor:pointer; font-size:13px`.
    Options: `이름` / `수정일` / `최근 읽은 순` / `용량` / `권 수` (`name|mtime|read|size|vols`).
 6. **View toggle** — `.seg` with two `.seg-opt` radios: `그리드` / `리스트`. Checked option is an accent field.
+7. **Account** (**MB-6**, user 2026-11-28) — in an authenticated mode only, the last child of the same right-hand
+   box as 5 and 6, so it ends the bar at its right edge on whatever line that box lands on. 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
+   The notifications icon of SG-1 (docs/service-plan/signup-approval.md) is not built yet; it goes just before
+   the account when it is. In oidc mode: picture, the self label (§8.7), logout; in password mode the logout alone;
+   in no-auth mode nothing (the pixel baselines are no-auth scenes and do not move). The sidebar, the drawer and
+   the rail carry no account and no logout. Details and the narrow-width rules are §8.7.
 
 > **Amended by E-46 — item 3 is real again, and it is one box.**
 >
@@ -1600,13 +1606,28 @@ display:flex; flex-wrap:wrap; align-items:center; gap:12px`. Left → right:
    below the prototype's own rejected 3.76 (E-32 §4) and far below AA for 11px text; filled it is **4.55**.
 6. Three `.seg` groups, each `color:var(--color-bg); border-color:var(--color-neutral-700)`, with each
    `.seg-opt + .seg-opt` overriding `border-left-color: var(--color-neutral-700)`, and each carrying
-   `flex:none; white-space:nowrap`:
+   `flex:none; white-space:nowrap`;
+7. **Account** (**MB-6**) — the same account area as the library's top bar (§4.2 item 7, §8.7), in a box with
+   `margin-left:auto`, so it is the bar's right end on whatever row it lands. It replaces the logout that sat
+   after `라이브러리`; the viewer has one account area and one logout, and no second header. While a logout waits
+   for the page write the bar stays up (the chrome hold of L-2), so 저장 중… and 저장 없이 로그아웃 stay on screen
+   and pressable past the auto-hide, at 400 px too. Space and Enter on the focused logout are the button's, never
+   a page turn.
+
+| Group | Options |
 
 | Group | Options |
 |---|---|
 | Display mode | `단면` / `양면` / `세로` |
 | Reading direction | `L→R` / `R→L` |
 | Fit | `너비` / `높이` / `화면` / `원본` — **four again** (**E-44**, which re-amended prd FR-VWR-005 after **E-27** had cut it to three; 화면 is third, icon lucide `Maximize` — §6.2) |
+
+Item 7, the **account** (**MB-6**, user 2026-11-28): the same account area as the library's top bar (§4.2 item 7,
+§8.7) in a box with `margin-left:auto`, so it ends the bar on whatever row it lands. It replaces the logout that
+sat after `라이브러리`: the viewer has one account area and one logout, and no second header. While a logout waits
+for the page write the bar stays up (the chrome hold of L-2), so 저장 중… and 저장 없이 로그아웃 stay on screen and
+pressable past the auto-hide, at 400 px too. Space and Enter on the focused logout are the button's, never a page
+turn. Password mode shows the logout alone here too; no-auth mode nothing.
 
 **The bar wraps; it does not collapse into a sheet** (**E-28**). All three groups stay inline at every
 width and the bar is allowed to become two or three rows tall. Measured **in the product**, at the four
@@ -2166,8 +2187,9 @@ Header: `.dialog-title` `flex:1` `설정` + `.btn.btn-secondary` `font-size:12px
 
 ### 8.7 Who is signed in, and the member list (`auth.mode: oidc` only — E-74, E-79, E-80)
 
-Password and no-auth servers draw **none** of this: no self row, no 계정 section, no 회원 section, and the
-pixel baselines (all no-auth scenes) do not move. In oidc mode the screen reads only §7.12's fields; nothing is
+Password and no-auth servers draw **none** of this: no picture or name in the header, no 계정 section, no 회원
+section, and the pixel baselines (all no-auth scenes) do not move. (Password mode does have the logout at the
+header's right, §4.2 item 7.) In oidc mode the screen reads only §7.12's fields; nothing is
 guessed from the issuer, an email domain or the `sub`.
 
 **The picture (`components/ds/Avatar`).** One round box, 24 px (`h-6 w-6`), for every case:
@@ -2182,20 +2204,38 @@ Only a same-origin path (`/…`, not `//…`) is ever loaded; the server re-enco
 its own origin, so no request leaves the origin and `img-src` is not widened. Beside a visible name the picture is
 decorative (`aria-hidden`); standing alone it is `role="img"` with the name as its label.
 
-**The display name** is `name` → `email` → nothing (the short id the row already shows). Names and emails are
-React text, never markup: `<img onerror>` as a name reads as those characters.
+**The display name** is `name` → `email` → nothing. Names and emails are React text, never markup: `<img onerror>`
+as a name reads as those characters. A member row (below) with no display name shows its short id; **the
+session's own account never does** (user 2026-11-28, MB-6) — it shows the **self label**:
 
-**Self row** — above the logout in the 1440 px sidebar, the 400 px drawer and the 900 px rail
-(`ShellLogout`), for admins and members alike, from `/api/auth/status`'s own `user` only:
+| `status.user` | Self label | Hint (accessible description of the header area; a line in 설정 › 계정) |
+|---|---|---|
+| has `name` | the name | — |
+| no `name`, has `email` | the email | — |
+| neither, `status.profiles_collected: true` | `계정 정보 확인 필요` | `다시 로그인하면 이름·이메일이 표시됩니다.` |
+| neither, no `profiles_collected` (collection off) | `로그인됨` | — |
 
-- sidebar and drawer: picture, display name (one line, `truncate`, never wider than the footer, never pushing
-  the logout down or sideways, including L-2's 저장 중… · notice · 저장 없이 로그아웃), then the short id that
-  opens the whole id (E-79 MB-2). No display name → picture and short id, exactly as before E-80;
-- rail: the picture alone, labelled `{display name} · 사용자 ID {sub}` (or `사용자 ID {sub}` with no display name);
-- a member's session asks for no member list and no one else's picture; the row is keyed by `sub`, so after a
+`profiles_collected` is the session's status saying the server collects profiles (E-80, arch §7.12); it is what
+tells "on, but nothing for this session yet" (a login under the scopes before, or a provider that gave nothing)
+from "off". The `sub` stays the key of permissions and progress; it is only not shown.
+
+**The account area** (`HeaderAccount`, `features/auth/LogoutButton.tsx`) — at the right end of the library's top
+bar (§4.2 item 7) and of the viewer's (§6.6 item 7), for admins and members alike, from `/api/auth/status`'s own
+`user` only: picture (24 px box) → self label → logout, one row. `role="group"` named `계정 {self label}`, so the
+label is read wherever it is not drawn.
+
+- **≥ 768 px:** the label is drawn on one line, `truncate` (`max-width` 9rem, 14rem from 1024 px), with the label
+  as its `title`; it never pushes the logout or the bar's other controls. The logout reads `로그아웃` with its icon.
+- **< 768 px:** the label is **visually hidden** (`sr-only`) and read through the area's name; the picture and the
+  logout always show. The idle logout is its icon alone, named `로그아웃`; 저장 중… and 저장 없이 로그아웃 always show
+  their words.
+- L-2's notice under 저장 없이 로그아웃 is laid **over the content below the bar** (absolute, right-aligned under the
+  button), so it moves nothing in the bar.
+- 900 px (icon rail) uses the ≥ 768 rules. Nothing of the account is in the sidebar, the rail or the drawer.
+- a member's session asks for no member list and no one else's picture; the area is keyed by `sub`, so after a
   logout and another sign-in nothing of the account before is drawn. Server-rendered pages (sign-in, 403,
   logged out) carry no profile.
-- **one session per tab, enforced at the root.** Whatever a tab draws from its session — the self row, 설정 ›
+- **one session per tab, enforced at the root.** Whatever a tab draws from its session — the account area, 설정 ›
   계정, 회원, the admin-only controls, and that account's reading (이어보기, 읽는 중/완독 counts, progress marks,
   the palette's recents) — is dropped in one place: on a signal that the session may have changed or ended, the
   root (`router.tsx` `SessionGate`) stops drawing the app, closes its dialogs and drawer, and clears the whole
@@ -2219,13 +2259,18 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
   - Out of scope: a logout in another browser or device, a server-side expiry or member removal — such a tab
     follows the 401 handling on its next API request.
 
-설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
-break opportunity stays inside the 400 px dialog. When `GET /api/auth/status` names a `login_provider`, a line
+설정 › **계정** shows the same picture, then the self label, wrapped (`break-all`) — an address with no break
+opportunity stays inside the 400 px dialog; with both a name and an email, the email on a line of its own; with the
+`계정 정보 확인 필요` label, its hint as a line. The user ID is **not shown** until asked for: a closed **사용자 ID
+보기** button (`aria-expanded="false"`) opens the whole id with **사용자 ID 복사** — for a member who has to give an
+admin their id (MB-6). Before it is pressed neither the id nor its start is in the text, a title or the
+accessibility tree. When `GET /api/auth/status` names a `login_provider`, a line
 `로그인 제공자 {login_provider}` follows. With none, the line reads `로그인 제공자 확인 불가` if `status.user` carries any
-profile field (`email`, `name` or `avatar_url`), and there is no line if it carries none — status has no collection
-flag, and a server that collects nothing sends none of those fields, so its 계정 stays as before E-80. The one case
-this leaves: on a collecting server, a member whose profile has no email, name or picture sees no provider line in
-계정, while their row in 설정 › **회원** (which has `profiles_collected`) reads `로그인 제공자 확인 불가`.
+profile field (`email`, `name` or `avatar_url`), and there is no line if it carries none — a server that collects
+nothing sends none of those fields, so its 계정 stays as before E-80. This rule is MB-5's and MB-6 left it as it was,
+though status now has `profiles_collected`. The one case it leaves: on a collecting server, a member whose profile
+has no email, name or picture sees no provider line in 계정 (they see `계정 정보 확인 필요` and its hint), while their
+row in 설정 › **회원** reads `로그인 제공자 확인 불가`.
 
 **Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
 before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`

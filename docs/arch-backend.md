@@ -3183,6 +3183,11 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
 ```
 * `AuthStatus.user` gains `email?`, `name?`, `avatar_url?`, `login_provider?` (interface above), for the session's
   own `sub` only. `avatar_url` is `{base_path}/api/auth/avatar`.
+* `AuthStatus` gains `profiles_collected?: true` (MB-6, user 2026-11-28; E-80 §2.12): present only on a response
+  with a session (`user` present) while collection is on, the same meaning as `MembersResponse.profiles_collected`;
+  absent without a session and while collection is off, so a server that collects nothing sends the status body
+  byte for byte as before. The self label uses it to tell "on, but nothing for this session" from "off". Server
+  pages never carry it.
 * Each `GET /api/members` entry gains the fields below when that `sub` has a stored profile, config-named members
   included; a `sub` with no profile row (never logged in since collection was turned on) has none of them, so the
   screen can tell "unknown" apart from "empty". `MembersResponse.profiles_collected` is `true` while collection is on
