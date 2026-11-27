@@ -2220,7 +2220,9 @@ React text, never markup: `<img onerror>` as a name reads as those characters.
     follows the 401 handling on its next API request.
 
 설정 › **계정** shows the same picture and display name before the short id, wrapped (`break-all`) — an address with no
-break opportunity stays inside the 400 px dialog.
+break opportunity stays inside the 400 px dialog. When `GET /api/auth/status` names a `login_provider`, a line
+`로그인 제공자 {login_provider}` follows; with none there is no provider line, since status does not say whether
+collection is on and `확인 불가` there would show on servers that collect nothing.
 
 **Member rows** (설정 › **회원**, admins) with `GET /api/members`'s `profiles_collected` **absent** look exactly as
 before E-80: picture (default), short id with 전체 보기 · 복사, note, role · origin. With `profiles_collected: true`
@@ -2230,8 +2232,9 @@ each row adds:
    short id carry the row as before;
 2. a line under it — `email` (whole, `break-all`), followed by ` (확인되지 않은 주소)` when `email_verified` is not
    `true`; a profile with no email reads `이메일 없음`; then `로그인 제공자 {login_provider}`, or
-   `로그인 제공자 확인 불가` when the server gives none (no "next sign-in" wording: a sign-in does not fill it until
-   uni-auth defines the claim);
+   `로그인 제공자 확인 불가` when the server gives none (no "next sign-in" wording: the last sign-in's userinfo named
+   no provider, and a later one may not either — E-80 §2.9). The value is uni-auth's identifier as given (`google`,
+   `kakao`, `password`, …), rendered as text; no table turns it into a display name;
 3. a member with **no profile** (no `profile_updated_at` — not signed in since collection began) reads
    `이메일·이름 확인 불가 — 이 회원이 다음에 로그인하면 채워집니다` instead of the email, so "not known yet" and
    "no email" never look alike.
