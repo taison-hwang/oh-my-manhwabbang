@@ -50,6 +50,7 @@ const SUB_CAROL = process.env.SHELF_E2E_OIDC_CAROL ?? ''
 const SUB_DAVE = process.env.SHELF_E2E_OIDC_DAVE ?? ''
 const LONG_NAME = process.env.SHELF_E2E_OIDC_LONG_NAME ?? ''
 const LONG_EMAIL = process.env.SHELF_E2E_OIDC_LONG_EMAIL ?? ''
+const ERIN_EMAIL = process.env.SHELF_E2E_OIDC_ERIN_EMAIL ?? ''
 const MARKUP_NAME = '<img src=x onerror=alert(1)>'
 const PROFILE_KEYS = ['email', 'email_verified', 'name', 'avatar_url', 'login_provider', 'profile_updated_at']
 
@@ -119,7 +120,7 @@ function declareSignInPage(page: Page): void {
 }
 
 /** The sign-in page of the fake: press the user's button. */
-async function chooseUser(page: Page, user: User | 'dave'): Promise<void> {
+async function chooseUser(page: Page, user: User | 'dave' | 'erin'): Promise<void> {
   await expect(page.getByRole('heading', { name: 'fake uni-auth' })).toBeVisible()
   await page.getByRole('button', { name: `${user}로 로그인` }).click()
 }
@@ -128,7 +129,7 @@ async function chooseUser(page: Page, user: User | 'dave'): Promise<void> {
  * Opens `path` without a session, which shows the server's sign-in page, and
  * signs in as `user`. Returns where the browser ended up.
  */
-async function signIn(page: Page, user: User, path = '/'): Promise<URL> {
+async function signIn(page: Page, user: User | 'erin', path = '/'): Promise<URL> {
   declareSignInPage(page)
   await page.goto(path)
   await expect(page.getByText('계속하려면 로그인하세요.')).toBeVisible()
@@ -1448,6 +1449,120 @@ test.describe('E-74 oidc mode', () => {
       await h.context.close()
     })
   }
+
+  test('(x8) @profile an address with no break opportunity stays inside the drawer and 설정 › 계정 at 400px', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ baseURL: BASE, ...TOUCH })
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, 'erin')
+    await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
+    const drawer = page.getByRole('dialog', { name: '라이브러리 탐색' })
+    await expect(drawer.getByTestId('self-name')).toHaveText(ERIN_EMAIL)
+    await layoutHolds(page, drawer, '400px drawer')
+    await page.keyboard.press('Escape')
+    await openSettings(page)
+    const dialog = page.getByRole('dialog', { name: '설정' })
+    const account = dialog.getByTestId('account-panel')
+    await expect(account).toContainText(ERIN_EMAIL)
+    const fit = await dialog.evaluate((d) => {
+      const panel = d.querySelector('[data-testid="account-panel"]')
+      const box = panel?.getBoundingClientRect()
+      const widest = Math.max(...[...(panel?.querySelectorAll('*') ?? [])].map((el) => el.getBoundingClientRect().right))
+      const scroller = [d, ...d.querySelectorAll('*')].find((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+      return { inside: box !== undefined && widest <= box.right + 1, sideways: scroller === undefined ? null : `${scroller.tagName}.${scroller.getAttribute('class') ?? ''}` }
+    })
+    expect(fit, 'the whole address wraps inside the account area; nothing in the dialog scrolls sideways').toEqual({ inside: true, sideways: null })
+    expect(seen).toEqual({ faults: [], foreign: [] })
+    await context.close()
+  })
+
+  /** Records every state of the self row, with the tab's visibility when it was drawn. */
+  const RECORD_SELF_ROW = (): void => {
+    const w = window as unknown as { selfLog: string[]; restored: boolean }
+    w.selfLog = []
+    w.restored = false
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) {
+        w.restored = true
+        const row = document.querySelector('[data-testid="self-row"]')
+        w.selfLog.push(`restored:${row?.textContent ?? ''}|${String(row?.querySelectorAll('img').length ?? 0)}`)
+      }
+    })
+    new MutationObserver(() => {
+      const row = document.querySelector('[data-testid="self-row"]')
+      if (row !== null) w.selfLog.push(`${document.visibilityState}:${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+  }
+
+  test('(x9) @profile a second tab brought back after a logout and another sign-in shows nothing of the account before', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ baseURL: BASE })
+    await context.addInitScript(RECORD_SELF_ROW)
+    const first = await context.newPage()
+    const seenFirst = guard(first)
+    await signIn(first, 'alice')
+    const second = await context.newPage()
+    const seenSecond = guard(second)
+    await second.goto('/')
+    const row2 = second.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-row')
+    await expect(row2.getByTestId('self-name')).toHaveText('관리자 앨리스')
+    await expect.poll(() => pictureState(row2.locator('[data-avatar]'))).toBe('picture')
+    const drawnBefore = await second.evaluate(() => (window as unknown as { selfLog: string[] }).selfLog.length)
+
+    await first.bringToFront()
+    await expect.poll(() => second.evaluate(() => document.visibilityState), 'the second tab is put away').toBe('hidden')
+    await first.locator('nav[aria-label="라이브러리 탐색"]').getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(first.getByText(LOGGED_OUT)).toBeVisible()
+    await context.clearCookies()
+    await first.getByRole('link', { name: '다시 로그인' }).click()
+    await chooseUser(first, 'bob')
+    await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+
+    await second.bringToFront()
+    await expect(row2.getByTestId('self-name')).toHaveText(LONG_NAME)
+    const after = await second.evaluate((n) => (window as unknown as { selfLog: string[] }).selfLog.slice(n), drawnBefore)
+    expect(after.length, 'the observer saw the row change').toBeGreaterThan(0)
+    for (const f of after) expect(f, 'nothing of alice once the tab was put away').not.toContain('관리자 앨리스')
+    expect(after.filter((f) => f.startsWith('visible:') && f.endsWith('|1')), 'bob has no picture: none drawn').toEqual([])
+    expect(seenFirst).toEqual({ faults: [], foreign: [] })
+    expect(seenSecond).toEqual({ faults: [], foreign: [] })
+    await context.close()
+  })
+
+  test('(x10) @profile Back from the logged-out page restores no name or picture (back/forward cache on)', async ({
+    playwright,
+  }) => {
+    // Playwright turns the back/forward cache off for every launch; Chrome keeps it on.
+    const browser = await playwright.chromium.launch({ channel: 'chrome', ignoreDefaultArgs: ['--disable-back-forward-cache'] })
+    const context = await browser.newContext({ baseURL: BASE })
+    await context.addInitScript(RECORD_SELF_ROW)
+    const page = await context.newPage()
+    const seen = guard(page)
+    await signIn(page, 'alice')
+    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    await expect.poll(() => pictureState(nav.getByTestId('self-row').locator('[data-avatar]'))).toBe('picture')
+    await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByText(LOGGED_OUT)).toBeVisible()
+    await page.goBack()
+    await page.waitForTimeout(1_500)
+    const state = await page.evaluate(() => {
+      const w = window as unknown as { selfLog?: string[]; restored?: boolean }
+      return { restored: w.restored ?? false, log: w.selfLog ?? [] }
+    })
+    expect(state.restored, 'Chrome restored the page from its back/forward cache, the case under test').toBe(true)
+    const fromRestore = state.log.slice(state.log.findIndex((f) => f.startsWith('restored:')))
+    for (const f of fromRestore) {
+      expect(f, 'no name and no picture after the restore').not.toContain('관리자 앨리스')
+      expect(f.endsWith('|0'), `no picture after the restore: ${f}`).toBe(true)
+    }
+    await expect(page.getByText('관리자 앨리스')).toHaveCount(0)
+    expect(seen.faults).toEqual([])
+    expect(seen.foreign).toEqual([])
+    await browser.close()
+  })
 
   /** The self row and the logout stay inside the navigation, one above the other. */
   async function layoutHolds(page: Page, nav: ReturnType<Page['locator']>, where: string): Promise<void> {

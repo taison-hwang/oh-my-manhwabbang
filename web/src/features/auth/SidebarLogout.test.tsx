@@ -373,6 +373,85 @@ describe('SidebarLogout', () => {
       expect(screen.queryByTestId('self-name')).toBeNull()
     })
 
+    describe('a tab put away and brought back (verify MB-4 #1)', () => {
+      const setVisibility = (state: DocumentVisibilityState): void => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'))
+        })
+      }
+      afterEach(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+        vi.restoreAllMocks()
+      })
+
+      // Whoever renders last owns the query's fetcher, so the server is stubbed at fetch.
+      const mountWith = (next: () => Promise<unknown>) => {
+        vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+          next().then((body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })),
+        )
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        const alice = { sub: SUB, is_admin: true, name: '앨리스', avatar_url: '/api/auth/avatar' }
+        client.setQueryData(queryKeys.auth.status, { ...authStatus, authenticated: true, mode: 'oidc', user: alice })
+        render(
+          <QueryClientProvider client={client}>
+            <ShellLogout rail={false} />
+          </QueryClientProvider>,
+        )
+      }
+
+      it('withdraws the profile as the tab is hidden, and shows whoever the server now names', async () => {
+        const BOB = '01b0b000-0000-7000-8000-00000000000b'
+        let answer: (v: unknown) => void = () => undefined
+        mountWith(() => new Promise((resolve) => (answer = resolve)))
+        expect(screen.getByTestId('self-name')).toHaveTextContent('앨리스')
+        setVisibility('hidden')
+        const row = screen.getByTestId('self-row')
+        expect(row).not.toHaveTextContent('앨리스')
+        expect(row).not.toHaveTextContent('01a173a5')
+        expect(row.querySelector('img')).toBeNull()
+        setVisibility('visible')
+        expect(screen.getByTestId('self-row'), 'still withdrawn until the answer comes').not.toHaveTextContent('앨리스')
+        await act(async () => {
+          answer({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: BOB, is_admin: false, name: '밥' } })
+          await Promise.resolve()
+        })
+        expect(await screen.findByTestId('self-name')).toHaveTextContent('밥')
+        expect(screen.getByTestId('self-row')).not.toHaveTextContent('앨리스')
+      })
+
+      it('an answer that lands after the tab was put away again does not bring the profile back', async () => {
+        let answer: (v: unknown) => void = () => undefined
+        mountWith(() => new Promise((resolve) => (answer = resolve)))
+        setVisibility('hidden')
+        setVisibility('visible')
+        setVisibility('hidden')
+        await act(async () => {
+          answer({ ...authStatus, authenticated: true, mode: 'oidc', user: { sub: SUB, is_admin: true, name: '앨리스' } })
+          await new Promise((r) => setTimeout(r, 0))
+        })
+        expect(screen.queryByTestId('self-name')).toBeNull()
+      })
+
+      it('stays withdrawn when the re-read fails', async () => {
+        mountWith(() => Promise.reject(new Error('offline')))
+        setVisibility('hidden')
+        setVisibility('visible')
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0))
+        })
+        expect(screen.queryByTestId('self-name')).toBeNull()
+      })
+
+      it('withdraws on pagehide, before the back/forward cache stores the page', () => {
+        mountWith(() => new Promise(() => undefined))
+        act(() => {
+          window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(screen.queryByTestId('self-name')).toBeNull()
+      })
+    })
+
     it('is absent without a signed-in user', () => {
       signedIn(false, undefined)
       expect(screen.queryByTestId('self-row')).toBeNull()

@@ -1,6 +1,9 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { useQueryClient } from '@tanstack/react-query'
 
-import { useCachedAuthStatus } from '../../api/queries'
+import { getAuthStatus } from '../../api/client'
+import { queryKeys, useCachedAuthStatus } from '../../api/queries'
 import { authEndSessionUrl, authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
@@ -78,12 +81,61 @@ export function SubId({ sub, copy = false }: { sub: string; copy?: boolean }) {
 }
 
 /**
+ * Whether the signed-in user this tab holds is known to be current. A tab put
+ * away (another tab, the back/forward cache) can come back after a logout or
+ * another account's sign-in elsewhere, holding the old answer; so the profile
+ * is withdrawn as the tab is hidden — flushed, so a cached page is stored
+ * without it — and shown again only once /api/auth/status has been re-read.
+ */
+export function useSelfConfirmed(): boolean {
+  const client = useQueryClient()
+  const [confirmed, setConfirmed] = useState(true)
+  useEffect(() => {
+    let round = 0
+    const withdraw = (): void => {
+      round += 1
+      flushSync(() => {
+        setConfirmed(false)
+      })
+    }
+    const recheck = (): void => {
+      const mine = ++round
+      client
+        .fetchQuery({ queryKey: queryKeys.auth.status, queryFn: ({ signal }) => getAuthStatus({ signal }), staleTime: 0 })
+        .then(
+          () => {
+            if (mine === round) setConfirmed(true)
+          },
+          () => undefined,
+        )
+    }
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') withdraw()
+      else recheck()
+    }
+    const onPageShow = (event: PageTransitionEvent): void => {
+      if (event.persisted) recheck()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', withdraw)
+    window.addEventListener('pageshow', onPageShow)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', withdraw)
+      window.removeEventListener('pageshow', onPageShow)
+    }
+  }, [client])
+  return confirmed
+}
+
+/**
  * 계정 — who is signed in and the two logouts of E-74 §2.12. Both are top-level form
  * POSTs: 모든 서비스에서 로그아웃 answers with a 302 to another origin, which `fetch`
  * cannot follow into a page. Shown in oidc mode only.
  */
 export function AccountPanel() {
   const status = useCachedAuthStatus()
+  const confirmed = useSelfConfirmed()
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   const { user } = status
   const shown = displayName(user)
@@ -92,9 +144,9 @@ export function AccountPanel() {
     <section className="flex flex-col gap-2" data-testid="account-panel">
       <h3 className="h6">계정</h3>
       <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-        <Avatar key={user.sub} sub={user.sub} src={user.avatar_url} />
-        {shown !== null && <span className="text-ink">{shown}</span>}
-        <SubId sub={user.sub} />
+        <Avatar key={user.sub} sub={confirmed ? user.sub : ''} src={confirmed ? user.avatar_url : undefined} />
+        {confirmed && shown !== null && <span className="min-w-0 break-all text-ink">{shown}</span>}
+        {confirmed && <SubId sub={user.sub} />}
         {user.is_admin && <span>관리자</span>}
       </p>
       <div className="flex flex-wrap gap-2">

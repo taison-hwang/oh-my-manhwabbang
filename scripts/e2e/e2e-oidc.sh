@@ -63,6 +63,9 @@ SUB_MALLORY="ma11000-0000-4000-8000-00000000000c"
 # in at uni-auth, has a profile there and is on no list.
 SUB_CAROL="ca201000-0000-4000-8000-00000000000d"
 SUB_DAVE="dave0000-0000-4000-8000-00000000000e"
+# Step 6 only: erin's only display field is a 77-character address with no break opportunity.
+SUB_ERIN="e2110000-0000-4000-8000-00000000000f"
+ERIN_EMAIL="mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm@example.test"
 CLIENT_ID="shelf-e2e"
 
 failures=0
@@ -276,20 +279,22 @@ json.dump({
     "$SUB_ALICE": {"email": "$LONG_EMAIL", "email_verified": True, "name": "관리자 앨리스", "picture": "ok"},
     "$SUB_BOB": {"email": "$LONG_EMAIL", "email_verified": False, "name": "$LONG_NAME", "picture": "404"},
     "$SUB_MALLORY": {"name": "<img src=x onerror=alert(1)>", "picture": "ok"},
+    "$SUB_ERIN": {"email": "$ERIN_EMAIL", "email_verified": True},
     "$SUB_DAVE": {"email": "dave@example.test", "email_verified": True, "name": "데이브 외부인", "picture": "ok"},
 }, open(sys.argv[1], "w"), ensure_ascii=False)
 PY
-  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY,dave=$SUB_DAVE" \
+  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY,dave=$SUB_DAVE,erin=$SUB_ERIN" \
     -registered-scopes openid,offline_access,email,profile -profiles "$STATE/profiles.json"
   ok "fake uni-auth with display profiles at $ISSUER"
   LOG="$STATE/server-profile.log"
   DATA="$STATE/data-profile" CACHE="$STATE/cache-profile"
   mkdir -p "$DATA" "$CACHE"
-  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\", \"$SUB_MALLORY\", \"$SUB_CAROL\""
+  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\", \"$SUB_MALLORY\", \"$SUB_CAROL\", \"$SUB_ERIN\""
   PROFILE_KEYS='    scopes: ["openid", "email", "profile"]
     picture_hosts: ["127.0.0.1"]'
   start_server
   SHELF_E2E_OIDC_CAROL="$SUB_CAROL" SHELF_E2E_OIDC_DAVE="$SUB_DAVE" \
+    SHELF_E2E_OIDC_ERIN_EMAIL="$ERIN_EMAIL" \
     SHELF_E2E_OIDC_LONG_NAME="$LONG_NAME" SHELF_E2E_OIDC_LONG_EMAIL="$LONG_EMAIL" \
     playwright --grep @profile
 fi

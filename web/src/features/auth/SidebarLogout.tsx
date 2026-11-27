@@ -8,7 +8,7 @@ import { authLogoutUrl } from '../../api/urls'
 import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
-import { SubId } from './AccountPanel'
+import { SubId, useSelfConfirmed } from './AccountPanel'
 import { displayName } from './authFlow'
 
 type Phase = 'idle' | 'saving' | 'stalled'
@@ -117,10 +117,20 @@ export function SidebarLogout({
 export function ShellLogout({ rail }: { rail: boolean }) {
   const client = useQueryClient()
   const user = useCachedAuthStatus()?.user
+  const confirmed = useSelfConfirmed()
   return (
     <div className="flex flex-col gap-2">
-      {user !== undefined && <SelfRow key={user.sub} user={user} rail={rail} />}
+      {user !== undefined && (confirmed ? <SelfRow key={user.sub} user={user} rail={rail} /> : <PendingRow rail={rail} />)}
       <SidebarLogout rail={rail} beforeSubmit={() => settleWrites(client)} />
+    </div>
+  )
+}
+
+/** The self row's place while the tab re-reads who is signed in: no one's name, picture or id. */
+function PendingRow({ rail }: { rail: boolean }) {
+  return (
+    <div data-testid="self-row" aria-busy={true} className={rail ? 'flex justify-center' : 'flex min-h-6 items-center gap-2'}>
+      <Avatar sub="" />
     </div>
   )
 }
