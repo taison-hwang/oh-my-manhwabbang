@@ -869,14 +869,17 @@ type signupModel struct {
 func (m *signupModel) decide(by, to, fail string) int {
 	switch {
 	case m.state == "pending":
-		if fail == "auth.db" {
+		if fail == "auth.db decision" {
 			return http.StatusInternalServerError
 		}
 		m.state, m.decider = to, by
 	case m.state != to || m.half:
 		return http.StatusConflict
 	}
-	if fail == "user.db" {
+	// An approval of anyone not named in the configuration tries the
+	// members insert, an existing table member included (it then adds no row).
+	writesMember := m.state == "approved"
+	if fail == "user.db audit" || (fail == "user.db member" && writesMember) {
 		return http.StatusInternalServerError
 	}
 	m.half = true
@@ -902,9 +905,9 @@ func (m *signupModel) remove() int {
 	return http.StatusNoContent
 }
 
-// The transition table the Orchestrator asked for on SGI-2's third check:
-// approve and reject × where a write fails × what comes next × whether the
-// applicant was already a member. Every cell checks the answer of each step
+// SGI-2 r2 criterion B(5): approve and reject × where a write fails (the
+// auth.db decision, the user.db member, the user.db audit row) × what comes
+// next × whether the applicant was already a member. Every cell checks the answer of each step
 // and, after it, the request, the members table, the audit rows carrying the
 // request key (decider and time are the recorded decision's), and the
 // applicant's result notification.
@@ -912,8 +915,8 @@ func TestSignups_transitionTable(t *testing.T) {
 	opposite := map[string]string{"approved": "rejected", "rejected": "approved"}
 	verb := map[string]string{"approved": "approve", "rejected": "reject"}
 	for _, to := range []string{"approved", "rejected"} {
-		for _, fail := range []string{"none", "auth.db", "user.db"} {
-			for _, then := range []string{"manual add", "remove", "other admin retries", "opposite decision", "old request resent"} {
+		for _, fail := range []string{"none", "auth.db decision", "user.db member", "user.db audit"} {
+			for _, then := range []string{"same admin retries", "other admin retries", "opposite decision", "manual add", "remove", "old request resent"} {
 				for _, before := range []bool{false, true} {
 					name := fmt.Sprintf("%s/fail %s/%s/member before %v", to, fail, then, before)
 					t.Run(name, func(t *testing.T) {
@@ -936,14 +939,12 @@ func TestSignups_transitionTable(t *testing.T) {
 							t.Helper()
 							heal := func() {}
 							switch fail {
-							case "auth.db":
+							case "auth.db decision":
 								heal = failWrites(t, authDBPath(e), "signup_requests")
-							case "user.db":
-								table := "members"
-								if dec == "rejected" || m.member {
-									table = "member_audit"
-								}
-								heal = failWrites(t, e.user.Path(), table)
+							case "user.db member":
+								heal = failWrites(t, e.user.Path(), "members")
+							case "user.db audit":
+								heal = failWrites(t, e.user.Path(), "member_audit")
 							}
 							w := br.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/"+verb[dec], "")
 							heal()
@@ -957,6 +958,8 @@ func TestSignups_transitionTable(t *testing.T) {
 							step("manual add", a.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`), m.add())
 						case "remove":
 							step("remove", a.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""), m.remove())
+						case "same admin retries":
+							decide(a, subAdmin, to, "none")
 						case "other admin retries":
 							decide(b, subAdmin2, to, "none")
 						case "opposite decision":
