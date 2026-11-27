@@ -514,6 +514,108 @@ func TestOIDC_expiredSessionAndPromptNone(t *testing.T) {
 	}
 }
 
+// expiredBrowserStart signs a browser in, lets its session expire without a
+// logout and returns the start redirect, which must carry prompt=none.
+func expiredBrowserStart(t *testing.T, e *env, f *oidcFixture) (*browser, string) {
+	t.Helper()
+	b := newBrowser()
+	f.login(e, b, subReader)
+	f.advance(13 * time.Hour)
+	wantReason(t, b.get(e, "/api/series"), http.StatusUnauthorized, CodeUnauthorized, "session_expired")
+	loc := f.start(e, b, "")
+	if got := f.prov.AuthorizeQuery(t, loc).Get("prompt"); got != "none" {
+		t.Fatalf("start after expiry prompt = %q, want none", got)
+	}
+	return b, loc
+}
+
+func wantNoNewSession(t *testing.T, e *env, b *browser, w *httptest.ResponseRecorder) {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "__Host-shelf_sid" && c.Value != "" && c.MaxAge >= 0 {
+			t.Fatalf("callback issued a session cookie: %+v", c)
+		}
+	}
+	wantReason(t, b.get(e, "/api/series"), http.StatusUnauthorized, CodeUnauthorized, "session_expired")
+}
+
+// E-74 §2.7: uni-auth answers a prompt=none request with consent_required once
+// the requested scope grows (openid → openid email profile), so these errors
+// must lead to one interactive request, not to an error page.
+func TestOIDC_promptNoneErrorFallsBackOnceToInteractiveLogin(t *testing.T) {
+	for _, oauthErr := range []string{"consent_required", "interaction_required", "login_required"} {
+		t.Run(oauthErr, func(t *testing.T) {
+			e, f := newOIDCEnv(t)
+			b, loc := expiredBrowserStart(t, e, f)
+
+			w := b.get(e, f.prov.Deny(t, loc, oauthErr))
+			if w.Code != http.StatusFound {
+				t.Fatalf("%s callback = %d, want 302 to a new authorization request", oauthErr, w.Code)
+			}
+			next := w.Header().Get("Location")
+			q := f.prov.AuthorizeQuery(t, next)
+			if q.Has("prompt") {
+				t.Fatalf("fallback request prompt = %q, want no prompt", q.Get("prompt"))
+			}
+			if q.Get("state") == f.prov.AuthorizeQuery(t, loc).Get("state") {
+				t.Fatal("fallback request reuses the spent state")
+			}
+			wantNoNewSession(t, e, b, w)
+
+			t.Run("a second error does not fall back again", func(t *testing.T) {
+				w := b.get(e, f.prov.Deny(t, next, oauthErr))
+				if w.Code != http.StatusBadGateway || w.Header().Get("Location") != "" {
+					t.Fatalf("second %s = %d to %q, want 502 with no redirect", oauthErr, w.Code, w.Header().Get("Location"))
+				}
+				if !strings.Contains(w.Body.String(), "로그인하지 못했습니다.") {
+					t.Fatalf("second %s body is not the login-failed page: %s", oauthErr, w.Body.String())
+				}
+				wantNoNewSession(t, e, b, w)
+			})
+		})
+
+		t.Run(oauthErr+"/the fallback request signs in", func(t *testing.T) {
+			e, f := newOIDCEnv(t)
+			b, loc := expiredBrowserStart(t, e, f)
+			next := b.get(e, f.prov.Deny(t, loc, oauthErr)).Header().Get("Location")
+			w := b.get(e, f.prov.Authorize(t, next, subReader))
+			if w.Code != http.StatusFound || w.Header().Get("Location") != "/" {
+				t.Fatalf("callback of the fallback request = %d to %q, want 302 to /", w.Code, w.Header().Get("Location"))
+			}
+			if st := authStatusOf(t, e, b); st.User == nil || st.User.Sub != subReader {
+				t.Fatalf("after the fallback login status = %+v, want %s", st, subReader)
+			}
+		})
+	}
+}
+
+func TestOIDC_promptNoneDoesNotFallBackOnOtherErrorsOrWithoutPromptNone(t *testing.T) {
+	t.Run("access_denied after prompt=none", func(t *testing.T) {
+		e, f := newOIDCEnv(t)
+		b, loc := expiredBrowserStart(t, e, f)
+		w := b.get(e, f.prov.Deny(t, loc, "access_denied"))
+		if w.Code != http.StatusBadGateway || w.Header().Get("Location") != "" {
+			t.Fatalf("access_denied = %d to %q, want 502 with no redirect", w.Code, w.Header().Get("Location"))
+		}
+		wantNoNewSession(t, e, b, w)
+	})
+	t.Run("consent_required without prompt=none", func(t *testing.T) {
+		e, f := newOIDCEnv(t)
+		b := newBrowser()
+		loc := f.start(e, b, "")
+		if q := f.prov.AuthorizeQuery(t, loc); q.Has("prompt") {
+			t.Fatalf("start without a session prompt = %q, want none", q.Get("prompt"))
+		}
+		w := b.get(e, f.prov.Deny(t, loc, "consent_required"))
+		if w.Code != http.StatusBadGateway || w.Header().Get("Location") != "" {
+			t.Fatalf("consent_required on an interactive request = %d to %q, want 502 with no redirect", w.Code, w.Header().Get("Location"))
+		}
+		if b.cookies["__Host-shelf_sid"] != "" {
+			t.Fatal("a session cookie was issued")
+		}
+	})
+}
+
 func TestOIDC_logout(t *testing.T) {
 	t.Run("local logout", func(t *testing.T) {
 		e, f := newOIDCEnv(t)
