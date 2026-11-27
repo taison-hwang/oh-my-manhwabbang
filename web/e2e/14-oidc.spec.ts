@@ -1731,11 +1731,14 @@ test.describe('E-74 oidc mode', () => {
 
       let release: () => void = () => undefined
       const held = new Promise<void>((resolve) => (release = resolve))
+      const hold: { from?: number } = {}
       await first.route('**/api/auth/logout', async (route) => {
-        if (route.request().method() === 'POST') await held
+        if (route.request().method() === 'POST') {
+          hold.from = Date.now()
+          await held
+        }
         await route.continue()
       })
-      const posted = Date.now()
       if (c.width === 400) {
         await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
         await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
@@ -1753,12 +1756,17 @@ test.describe('E-74 oidc mode', () => {
       await expect(second.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
       await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' }), 'no drawer to open').toHaveCount(0)
       await expect(second.getByRole('dialog', { name: '설정' })).toHaveCount(0)
-      // Held past the old 5 s limit, checking all along: the session is still alice's, and nothing of hers is drawn.
-      while (Date.now() - posted < 8_500) {
+      await expect.poll(() => hold.from, 'the POST reaches the hold').toBeDefined()
+      const heldFrom = hold.from ?? 0
+      // Held from the POST's arrival, checking all along: the session is still alice's, and nothing of hers is drawn.
+      while (Date.now() - heldFrom < 8_500) {
         expect(await shown(second, [...MARKS.alice, SUB.alice])).toEqual({ text: [], pictures: 0 })
         await second.waitForTimeout(500)
       }
       await expect(second.getByText(PENDING_NOTICE), 'still only the notice after 8.5 s').toBeVisible()
+      const heldMs = Date.now() - heldFrom
+      console.log(`X13_HOLD width=${String(c.width)} heldMs=${String(heldMs)}`)
+      expect(heldMs, 'the POST was held at least 8 s').toBeGreaterThanOrEqual(8_000)
       release()
       await expect(first.getByText(LOGGED_OUT)).toBeVisible()
       await expect(second.getByText(SIGNED_OUT_PAGE), 'after the POST lands: the server’s sign-in page').toBeVisible({ timeout: 15_000 })
