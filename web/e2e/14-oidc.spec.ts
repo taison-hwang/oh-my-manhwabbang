@@ -48,11 +48,17 @@ type User = keyof typeof SUB
 // Step 6 of e2e-oidc.sh (display profiles on) only; empty in step 5.
 const SUB_CAROL = process.env.SHELF_E2E_OIDC_CAROL ?? ''
 const SUB_DAVE = process.env.SHELF_E2E_OIDC_DAVE ?? ''
+const SUB_FRANK = process.env.SHELF_E2E_OIDC_FRANK ?? ''
 const LONG_NAME = process.env.SHELF_E2E_OIDC_LONG_NAME ?? ''
 const LONG_EMAIL = process.env.SHELF_E2E_OIDC_LONG_EMAIL ?? ''
 const ERIN_EMAIL = process.env.SHELF_E2E_OIDC_ERIN_EMAIL ?? ''
 const MARKUP_NAME = '<img src=x onerror=alert(1)>'
 const PROFILE_KEYS = ['email', 'email_verified', 'name', 'avatar_url', 'login_provider', 'profile_updated_at']
+
+/** The library's top bar (MB-6): who is signed in and the logout sit at its right end. */
+function libraryHeader(page: Page) {
+  return page.getByRole('banner')
+}
 
 const SID_COOKIE = '__Host-shelf_sid'
 const LOGIN_COOKIE = '__Host-shelf_login'
@@ -120,7 +126,7 @@ function declareSignInPage(page: Page): void {
 }
 
 /** The sign-in page of the fake: press the user's button. */
-async function chooseUser(page: Page, user: User | 'dave' | 'erin'): Promise<void> {
+async function chooseUser(page: Page, user: User | 'dave' | 'erin' | 'frank'): Promise<void> {
   await expect(page.getByRole('heading', { name: 'fake uni-auth' })).toBeVisible()
   await page.getByRole('button', { name: `${user}로 로그인` }).click()
 }
@@ -129,7 +135,7 @@ async function chooseUser(page: Page, user: User | 'dave' | 'erin'): Promise<voi
  * Opens `path` without a session, which shows the server's sign-in page, and
  * signs in as `user`. Returns where the browser ended up.
  */
-async function signIn(page: Page, user: User | 'erin', path = '/'): Promise<URL> {
+async function signIn(page: Page, user: User | 'erin' | 'frank', path = '/'): Promise<URL> {
   declareSignInPage(page)
   await page.goto(path)
   await expect(page.getByText('계속하려면 로그인하세요.')).toBeVisible()
@@ -542,7 +548,7 @@ test.describe('E-74 oidc mode', () => {
   }) => {
     await signIn(page, 'alice')
     const { cloverSid, cloverBook } = await facts(page)
-    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    const nav = libraryHeader(page)
     await expect(nav.getByRole('button', { name: '로그아웃', exact: true }), 'visible in the library, no scrolling').toBeVisible()
 
     await openViewerDirect(page, cloverSid, cloverBook, 1)
@@ -727,8 +733,8 @@ test.describe('E-74 oidc mode', () => {
 
   /**
    * Bob in a fresh context with the page-2 write held: viewer at page 1, one page
-   * turn, 라이브러리 (whose unmount sends the write), and the sidebar logout in
-   * view — in the drawer on a 400px touch screen.
+   * turn, 라이브러리 (whose unmount sends the write), and the logout in view at
+   * the right of the library's top bar (MB-6), on a 400px touch screen too.
    */
   async function heldWriteInLibrary(
     browser: Browser,
@@ -785,8 +791,7 @@ test.describe('E-74 oidc mode', () => {
     }
     await sent
     await expect(viewer(page)).toHaveCount(0)
-    if (touch) await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-    const nav = page.locator('[aria-label="라이브러리 탐색"]')
+    const nav = libraryHeader(page)
     const logout = nav.getByRole('button', { name: '로그아웃', exact: true })
     await expect(logout).toBeVisible()
     const relogin = async (): Promise<number | undefined> => {
@@ -802,12 +807,12 @@ test.describe('E-74 oidc mode', () => {
   const PENDING_NOTICE = '다른 탭에서 로그아웃하는 중입니다'
 
   const SIDEBAR_WAIT = [
-    { name: '1440px sidebar, the write lands', touch: false, outcome: 'land' },
-    { name: '1440px sidebar, the write fails', touch: false, outcome: 'fail' },
-    { name: '400px drawer, the write lands', touch: true, outcome: 'land' },
+    { name: '1440px header, the write lands', touch: false, outcome: 'land' },
+    { name: '1440px header, the write fails', touch: false, outcome: 'fail' },
+    { name: '400px header, the write lands', touch: true, outcome: 'land' },
   ] as const
   for (const c of SIDEBAR_WAIT) {
-    test(`(n) the sidebar logout waits for the page write: ${c.name}`, async ({ browser }) => {
+    test(`(n) the header logout waits for the page write: ${c.name}`, async ({ browser }) => {
       const h = await heldWriteInLibrary(browser, c.touch, c.outcome)
       if (c.touch) await h.logout.tap()
       else await h.logout.click()
@@ -836,10 +841,10 @@ test.describe('E-74 oidc mode', () => {
   }
 
   for (const c of [
-    { name: '1440px sidebar, one click', touch: false },
-    { name: '400px drawer, one tap', touch: true },
+    { name: '1440px header, one click', touch: false },
+    { name: '400px header, one tap', touch: true },
   ] as const) {
-    test(`(o) a held write past the limit from the sidebar: ${c.name}`, async ({ browser }) => {
+    test(`(o) a held write past the limit from the header: ${c.name}`, async ({ browser }) => {
       test.setTimeout(120_000)
       const h = await heldWriteInLibrary(browser, c.touch)
       if (c.touch) await h.logout.tap()
@@ -855,12 +860,12 @@ test.describe('E-74 oidc mode', () => {
         const at = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
         return button !== undefined && at !== null && button.contains(at)
       })
-      await expect(h.nav.getByTestId('self-row'), 'who is signed in stays in view beside the wait').toBeVisible()
+      await expect(h.nav.getByTestId('header-account').locator('[data-avatar]'), 'who is signed in stays in view beside the wait').toBeVisible()
       expect(hit, 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout, 'no logout without the reader choosing').toBe(0)
       expect(await h.page.getByRole('button', { name: '계속 기다리기' }).count()).toBe(0)
-      const dialogs = h.page.locator('[role="dialog"]:not([aria-label="라이브러리 탐색"]), [role="alertdialog"], dialog[open]')
-      expect(await dialogs.count(), 'no dialog besides the drawer itself: the one button carries it').toBe(0)
+      const dialogs = h.page.locator('[role="dialog"], [role="alertdialog"], dialog[open]')
+      expect(await dialogs.count(), 'no dialog: the one button carries it').toBe(0)
       if (c.touch) await leave.tap()
       else await leave.click()
       await expect(h.page.getByText(LOGGED_OUT)).toBeVisible()
@@ -872,25 +877,20 @@ test.describe('E-74 oidc mode', () => {
   }
 
   // The viewer's logout lives in the viewer, so leaving the viewer drops its
-  // wait: no POST follows. The sidebar's does the same when its drawer closes or
-  // the route changes.
+  // wait: no POST follows. The library header's does the same when the route changes.
   for (const c of [
-    { name: 'the drawer closes', touch: true },
-    { name: 'another library route opens', touch: false },
+    { name: 'another library route opens (400px, a tap)', touch: true },
+    { name: 'another library route opens (1440px)', touch: false },
   ] as const) {
-    test(`(p) a sidebar wait is dropped when ${c.name}`, async ({ browser }) => {
+    test(`(p) a header wait is dropped when ${c.name}`, async ({ browser }) => {
       const h = await heldWriteInLibrary(browser, c.touch)
       if (c.touch) await h.logout.tap()
       else await h.logout.click()
       await expect(h.nav.getByRole('button', { name: '저장 중…' })).toBeVisible()
-      if (c.touch) {
-        await h.page.keyboard.press('Escape')
-        await expect(h.nav).toHaveCount(0)
-      } else {
-        await seriesTile(h.page, SERIES.clover).click()
-        await h.page.waitForURL((url) => url.pathname.startsWith('/series/'))
-        await expect(h.nav.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible()
-      }
+      if (c.touch) await seriesTile(h.page, SERIES.clover).tap()
+      else await seriesTile(h.page, SERIES.clover).click()
+      await h.page.waitForURL((url) => url.pathname.startsWith('/series/'))
+      await expect(h.nav.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible()
       h.release()
       await h.page.waitForTimeout(3_000)
       expect(h.posts.logout, 'no logout the reader did not ask for again').toBe(0)
@@ -901,7 +901,7 @@ test.describe('E-74 oidc mode', () => {
 
   // Only a page write holds the logout: the wait is for the session that write
   // needs, and nothing else the reader started is lost by signing out.
-  test('(q) a held rescan does not hold the sidebar logout', async ({ browser }) => {
+  test('(q) a held rescan does not hold the header logout', async ({ browser }) => {
     const base = await otherUser(browser, 'alice')
     const { cloverSid } = await facts(base.page)
     await base.context.close()
@@ -922,7 +922,7 @@ test.describe('E-74 oidc mode', () => {
     })
     await page.evaluate(() => {
       const report = (): void => {
-        for (const b of document.querySelectorAll('nav[aria-label="라이브러리 탐색"] form button')) {
+        for (const b of document.querySelectorAll('header [data-testid="header-account"] form button')) {
           console.log(`logout-label:${b.getAttribute('aria-label') ?? ''}`)
         }
       }
@@ -934,7 +934,7 @@ test.describe('E-74 oidc mode', () => {
       })
       report()
     })
-    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
+    const nav = libraryHeader(page)
     await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
     const outcome = await page
       .getByText(LOGGED_OUT)
@@ -967,9 +967,16 @@ test.describe('E-74 oidc mode', () => {
     await h.context.close()
   })
 
-  test('(m) Space on the focused logout button signs out and does not turn the page', async ({ browser }) => {
-    const bob = await otherUser(browser, 'bob')
-    const page = bob.page
+  for (const [key, width] of [
+    ['Space', 1440],
+    ['Enter', 1440],
+    ['Space', 400],
+    ['Enter', 400],
+  ] as const) {
+  test(`(m) ${key} on the focused logout at the right of the viewer's bar signs out and does not turn the page: ${String(width)}px`, async ({ browser }) => {
+    const bob = { context: await browser.newContext({ baseURL: BASE, viewport: { width, height: 860 } }) }
+    const page = await bob.context.newPage()
+    await signIn(page, 'bob')
     const { cloverSid, cloverBook } = await facts(page)
     const first = waitForProgressWrite(page, cloverBook)
     await openViewerDirect(page, cloverSid, cloverBook, 1)
@@ -993,15 +1000,26 @@ test.describe('E-74 oidc mode', () => {
     for (let i = 0; i < 20 && (await focusedName()) !== '로그아웃'; i += 1) await page.keyboard.press('Tab')
     expect(await focusedName(), 'Tab reaches the logout').toBe('로그아웃')
     await expect(page.locator('[data-role="page-counter"]')).toHaveText(/^2 \//)
-    await page.keyboard.press('Space')
+    const bar = viewerTopBar(page)
+    const right = await page.evaluate(() => {
+      const bar = document.querySelector('[data-role="viewer-top-bar"]')?.getBoundingClientRect()
+      const area = [...document.querySelectorAll('[data-role="viewer-top-bar"] [data-testid="header-account"]')]
+      const r = area[0]?.getBoundingClientRect()
+      return { one: area.length, atRight: bar !== undefined && r !== undefined && bar.right - r.right <= 24 }
+    })
+    expect(right, 'one account area, at the right end of the viewer’s bar').toEqual({ one: 1, atRight: true })
+    expect(await bar.getByRole('button', { name: '로그아웃', exact: true }).count()).toBe(1)
+    expect(await page.getByRole('button', { name: '로그아웃', exact: true }).count(), 'one logout on screen').toBe(1)
+    await page.keyboard.press(key)
     await expect(page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
-    expect(logoutPosts, 'Space is the button’s: one POST').toBe(1)
+    expect(logoutPosts, `${key} is the button’s: one POST`).toBe(1)
     expect(writes.filter((p) => p > 2), 'no page turn, so no write past page 2').toEqual([])
     await page.getByRole('link', { name: '다시 로그인' }).click()
     await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
     expect((await book(page, cloverBook)).progress?.last_page, 'still page 2').toBe(2)
     await bob.context.close()
   })
+  }
 
   /**
    * What MB-2 adds must not trip the page's own guards: no CSP or Trusted Types
@@ -1152,46 +1170,71 @@ test.describe('E-74 oidc mode', () => {
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(SUB.mallory)
     expect(await page.content(), 'only the sub of this callback').not.toContain(SUB.alice)
     expect(await page.content()).not.toContain(SUB.bob)
-    await expect(page.getByTestId('self-row')).toHaveCount(0)
+    await expect(page.getByTestId('header-account')).toHaveCount(0)
   })
 
-  test('(v) the signed-in user sees their own picture and id by the logout: admin and member, sidebar, drawer, rail', async ({
+  test('(v) who is signed in and the one logout sit at the right of the top bar, never in the navigation: 1440, 900, 400 (MB-6)', async ({
     browser,
   }) => {
     for (const [user, opts, where] of [
-      ['alice', DESKTOP, '1440px sidebar'],
-      ['bob', TOUCH, '400px drawer'],
+      ['alice', DESKTOP, '1440px'],
       ['bob', { viewport: { width: 900, height: 860 } }, '900px rail'],
+      ['bob', TOUCH, '400px'],
     ] as const) {
       const u = await signedInContext(browser, user, opts)
-      if (where.includes('drawer')) await u.page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-      const nav = u.page.locator('[aria-label="라이브러리 탐색"]').last()
-      const row = nav.getByTestId('self-row')
-      await expect(row, where).toBeVisible()
-      await expect(row.locator('[data-avatar]')).toHaveCount(1)
-      const logout = nav.getByRole('button', { name: '로그아웃', exact: true })
-      const [rowBox, logoutBox] = [await row.boundingBox(), await logout.boundingBox()]
-      expect((rowBox?.y ?? 0) + (rowBox?.height ?? 0), `${where}: above the logout`).toBeLessThanOrEqual(logoutBox?.y ?? 0)
-      if (where.includes('rail')) {
-        await expect(row.getByRole('img', { name: `사용자 ID ${SUB[user]}` })).toBeVisible()
-        await expect(row.getByRole('button', { name: /전체 보기/ })).toHaveCount(0)
-      } else {
-        await expect(row).toContainText(`${SUB[user].slice(0, 8)}…`)
-        const toggle = row.getByRole('button', { name: /전체 보기/ })
-        if (where.includes('drawer')) await toggle.tap()
-        else await toggle.click()
-        expect(await row.locator('code').textContent(), where).toBe(SUB[user])
+      const header = libraryHeader(u.page)
+      const area = header.getByTestId('header-account')
+      await expect(area, where).toBeVisible()
+      await expect(area.locator('[data-avatar]')).toHaveCount(1)
+      await expect(area.getByTestId('self-name'), `${where}: collection off — 로그인됨, not the id`).toHaveText('로그인됨')
+      const logout = area.getByRole('button', { name: '로그아웃', exact: true })
+      expect(await u.page.getByRole('button', { name: '로그아웃', exact: true }).count(), `${where}: one logout on screen`).toBe(1)
+      await headerHolds(u.page, header, where)
+      await noSubIn(area, SUB[user], where)
+      if (where !== '1440px') {
+        await u.page.getByRole('button', { name: '라이브러리 탐색 열기' }).click()
+        const drawer = u.page.getByRole('dialog', { name: '라이브러리 탐색' })
+        await expect(drawer).toBeVisible()
+        await expect(drawer.getByRole('button', { name: '로그아웃' }), `${where}: none in the drawer`).toHaveCount(0)
+        await expect(drawer.locator('[data-avatar]')).toHaveCount(0)
+        await u.page.keyboard.press('Escape')
       }
-      const other = user === 'alice' ? SUB.bob : SUB.alice
-      expect(await nav.innerHTML(), `${where}: nobody else's id`).not.toContain(other.slice(0, 8))
+      for (const nav of await u.page.locator('nav[aria-label="라이브러리 탐색"]').all()) {
+        await expect(nav.getByRole('button', { name: '로그아웃' }), `${where}: none in the sidebar or rail`).toHaveCount(0)
+        await expect(nav.locator('[data-avatar]')).toHaveCount(0)
+      }
       if (user === 'bob') {
         expect((await api(u.page, 'GET', '/api/members')).status, 'a member is still refused the list').toBe(403)
       }
-      if (where.includes('drawer')) await logout.tap()
+      if (where === '400px') await logout.tap()
       else await logout.click()
       await expect(u.page.getByText('로그아웃했습니다. 다른 서비스에는 계속 로그인되어 있습니다.')).toBeVisible()
-      await expect(u.page.getByTestId('self-row'), `${where}: gone after logging out`).toHaveCount(0)
+      await expect(u.page.getByTestId('header-account'), `${where}: gone after logging out`).toHaveCount(0)
       expect(await u.page.content()).not.toContain(SUB[user])
+      expect(u.seen, where).toEqual({ faults: [], foreign: [] })
+      await u.context.close()
+    }
+  })
+
+  test('(v2) 설정 › 계정 opens without the id, and shows it and its copy only after 사용자 ID 보기 (MB-6)', async ({ browser }) => {
+    for (const [opts, where] of [
+      [DESKTOP, '1440px'],
+      [TOUCH, '400px'],
+    ] as const) {
+      const u = await signedInContext(browser, 'bob', opts)
+      await openSettings(u.page)
+      const account = u.page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel')
+      await expect(account.getByTestId('account-name')).toHaveText('로그인됨')
+      await noSubIn(account, SUB.bob, `${where}, first opened`)
+      const tree = JSON.stringify(await account.ariaSnapshot())
+      expect(tree, `${where}: not in the accessibility tree`).not.toContain(SUB.bob.slice(0, 8))
+      await expect(account.getByRole('button', { name: /복사/ })).toHaveCount(0)
+      const reveal = account.getByRole('button', { name: '사용자 ID 보기' })
+      await expect(reveal).toHaveAttribute('aria-expanded', 'false')
+      if (where === '400px') await reveal.tap()
+      else await reveal.click()
+      expect(await account.locator('code').textContent(), where).toBe(SUB.bob)
+      await expect(account.getByRole('button', { name: '사용자 ID 복사' })).toBeVisible()
       expect(u.seen, where).toEqual({ faults: [], foreign: [] })
       await u.context.close()
     }
@@ -1208,7 +1251,14 @@ test.describe('E-74 oidc mode', () => {
     }
     const status = await apiGet<{ user: Record<string, unknown> }>(a.page, '/api/auth/status')
     expect(Object.keys(status.user).sort()).toEqual(['is_admin', 'sub'])
-    await expect(a.page.getByTestId('self-name')).toHaveCount(0)
+    expect(Object.keys(status).sort(), 'no profiles_collected while collection is off').toEqual([
+      'auth_required',
+      'authenticated',
+      'end_session_available',
+      'mode',
+      'user',
+    ])
+    await expect(libraryHeader(a.page).getByTestId('self-name')).toHaveText('로그인됨')
     await openSettings(a.page)
     const list = a.page.getByRole('dialog', { name: '설정' }).getByRole('list', { name: '회원 목록' })
     await expect(list.getByRole('listitem').first()).toBeVisible()
@@ -1239,8 +1289,8 @@ test.describe('E-74 oidc mode', () => {
     browser,
   }) => {
     for (const [opts, where] of [
-      [DESKTOP, '1440px sidebar'],
-      [TOUCH, '400px drawer'],
+      [DESKTOP, '1440px'],
+      [TOUCH, '400px'],
     ] as const) {
       const context = await browser.newContext({ baseURL: BASE, ...opts })
       const page = await context.newPage()
@@ -1251,13 +1301,14 @@ test.describe('E-74 oidc mode', () => {
         if (path.startsWith('/api/members') || path === '/api/auth/avatar') asked.push(path)
       })
       await signIn(page, 'bob')
-      if (where.includes('drawer')) await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-      const nav = page.locator('[aria-label="라이브러리 탐색"]').last()
-      const row = nav.getByTestId('self-row')
+      const nav = libraryHeader(page)
+      const row = nav.getByTestId('header-account')
       await expect(row.getByTestId('self-name'), where).toHaveText(LONG_NAME)
+      await expect(row, `${where}: a 64-character name is read in the area's name`).toHaveAccessibleName(`계정 ${LONG_NAME}`)
       expect(await pictureState(row.locator('[data-avatar]')), 'uni-auth’s picture was a 404: the default').toBe('default')
       expect(await row.locator('[data-avatar] img').count()).toBe(0)
-      await layoutHolds(page, nav, where)
+      await headerHolds(page, nav, where)
+      await noSubIn(row, SUB.bob, where)
       expect([...asked], `${where}: the screen asked for no member list and no picture`).toEqual([])
       const status = await apiGet<{ user: Record<string, unknown> }>(page, '/api/auth/status')
       expect(status.user, 'the session’s own profile only').toMatchObject({ sub: SUB.bob, name: LONG_NAME, email: LONG_EMAIL })
@@ -1270,16 +1321,18 @@ test.describe('E-74 oidc mode', () => {
     }
   })
 
-  test('(x2) @profile a name made of markup is shown as text, in the rail too', async ({ browser }) => {
+  test('(x2) @profile a name made of markup is shown as text, at 900 and 1440', async ({ browser }) => {
     const u = await signedInContext(browser, 'mallory', { viewport: { width: 900, height: 860 } })
-    const row = u.page.locator('[aria-label="라이브러리 탐색"]').last().getByTestId('self-row')
-    const avatar = row.getByRole('img', { name: `${MARKUP_NAME} · 사용자 ID ${SUB.mallory}` })
-    await expect(avatar).toBeVisible()
+    const row = libraryHeader(u.page).getByTestId('header-account')
+    await expect(row).toHaveAccessibleName(`계정 ${MARKUP_NAME}`)
+    const avatar = row.locator('[data-avatar]')
     await expect.poll(() => pictureState(avatar)).toBe('picture')
     expect(await row.locator('img').count(), 'only the picture itself').toBe(1)
     expect(await row.locator('img').getAttribute('src')).toBe('/api/auth/avatar')
+    await expect(row.getByTestId('self-name')).toHaveText(MARKUP_NAME)
     await u.page.setViewportSize({ width: 1440, height: 900 })
     await expect(row.getByTestId('self-name')).toHaveText(MARKUP_NAME)
+    await noSubIn(row, SUB.mallory, '900→1440')
     expect(u.seen).toEqual({ faults: [], foreign: [] })
     await u.context.close()
   })
@@ -1294,12 +1347,9 @@ test.describe('E-74 oidc mode', () => {
       const a = await signedInContext(browser, 'alice', opts)
       const body = await apiGet<{ profiles_collected?: boolean }>(a.page, '/api/members')
       expect(body.profiles_collected).toBe(true)
-      const nav = a.page.locator('[aria-label="라이브러리 탐색"]').last()
-      if (where === '400px') await a.page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-      const self = nav.getByTestId('self-row')
+      const self = libraryHeader(a.page).getByTestId('header-account')
       await expect(self.getByTestId('self-name')).toHaveText('관리자 앨리스')
       await expect.poll(() => pictureState(self.locator('[data-avatar]'))).toBe('picture')
-      if (where === '400px') await a.page.keyboard.press('Escape')
       await openSettings(a.page)
 
       const alice = memberRow(a.page, SUB.alice)
@@ -1365,7 +1415,7 @@ test.describe('E-74 oidc mode', () => {
     )
     await page.route('**/api/auth/avatar', (r) => r.abort('connectionfailed'))
     await page.reload()
-    const self = page.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-row')
+    const self = libraryHeader(page).getByTestId('header-account')
     await expect(self.getByTestId('self-name')).toHaveText('관리자 앨리스')
     await openSettings(page)
     for (const [why, avatar] of [
@@ -1377,6 +1427,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(avatar.locator('svg'), why).toBeVisible()
       expect(await avatarBox(avatar), why).toEqual({ w: 24, h: 24 })
     }
+    await headerHolds(page, libraryHeader(page), '1440px, picture failed')
     expect(seen.faults).toEqual([])
     expect(seen.foreign).toEqual([])
     await context.close()
@@ -1390,21 +1441,21 @@ test.describe('E-74 oidc mode', () => {
       const w = window as unknown as { selfSeen: string[] }
       w.selfSeen = []
       new MutationObserver(() => {
-        const row = document.querySelector('[data-testid="self-row"]')
+        const row = document.querySelector('[data-testid="header-account"]')
         if (row !== null) w.selfSeen.push(`${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
       }).observe(document, { subtree: true, childList: true, characterData: true })
     })
     const page = await context.newPage()
     const seen = guard(page)
     await signIn(page, 'alice')
-    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
-    await expect.poll(() => pictureState(nav.getByTestId('self-row').locator('[data-avatar]'))).toBe('picture')
+    const nav = libraryHeader(page)
+    await expect.poll(() => pictureState(nav.getByTestId('header-account').locator('[data-avatar]'))).toBe('picture')
     await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(page.getByText(LOGGED_OUT)).toBeVisible()
     for (const text of ['관리자 앨리스', LONG_EMAIL, '/api/auth/avatar']) {
       expect(await page.content(), `the logged-out page: ${text}`).not.toContain(text)
     }
-    await expect(page.getByTestId('self-row')).toHaveCount(0)
+    await expect(page.getByTestId('header-account')).toHaveCount(0)
     // Another person at the same browser: uni-auth's own session goes too, or it signs alice in again.
     await context.clearCookies()
     await page.getByRole('link', { name: '다시 로그인' }).click()
@@ -1437,14 +1488,14 @@ test.describe('E-74 oidc mode', () => {
   })
 
   for (const c of [
-    { name: '1440px sidebar, one click', touch: false },
-    { name: '400px drawer, one tap', touch: true },
+    { name: '1440px header, one click', touch: false },
+    { name: '400px header, one tap', touch: true },
   ] as const) {
     test(`(x7) @profile a 64-character name leaves the held logout where it is: ${c.name}`, async ({ browser }) => {
       test.setTimeout(120_000)
       const h = await heldWriteInLibrary(browser, c.touch)
       await expect(h.nav.getByTestId('self-name')).toHaveText(LONG_NAME)
-      await layoutHolds(h.page, h.nav, `${c.name}, before`)
+      await headerHolds(h.page, h.nav, `${c.name}, before`)
       if (c.touch) await h.logout.tap()
       else await h.logout.click()
       const saving = h.nav.getByRole('button', { name: '저장 중…' })
@@ -1453,7 +1504,7 @@ test.describe('E-74 oidc mode', () => {
       const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
       await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
       await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
-      await layoutHolds(h.page, h.nav, `${c.name}, stalled`)
+      await headerHolds(h.page, h.nav, `${c.name}, stalled`, true)
       expect(await centreHits(h.page, '저장 없이 로그아웃'), 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout).toBe(0)
       if (c.touch) await leave.tap()
@@ -1465,18 +1516,23 @@ test.describe('E-74 oidc mode', () => {
     })
   }
 
-  test('(x8) @profile an address with no break opportunity stays inside the drawer and 설정 › 계정 at 400px', async ({
+  test('(x8) @profile an address with no break opportunity: the header at 1440 and 400, and 설정 › 계정 at 400px', async ({
     browser,
   }) => {
+    const wide = await browser.newContext({ baseURL: BASE })
+    const wpage = await wide.newPage()
+    await signIn(wpage, 'erin')
+    await expect(libraryHeader(wpage).getByTestId('self-name')).toHaveText(ERIN_EMAIL)
+    await headerHolds(wpage, libraryHeader(wpage), '1440px, an email alone')
+    await wide.close()
     const context = await browser.newContext({ baseURL: BASE, ...TOUCH })
     const page = await context.newPage()
     const seen = guard(page)
     await signIn(page, 'erin')
-    await page.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-    const drawer = page.getByRole('dialog', { name: '라이브러리 탐색' })
-    await expect(drawer.getByTestId('self-name')).toHaveText(ERIN_EMAIL)
-    await layoutHolds(page, drawer, '400px drawer')
-    await page.keyboard.press('Escape')
+    const area = libraryHeader(page).getByTestId('header-account')
+    await expect(area.getByTestId('self-name')).toHaveText(ERIN_EMAIL)
+    await expect(area).toHaveAccessibleName(`계정 ${ERIN_EMAIL}`)
+    await headerHolds(page, libraryHeader(page), '400px, an email alone')
     await openSettings(page)
     const dialog = page.getByRole('dialog', { name: '설정' })
     const account = dialog.getByTestId('account-panel')
@@ -1511,12 +1567,12 @@ test.describe('E-74 oidc mode', () => {
       if (e.persisted) {
         w.restored = true
         sessionStorage.setItem('restored', '1')
-        const row = document.querySelector('[data-testid="self-row"]')
+        const row = document.querySelector('[data-testid="header-account"]')
         keep(`restored:${row?.textContent ?? ''}|${String(row?.querySelectorAll('img').length ?? 0)}`)
       }
     })
     new MutationObserver(() => {
-      const row = document.querySelector('[data-testid="self-row"]')
+      const row = document.querySelector('[data-testid="header-account"]')
       if (row !== null) keep(`${document.visibilityState}:${row.textContent ?? ''}|${String(row.querySelectorAll('img').length)}`)
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   }
@@ -1532,12 +1588,12 @@ test.describe('E-74 oidc mode', () => {
     const second = await context.newPage()
     const seenSecond = guard(second)
     await second.goto('/')
-    const row2 = second.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-row')
+    const row2 = libraryHeader(second).getByTestId('header-account')
     await expect(row2.getByTestId('self-name')).toHaveText('관리자 앨리스')
     await expect.poll(() => pictureState(row2.locator('[data-avatar]'))).toBe('picture')
 
     // Both tabs stay visible, as two windows side by side do: the second learns from the first.
-    await first.locator('nav[aria-label="라이브러리 탐색"]').getByRole('button', { name: '로그아웃', exact: true }).click()
+    await libraryHeader(first).getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(first.getByText(LOGGED_OUT)).toBeVisible()
     await expect(second.getByText(SIGNED_OUT_PAGE), 'the second tab goes to the server’s sign-in page').toBeVisible()
     // Only once it is there does the first tab sign another account in (ruling 20 (나)), so the order is fixed.
@@ -1545,7 +1601,7 @@ test.describe('E-74 oidc mode', () => {
     await first.getByRole('link', { name: '다시 로그인' }).click()
     await chooseUser(first, 'bob')
     await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
-    await expect(first.locator('nav[aria-label="라이브러리 탐색"]').getByTestId('self-name')).toHaveText(LONG_NAME)
+    await expect(libraryHeader(first).getByTestId('self-name')).toHaveText(LONG_NAME)
 
     // Ruling 9c: the server's page has no script and does not follow; it shows nobody's profile.
     await expect(second.getByText(SIGNED_OUT_PAGE)).toBeVisible()
@@ -1571,8 +1627,8 @@ test.describe('E-74 oidc mode', () => {
     const page = await context.newPage()
     const seen = guard(page)
     await signIn(page, 'alice')
-    const nav = page.locator('nav[aria-label="라이브러리 탐색"]')
-    await expect.poll(() => pictureState(nav.getByTestId('self-row').locator('[data-avatar]'))).toBe('picture')
+    const nav = libraryHeader(page)
+    await expect.poll(() => pictureState(nav.getByTestId('header-account').locator('[data-avatar]'))).toBe('picture')
     await nav.getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(page.getByText(LOGGED_OUT)).toBeVisible()
     // A page restored from the cache fires pageshow, not load, so wait for the commit only.
@@ -1629,7 +1685,7 @@ test.describe('E-74 oidc mode', () => {
     { who: 'alice', role: 'admin', then: 'switch' },
     { who: 'bob', role: 'member', then: 'logout' },
   ] as const) {
-    test(`(x11) @profile 400px: a second tab’s closed drawer after the first tab’s logout (${c.role}, then ${c.then})`, async ({
+    test(`(x11) @profile 400px: a second tab’s header after the first tab’s logout (${c.role}, then ${c.then})`, async ({
       browser,
     }) => {
       const context = await browser.newContext({ baseURL: BASE, ...TOUCH })
@@ -1639,14 +1695,9 @@ test.describe('E-74 oidc mode', () => {
       const second = await context.newPage()
       const seen = guard(second)
       await second.goto('/')
-      await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-      const drawer = second.getByRole('dialog', { name: '라이브러리 탐색' })
-      await expect(drawer.getByTestId('self-name')).toHaveText(c.who === 'alice' ? '관리자 앨리스' : LONG_NAME)
-      await second.keyboard.press('Escape')
-      await expect(drawer).toHaveCount(0)
+      await expect(libraryHeader(second).getByTestId('self-name')).toHaveText(c.who === 'alice' ? '관리자 앨리스' : LONG_NAME)
 
-      await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-      await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
+      await libraryHeader(first).getByRole('button', { name: '로그아웃', exact: true }).tap()
       await expect(first.getByText(LOGGED_OUT)).toBeVisible()
       await expect(second.getByText(SIGNED_OUT_PAGE), 'the second tab goes to the server’s sign-in page').toBeVisible()
       await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' })).toHaveCount(0)
@@ -1657,8 +1708,7 @@ test.describe('E-74 oidc mode', () => {
         await first.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
         await expect(second.getByText(SIGNED_OUT_PAGE)).toBeVisible()
         await second.reload()
-        await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-        await expect(second.getByRole('dialog', { name: '라이브러리 탐색' }).getByTestId('self-name')).toHaveText(LONG_NAME)
+        await expect(libraryHeader(second).getByTestId('self-name')).toHaveText(LONG_NAME)
       }
       const r = await afterDrop(second)
       expect(r.dropSeen).toBe(true)
@@ -1717,7 +1767,7 @@ test.describe('E-74 oidc mode', () => {
   }
 
   for (const c of [
-    { width: 400, where: 'closed drawer, opened during the hold' },
+    { width: 400, where: 'the library header' },
     { width: 1440, where: 'open 설정 › 회원' },
   ] as const) {
     test(`(x13) @profile ${String(c.width)}px: a logout POST held 8.5 s — the second tab (${c.where}) shows only the notice, then the sign-in page`, async ({
@@ -1732,9 +1782,7 @@ test.describe('E-74 oidc mode', () => {
       const seen = guard(second)
       await second.goto('/')
       if (c.width === 400) {
-        await second.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-        await expect(second.getByRole('dialog', { name: '라이브러리 탐색' }).getByTestId('self-name')).toHaveText('관리자 앨리스')
-        await second.keyboard.press('Escape')
+        await expect(libraryHeader(second).getByTestId('self-name')).toHaveText('관리자 앨리스')
       } else {
         await openSettings(second)
         const row = memberRow(second, SUB.alice)
@@ -1753,8 +1801,7 @@ test.describe('E-74 oidc mode', () => {
         await route.continue()
       })
       if (c.width === 400) {
-        await first.getByRole('button', { name: '라이브러리 탐색 열기' }).tap()
-        await first.getByRole('dialog', { name: '라이브러리 탐색' }).getByRole('button', { name: '로그아웃', exact: true }).tap()
+        await libraryHeader(first).getByRole('button', { name: '로그아웃', exact: true }).tap({ noWaitAfter: true })
       } else {
         await openSettings(first)
         // The POST is held: do not wait for the navigation it starts.
@@ -1768,6 +1815,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(second.getByText(PENDING_NOTICE), 'the notice, at once').toBeVisible()
       await expect(second.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
       await expect(second.getByRole('button', { name: '라이브러리 탐색 열기' }), 'no drawer to open').toHaveCount(0)
+      await expect(second.getByTestId('header-account'), 'no account in any header').toHaveCount(0)
       await expect(second.getByRole('dialog', { name: '설정' })).toHaveCount(0)
       await expect.poll(() => hold.from, 'the POST reaches the hold').toBeDefined()
       const heldFrom = hold.from ?? 0
@@ -1792,26 +1840,111 @@ test.describe('E-74 oidc mode', () => {
     })
   }
 
-  /** The self row and the logout stay inside the navigation, one above the other. */
-  async function layoutHolds(page: Page, nav: ReturnType<Page['locator']>, where: string): Promise<void> {
-    // At 400px the label matches the open drawer and the hidden sidebar: measure the one on screen.
-    const r = await nav.evaluateAll((all) => {
-      const n = all.find((el) => (el.querySelector('[data-testid="self-row"]')?.getBoundingClientRect().width ?? 0) > 0)
-      if (n === undefined) return null
-      const row = n.querySelector('[data-testid="self-row"]')?.getBoundingClientRect()
-      const form = n.querySelector('form[action$="/api/auth/logout"]')
-      const button = form?.querySelector('button')?.getBoundingClientRect()
-      const box = n.getBoundingClientRect()
-      if (row === undefined || button === undefined) return null
+  for (const [opts, where] of [
+    [DESKTOP, '1440px'],
+    [TOUCH, '400px'],
+  ] as const) {
+    test(`(x14) @profile collection on, an account with no name or email: 계정 정보 확인 필요 and the way to fix it, no id: ${where}`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext({ baseURL: BASE, ...opts })
+      const page = await context.newPage()
+      const seen = guard(page)
+      await signIn(page, 'frank')
+      const status = await apiGet<Record<string, unknown>>(page, '/api/auth/status')
+      expect(status.profiles_collected, 'collection on: the status says so').toBe(true)
+      const area = libraryHeader(page).getByTestId('header-account')
+      await expect(area.getByTestId('self-name')).toHaveText('계정 정보 확인 필요')
+      await expect(area).toHaveAccessibleName('계정 계정 정보 확인 필요')
+      await expect(area).toHaveAccessibleDescription('다시 로그인하면 이름·이메일이 표시됩니다.')
+      await headerHolds(page, libraryHeader(page), where)
+      await noSubIn(area, SUB_FRANK, where)
+      await openSettings(page)
+      const account = page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel')
+      await expect(account.getByTestId('account-name')).toHaveText('계정 정보 확인 필요')
+      await expect(account).toContainText('다시 로그인하면 이름·이메일이 표시됩니다.')
+      await noSubIn(account, SUB_FRANK, `${where} 설정 › 계정`)
+      expect(seen).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    })
+
+    test(`(x15) @profile the viewer's bar carries the same account and the one logout at its right: ${where}`, async ({ browser }) => {
+      const context = await browser.newContext({ baseURL: BASE, ...opts })
+      const page = await context.newPage()
+      const seen = guard(page)
+      await signIn(page, 'alice')
+      const { cloverSid, cloverBook } = await facts(page)
+      await openViewerDirect(page, cloverSid, cloverBook, 1)
+      const bar = viewerTopBar(page)
+      if (where === '400px') {
+        const box = await viewer(page).boundingBox()
+        await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+      } else await wakeChrome(page)
+      await expect(bar).toHaveAttribute('data-visible', 'true')
+      const area = bar.getByTestId('header-account')
+      await expect(area.getByTestId('self-name')).toHaveText('관리자 앨리스')
+      await expect.poll(() => pictureState(area.locator('[data-avatar]'))).toBe('picture')
+      expect(await page.getByRole('button', { name: '로그아웃', exact: true }).count(), 'one logout on screen').toBe(1)
+      expect(await page.locator('[data-testid="header-account"]:visible').count(), 'one account area on screen').toBe(1)
+      await headerHolds(page, bar, `${where} viewer`)
+      await noSubIn(area, SUB.alice, `${where} viewer`)
+      expect(seen).toEqual({ faults: [], foreign: [] })
+      await context.close()
+    })
+  }
+
+  /**
+   * The account area at the right end of a top bar (MB-6): on screen, at the bar's
+   * right, on one line, and over none of the bar's other controls; the logout whole
+   * and on screen. `notice` allows the stalled notice, which lies over the content
+   * below the bar by design.
+   */
+  async function headerHolds(page: Page, bar: ReturnType<Page['locator']>, where: string, notice = false): Promise<void> {
+    const r = await bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const area = b?.querySelector('[data-testid="header-account"]')
+      if (b === undefined || area === null || area === undefined) return null
+      const box = b.getBoundingClientRect()
+      const a = area.getBoundingClientRect()
+      const button = area.querySelector('form[action$="/api/auth/logout"] button')?.getBoundingClientRect()
+      const name = area.querySelector('[data-testid="self-name"]')
+      const picture = area.querySelector('[data-avatar]')?.getBoundingClientRect()
+      if (button === undefined) return null
+      const nameBox = name?.getBoundingClientRect()
+      const nameDrawn = nameBox !== undefined && nameBox.width > 2
+      const others = [...b.querySelectorAll('input, select, button, [role="radiogroup"], [role="group"]')]
+        .filter((el) => !area.contains(el) && !el.contains(area) && el.getBoundingClientRect().width > 0)
+        .map((el) => el.getBoundingClientRect())
+      const overlaps = others.filter((o) => o.left < a.right - 1 && o.right > a.left + 1 && o.top < a.bottom - 1 && o.bottom > a.top + 1)
       return {
-        rowInside: row.left >= box.left - 1 && row.right <= box.right + 1,
-        buttonInside: button.left >= box.left - 1 && button.right <= box.right + 1 && button.bottom <= window.innerHeight,
-        rowAbove: row.bottom <= button.top + 1,
-        noScroll: (n.querySelector('[data-testid="self-row"]')?.scrollWidth ?? 0) <= Math.ceil(row.width) + 1,
+        onScreen: a.left >= -1 && a.right <= window.innerWidth + 1,
+        atRight: box.right - a.right <= 24,
+        buttonWhole: button.left >= a.left - 1 && button.right <= window.innerWidth + 1 && button.bottom <= window.innerHeight && button.width >= 36,
+        oneLine:
+          (picture === undefined || (Math.abs(picture.top + picture.height / 2 - (button.top + button.height / 2)) <= 2)) &&
+          (!nameDrawn || (name !== null && name.getClientRects().length === 1 && nameBox.height <= 24)),
+        nameInside: !nameDrawn || (nameBox.left >= a.left - 1 && nameBox.right <= button.left + 1),
+        overlapsNothing: overlaps.length === 0,
       }
     })
-    expect(r, where).toEqual({ rowInside: true, buttonInside: true, rowAbove: true, noScroll: true })
+    expect(r, where).toEqual({ onScreen: true, atRight: true, buttonWhole: true, oneLine: true, nameInside: true, overlapsNothing: true })
     void page
+    void notice
+  }
+
+  /** Neither the sub nor its first characters in the area's text, title, aria-label or description. */
+  async function noSubIn(area: ReturnType<Page['locator']>, sub: string, where: string): Promise<void> {
+    const all = await area.evaluate((el) => {
+      const parts = [el.textContent ?? '']
+      for (const n of [el, ...el.querySelectorAll('*')]) {
+        for (const k of ['title', 'aria-label', 'alt']) parts.push(n.getAttribute(k) ?? '')
+        for (const id of (n.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)) {
+          parts.push(document.getElementById(id)?.textContent ?? '')
+        }
+      }
+      return parts.join('\n')
+    })
+    expect(all.includes(sub) || all.includes(sub.slice(0, 8)), `${where}: no id`).toBe(false)
   }
 
   async function centreHits(page: Page, label: string): Promise<boolean> {

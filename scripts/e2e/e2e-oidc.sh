@@ -65,6 +65,8 @@ SUB_CAROL="ca201000-0000-4000-8000-00000000000d"
 SUB_DAVE="dave0000-0000-4000-8000-00000000000e"
 # Step 6 only: erin's only display field is a 77-character address with no break opportunity.
 SUB_ERIN="e2110000-0000-4000-8000-00000000000f"
+# Step 6 only: frank is allowed and signs in, and uni-auth has no name or email for him (MB-6).
+SUB_FRANK="f2a40000-0000-4000-8000-000000000010"
 ERIN_EMAIL="mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm@example.test"
 CLIENT_ID="shelf-e2e"
 
@@ -283,17 +285,17 @@ json.dump({
     "$SUB_DAVE": {"email": "dave@example.test", "email_verified": True, "name": "데이브 외부인", "picture": "ok"},
 }, open(sys.argv[1], "w"), ensure_ascii=False)
 PY
-  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY,dave=$SUB_DAVE,erin=$SUB_ERIN" \
+  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB,mallory=$SUB_MALLORY,dave=$SUB_DAVE,erin=$SUB_ERIN,frank=$SUB_FRANK" \
     -registered-scopes openid,offline_access,email,profile -profiles "$STATE/profiles.json"
   ok "fake uni-auth with display profiles at $ISSUER"
   LOG="$STATE/server-profile.log"
   DATA="$STATE/data-profile" CACHE="$STATE/cache-profile"
   mkdir -p "$DATA" "$CACHE"
-  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\", \"$SUB_MALLORY\", \"$SUB_CAROL\", \"$SUB_ERIN\""
+  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\", \"$SUB_MALLORY\", \"$SUB_CAROL\", \"$SUB_ERIN\", \"$SUB_FRANK\""
   PROFILE_KEYS='    scopes: ["openid", "email", "profile"]
     picture_hosts: ["127.0.0.1"]'
   start_server
-  SHELF_E2E_OIDC_CAROL="$SUB_CAROL" SHELF_E2E_OIDC_DAVE="$SUB_DAVE" \
+  SHELF_E2E_OIDC_CAROL="$SUB_CAROL" SHELF_E2E_OIDC_DAVE="$SUB_DAVE" SHELF_E2E_OIDC_FRANK="$SUB_FRANK" \
     SHELF_E2E_OIDC_ERIN_EMAIL="$ERIN_EMAIL" \
     SHELF_E2E_OIDC_LONG_NAME="$LONG_NAME" SHELF_E2E_OIDC_LONG_EMAIL="$LONG_EMAIL" \
     playwright --grep @profile
