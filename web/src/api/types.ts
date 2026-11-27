@@ -894,6 +894,47 @@ export interface MembersResponse {
   profiles_collected?: boolean
 }
 
+/** One row of `GET /api/signups` (amendment A-23, ruling E-81). */
+export interface SignupEntry {
+  sub: string
+  state: 'pending' | 'approved' | 'rejected'
+  requested_at: number
+  /** Present once the request is decided. */
+  decided_at?: number
+  decided_by?: string
+}
+
+export interface SignupsResponse {
+  /** Every pending request, then the newest 100 decided ones. */
+  signups: SignupEntry[]
+}
+
+/** One of the caller's own notifications (amendment A-23). */
+export interface NotificationEntry {
+  id: number
+  kind: 'signup_received' | 'signup_approved' | 'signup_rejected'
+  /** The applicant the notification is about. */
+  sub: string
+  created_at: number
+  seen: boolean
+  /** `signup_received` only: where the announced request stands now. */
+  request_status?: 'pending' | 'decided' | 'withdrawn' | 'gone'
+  /** With `request_status: 'decided'`. */
+  action?: 'approved' | 'rejected'
+  decided_by?: string
+  decided_at?: number
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationEntry[]
+  unread: number
+}
+
+export interface NotificationsSeenRequest {
+  /** Marks the caller's notifications with `id <= up_to` as seen. */
+  up_to: number
+}
+
 export interface LoginRequest {
   password: string
 }

@@ -3202,6 +3202,72 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
   `Content-Type: image/jpeg`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-cache`. The remote
   picture URL is in no response. Server-rendered pages (login, 403, logged out) carry no profile.
 
+**AMENDMENT A-23 (ruling E-81) — signup request and notification endpoints.** `auth.mode: oidc` with
+`auth.oidc.signup_requests: true` only (A-22 holds the storage). With the key off or absent every route below answers
+`404 not_found` with `detail.reason: "signup_disabled"`; in `password` and no-auth modes they answer the `404
+not_found` that `/api/members` answers there. No route here answers without a session (E-74 §2.18 is unchanged), and
+none of them carries a profile field (E-81 S3 decides that later). Nothing yet creates a request over HTTP: the
+applicant's side (the callback branch, apply, withdraw) is a later amendment.
+
+```
+GET    /api/signups                  -> 200 SignupsResponse                                  (effective admin)
+POST   /api/signups/{sub}/approve    -> 200 SignupEntry | 404 | 409 already_decided          (admin + reauth)
+POST   /api/signups/{sub}/reject     -> 200 SignupEntry | 404 | 409 already_decided          (admin + reauth)
+GET    /api/notifications            -> 200 NotificationsResponse                            (own session)
+POST   /api/notifications/seen       body NotificationsSeenRequest -> 204 | 404              (own session)
+DELETE /api/notifications/{id}       -> 204 | 404                                            (own session)
+```
+```ts
+interface SignupEntry {
+  sub: string;
+  state: "pending" | "approved" | "rejected";
+  requested_at: number;
+  decided_at?: number; decided_by?: string;   // present once decided
+}
+interface SignupsResponse {
+  signups: SignupEntry[];   // every pending request, then the newest 100 decided ones
+}
+interface NotificationEntry {
+  id: number;
+  kind: "signup_received" | "signup_approved" | "signup_rejected";
+  sub: string;               // the applicant the notification is about
+  created_at: number;
+  seen: boolean;
+  request_status?: "pending" | "decided" | "withdrawn" | "gone";   // signup_received only
+  action?: "approved" | "rejected"; decided_by?: string; decided_at?: number;   // with "decided"
+}
+interface NotificationsResponse {
+  notifications: NotificationEntry[];   // the caller's own, not hidden, newest first
+  unread: number;
+}
+interface NotificationsSeenRequest {
+  up_to: number;   // marks the caller's notifications with id <= up_to as seen
+}
+```
+* The three admin routes take the same checks as `POST /api/members` through the same code path: a non-admin gets
+  `403 admin_only`, a stale session `403 reauth_required`, a request from elsewhere `403 cross_origin`. The
+  notification writes need the same-origin check; every notification route acts on the caller's own rows only, and an
+  id that is not the caller's is `404`, as is an unknown one.
+* `unread` counts the not-hidden, not-seen notifications, a `signup_received` one only while its request is pending
+  (A-22). `request_status` is `gone` once the request expired; a request decided and later replaced by a new one of the
+  same sub keeps reading as `decided` with its action, decider and time.
+* **Approve** = the member add of A-21 plus the decision: the sub becomes a plain member (`members`, not admin) with a
+  `member_audit` row `add` whose `detail` is `signup`, the request turns `approved` with the decider and time, and the
+  applicant gets one `signup_approved` notification. A sub that is already a member (configuration or table) is not an
+  error: no row is added, no audit row is written (nothing in the allow list changed), and the request still turns
+  `approved`.
+* **Reject** turns the request `rejected` and writes a `member_audit` row `reject_signup` (`detail` empty); the
+  applicant gets one `signup_rejected` notification. `GET /api/members`'s audit list therefore can carry
+  `reject_signup`, an action A-21's `MemberAuditEntry` union does not name yet.
+* **Write order across the two files.** auth.db and user.db are separate SQLite files, so approve is not one
+  transaction (§3.6). Approve checks the request is pending, then writes user.db (member and `add`), then auth.db (the
+  decision and the notification), all under the process's member lock. If the second write fails the sub is a member
+  whose request still reads `pending`; sending the same approve again finds the member, adds nothing and records the
+  decision, so it ends with one member row, one `add` row, the request approved and one notification. The other order
+  could leave a request reading `approved` for a sub that is not a member, which a repeated approve refuses as
+  `already_decided`. Reject writes auth.db first and the audit row second; if the audit write fails the decision stands
+  in auth.db (decider and time) and the response is `500`.
+
 ### 7.13 Endpoint summary against prd 6.3
 
 | prd 6.3 | This spec | Status |
@@ -3222,6 +3288,7 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
 | — | `GET`/`PUT`/`DELETE /api/books/{bid}/cover`, `PUT /api/series/{sid}/prefs` | **added by amendment A-19** (ruling E-69) — the 권 표지 and the series reading direction, by the user's instruction of 2026-10-29; prd §9 has no such feature |
 | — | `GET`/`POST /api/members`, `PATCH`/`DELETE /api/members/{sub}` | **added by amendment A-21** (ruling E-79) — oidc-mode member management, approved 2026-11-12 |
 | — | `GET /api/auth/avatar`, `GET /api/members/{sub}/avatar` | **added by ruling E-80** — display profile pictures, approved 2026-11-27; only with `auth.oidc.scopes` collecting a profile |
+| — | `GET /api/signups`, `POST /api/signups/{sub}/approve`, `POST /api/signups/{sub}/reject`, `GET /api/notifications`, `POST /api/notifications/seen`, `DELETE /api/notifications/{id}` | **added by amendment A-23** (ruling E-81) — admin approval of signup requests and the own-notification list, approved 2026-11-27; only with `auth.oidc.signup_requests` on |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
 
 ---
