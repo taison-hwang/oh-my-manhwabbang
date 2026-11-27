@@ -449,7 +449,7 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
                              #   one userinfo call per login, stored in auth.db user_profiles.
     picture_hosts: []        # ruling E-80 §2.6. Exact lower-case host names the profile picture may be
                              #   downloaded from (https, port 443, public IPs only). Empty = no download.
-    signup_requests: false   # AMENDMENT A-23 (ruling E-81). true creates auth.db's signup_requests and
+    signup_requests: false   # AMENDMENT A-22 (ruling E-81). true creates auth.db's signup_requests and
                              #   notifications tables. Older binaries reject this key: remove it before
                              #   downgrading (the tables can stay; they ignore them).
                              # Startup fails (exit 2) on any rule of E-74 §2.19.
@@ -989,7 +989,7 @@ CREATE TABLE IF NOT EXISTS user_view_state (user_sub TEXT NOT NULL, /* view_stat
   uni_sid, id_token, created_at, last_seen_at, reauth_at, expires_at, logged_out_at)`. It is not authored
   data: deleting it logs everybody out and loses nothing else, so it is a separate file from `user.db` and no
   transaction spans the two. Rules: E-74 §2.4, §2.7, §2.12.
-* **AMENDMENT A-23 (ruling E-81).** With `auth.oidc.signup_requests: true`, `auth.db` also holds the signup
+* **AMENDMENT A-22 (ruling E-81).** With `auth.oidc.signup_requests: true`, `auth.db` also holds the signup
   requests and the per-user notifications. `schema_version` stays `'1'`; the tables are created only when the
   key is on and are never dropped when it goes off. No column holds an email, a name or a picture address.
   Exact DDL lives in `internal/auth/signup/store.go`.
