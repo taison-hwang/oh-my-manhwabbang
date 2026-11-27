@@ -140,8 +140,11 @@ export function TopBar({
             'relative min-w-[220px] md:max-w-[400px]',
             // A one-track grid, so the field's intrinsic sizes are 220 and 400 (a flex item's are its
             // content's): the navigation group places on 220 and grows to 400 before the account's
-            // label gets any room.
-            account === undefined ? 'flex-[1_1_260px]' : 'grid flex-[1_1_220px] grid-cols-[minmax(220px,400px)]',
+            // label gets any room. Below 400 px the floor is 184, what the menu and the account leave
+            // of a 360 px row (MB-6, ui-spec §8.7).
+            account === undefined
+              ? 'flex-[1_1_260px]'
+              : 'grid flex-[1_1_220px] grid-cols-[minmax(220px,400px)] max-[399px]:min-w-[184px] max-[399px]:basis-[184px] max-[399px]:grid-cols-[minmax(184px,400px)]',
           )}
         >
           <span
