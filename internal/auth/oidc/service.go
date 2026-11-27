@@ -170,7 +170,7 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 			return nil, fmt.Errorf("initialising auth.db profiles: %w", err)
 		}
 		pctx, cancel := context.WithCancel(context.Background())
-		s.profiles = &profiles{db: st.db, dir: cfg.AvatarDir, now: cfg.Now, log: cfg.Logger, ctx: pctx, cancel: cancel,
+		s.profiles = &profiles{provider: slices.Contains(cfg.Scopes, "profile"), db: st.db, dir: cfg.AvatarDir, now: cfg.Now, log: cfg.Logger, ctx: pctx, cancel: cancel,
 			slots: make(chan struct{}, pictureWorkers), inflight: map[string]bool{},
 			fetcher: &pictureFetcher{hosts: cfg.PictureHosts, relaxedOrigin: relaxedOriginFor(cfg.Issuer)}}
 	}

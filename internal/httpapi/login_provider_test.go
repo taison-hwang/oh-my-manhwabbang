@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,4 +147,75 @@ func TestLoginProvider_eachLoginOverwrites(t *testing.T) {
 	check("then kakao", "kakao")
 	set("Kakao")
 	check("then a rejected value", nil)
+}
+
+// The value is read only where the installation asks for the profile scope,
+// and only under its exact key.
+func TestLoginProvider_onlyUnderProfileScopeAndExactKey(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scopes []string
+		answer map[string]any
+		want   any
+	}{
+		{"email scope only", []string{"openid", "email"}, map[string]any{"email": markEmail, "login_provider": "google"}, nil},
+		{"upper-case key", []string{"openid", "email", "profile"}, map[string]any{"LOGIN_PROVIDER": "kakao"}, nil},
+		{"mixed-case key", []string{"openid", "email", "profile"}, map[string]any{"Login_Provider": "kakao"}, nil},
+		{"exact key beside another case", []string{"openid", "email", "profile"},
+			map[string]any{"LOGIN_PROVIDER": "kakao", "login_provider": "google"}, "google"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOIDCFixture(t)
+			f.scopes = tc.scopes
+			f.prov.Update(func(s *oidctest.Settings) {
+				s.RegisteredScopes = []string{"openid", "offline_access", "email", "profile"}
+				s.Userinfo = func(w http.ResponseWriter, _ *http.Request) {
+					body := map[string]any{"sub": subAdmin}
+					for k, v := range tc.answer {
+						body[k] = v
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(body)
+				}
+			})
+			e := newEnv(t, withStatic(), withOIDC(f))
+			b := newBrowser()
+			f.login(e, b, subAdmin)
+			s, m, inS, inM := loginProviderOf(t, e, b, subAdmin)
+			if tc.want == nil {
+				if inS || inM {
+					t.Fatalf("status %v (%t), members %v (%t); want no key", s, inS, m, inM)
+				}
+			} else if s != tc.want || m != tc.want {
+				t.Fatalf("status %v, members %v; want %v", s, m, tc.want)
+			}
+		})
+	}
+}
+
+// A value stored while the profile scope was on is not served once it is off.
+func TestLoginProvider_storedValueHiddenWithoutProfileScope(t *testing.T) {
+	f := newOIDCFixture(t)
+	f.scopes = []string{"openid", "email"}
+	f.prov.Update(func(s *oidctest.Settings) {
+		s.RegisteredScopes = []string{"openid", "offline_access", "email", "profile"}
+		s.Profiles = map[string]oidctest.UserProfile{subAdmin: {Email: markEmail}}
+	})
+	e := newEnv(t, withStatic(), withOIDC(f))
+	b := newBrowser()
+	f.login(e, b, subAdmin)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(e.dir, "data", "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`UPDATE user_profiles SET login_provider = 'google' WHERE user_sub = ?`, subAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if s, m, inS, inM := loginProviderOf(t, e, b, subAdmin); inS || inM {
+		t.Fatalf("a stored value is served without the profile scope: status %v (%t), members %v (%t)", s, inS, m, inM)
+	}
+	if u := statusUser(t, e, b); u["email"] != markEmail {
+		t.Fatalf("the email went with it: %v", u)
+	}
 }

@@ -122,14 +122,10 @@ func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken st
 	if len(body) > userinfoMaxBody {
 		return userinfoClaims{}, userinfoError("userinfo answer over the size limit")
 	}
-	var wire struct {
-		userinfoClaims
-		LoginProvider json.RawMessage `json:"login_provider"`
-	}
-	if err := json.Unmarshal(body, &wire); err != nil {
+	var c userinfoClaims
+	if err := json.Unmarshal(body, &c); err != nil {
 		return userinfoClaims{}, userinfoError("userinfo answer is not the expected JSON")
 	}
-	c := wire.userinfoClaims
 	if c.Sub != sub {
 		return userinfoClaims{}, userinfoError("userinfo names another user")
 	}
@@ -139,9 +135,15 @@ func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken st
 	if len(c.Picture) > pictureMaxURL || strings.ContainsFunc(c.Picture, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
 		c.Picture = ""
 	}
-	var reason string
-	if c.LoginProvider, reason = parseLoginProvider(wire.LoginProvider); reason != "" {
-		s.log.Warn("login provider not accepted", "sub", sub, "reason", reason, "bytes", len(wire.LoginProvider))
+	if s.profiles != nil && s.profiles.provider {
+		// Struct decoding matches keys case-insensitively; the claim is the exact key only.
+		var keys map[string]json.RawMessage
+		_ = json.Unmarshal(body, &keys)
+		raw := keys["login_provider"]
+		var reason string
+		if c.LoginProvider, reason = parseLoginProvider(raw); reason != "" {
+			s.log.Warn("login provider not accepted", "sub", sub, "reason", reason, "bytes", len(raw))
+		}
 	}
 	return c, nil
 }
@@ -173,11 +175,14 @@ func cleanText(v string, max int, truncate bool) string {
 // cache directory (E-80 §2.5). Both may be deleted; the next login refills
 // them.
 type profiles struct {
-	db      *sql.DB
-	dir     string
-	fetcher *pictureFetcher
-	now     func() time.Time
-	log     *slog.Logger
+	// provider is set when the installation asks for the profile scope, the
+	// only one under which uni-auth names the login's provider (E-80 §2.9).
+	provider bool
+	db       *sql.DB
+	dir      string
+	fetcher  *pictureFetcher
+	now      func() time.Time
+	log      *slog.Logger
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -363,6 +368,9 @@ func (p *profiles) query(ctx context.Context, where string, args ...any) (map[st
 		var at int64
 		if err := rows.Scan(&sub, &pr.Email, &pr.EmailVerified, &pr.Name, &pr.LoginProvider, &source, &at); err != nil {
 			return nil, err
+		}
+		if !p.provider {
+			pr.LoginProvider = ""
 		}
 		pr.UpdatedAt = time.Unix(at, 0)
 		if source != "" {
