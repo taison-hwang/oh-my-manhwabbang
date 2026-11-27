@@ -1451,7 +1451,10 @@ test.describe('E-74 oidc mode', () => {
 
   /** The self row and the logout stay inside the navigation, one above the other. */
   async function layoutHolds(page: Page, nav: ReturnType<Page['locator']>, where: string): Promise<void> {
-    const r = await nav.evaluate((n) => {
+    // At 400px the label matches the open drawer and the hidden sidebar: measure the one on screen.
+    const r = await nav.evaluateAll((all) => {
+      const n = all.find((el) => (el.querySelector('[data-testid="self-row"]')?.getBoundingClientRect().width ?? 0) > 0)
+      if (n === undefined) return null
       const row = n.querySelector('[data-testid="self-row"]')?.getBoundingClientRect()
       const form = n.querySelector('form[action$="/api/auth/logout"]')
       const button = form?.querySelector('button')?.getBoundingClientRect()
