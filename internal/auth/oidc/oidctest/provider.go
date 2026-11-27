@@ -58,6 +58,10 @@ type UserProfile struct {
 	EmailVerified bool
 	Name          string
 	Picture       string
+	// LoginProvider is sent under the profile scope as it is, json.RawMessage
+	// included, so a test can send what uni-auth should not; nil leaves the
+	// key out.
+	LoginProvider any
 }
 
 type grant struct {
@@ -292,6 +296,9 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			out["picture"] = p.URL + "/pictures/" + prof.Picture
 		default:
 			out["picture"] = prof.Picture
+		}
+		if prof.LoginProvider != nil {
+			out["login_provider"] = prof.LoginProvider
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -186,7 +186,7 @@ func TestProfile_collectedAndServed(t *testing.T) {
 		t.Fatalf("status user = %v", u)
 	}
 	if _, ok := u["login_provider"]; ok {
-		t.Fatal("login_provider is set; uni-auth has no claim for it yet")
+		t.Fatal("login_provider is set, but the userinfo answer has no login_provider")
 	}
 	reader := newBrowser()
 	f.login(e, reader, subReader)

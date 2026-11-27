@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,8 @@ type Profile struct {
 	Email         string
 	EmailVerified bool
 	Name          string
-	// LoginProvider stays empty until uni-auth defines a claim for it (E-80 D2).
+	// LoginProvider is the provider of the last login as uni-auth names it
+	// (google, kakao, password, …), or "" when it named none.
 	LoginProvider string
 	UpdatedAt     time.Time
 	HasAvatar     bool
@@ -68,6 +70,28 @@ type userinfoClaims struct {
 	EmailVerified bool   `json:"email_verified"`
 	Name          string `json:"name"`
 	Picture       string `json:"picture"`
+	LoginProvider string `json:"-"`
+}
+
+// loginProviderID is the shape uni-auth's provider identifiers take. The set
+// is not closed: a provider uni-auth adds shows as its identifier.
+var loginProviderID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// parseLoginProvider reads userinfo's login_provider. Anything but a string
+// of loginProviderID's shape is no value; reason then names what it was,
+// never the value itself.
+func parseLoginProvider(raw json.RawMessage) (id, reason string) {
+	if len(raw) == 0 {
+		return "", ""
+	}
+	var v string
+	if raw[0] != '"' || json.Unmarshal(raw, &v) != nil {
+		return "", "not a string"
+	}
+	if !loginProviderID.MatchString(v) {
+		return "", "not an identifier"
+	}
+	return v, ""
 }
 
 // userinfo calls the discovery document's userinfo_endpoint once with the
@@ -98,10 +122,14 @@ func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken st
 	if len(body) > userinfoMaxBody {
 		return userinfoClaims{}, userinfoError("userinfo answer over the size limit")
 	}
-	var c userinfoClaims
-	if err := json.Unmarshal(body, &c); err != nil {
+	var wire struct {
+		userinfoClaims
+		LoginProvider json.RawMessage `json:"login_provider"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
 		return userinfoClaims{}, userinfoError("userinfo answer is not the expected JSON")
 	}
+	c := wire.userinfoClaims
 	if c.Sub != sub {
 		return userinfoClaims{}, userinfoError("userinfo names another user")
 	}
@@ -110,6 +138,10 @@ func (s *Service) userinfo(ctx context.Context, m *metadata, sub, accessToken st
 	c.Name = cleanText(c.Name, maxNameBytes, true)
 	if len(c.Picture) > pictureMaxURL || strings.ContainsFunc(c.Picture, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
 		c.Picture = ""
+	}
+	var reason string
+	if c.LoginProvider, reason = parseLoginProvider(wire.LoginProvider); reason != "" {
+		s.log.Warn("login provider not accepted", "sub", sub, "reason", reason, "bytes", len(wire.LoginProvider))
 	}
 	return c, nil
 }
@@ -176,10 +208,11 @@ func (p *profiles) put(ctx context.Context, sub string, c userinfoClaims) error 
 	}
 	if _, err := p.db.ExecContext(ctx, `INSERT INTO user_profiles
 		(user_sub, email, email_verified, name, picture_url, login_provider, avatar_source, updated_at)
-		VALUES (?, ?, ?, ?, ?, '', '', ?)
+		VALUES (?, ?, ?, ?, ?, ?, '', ?)
 		ON CONFLICT(user_sub) DO UPDATE SET email = excluded.email, email_verified = excluded.email_verified,
-		name = excluded.name, picture_url = excluded.picture_url, updated_at = excluded.updated_at`,
-		sub, c.Email, c.EmailVerified, c.Name, c.Picture, p.now().Unix()); err != nil {
+		name = excluded.name, picture_url = excluded.picture_url, login_provider = excluded.login_provider,
+		updated_at = excluded.updated_at`,
+		sub, c.Email, c.EmailVerified, c.Name, c.Picture, c.LoginProvider, p.now().Unix()); err != nil {
 		return err
 	}
 	if source != "" && source == c.Picture {
