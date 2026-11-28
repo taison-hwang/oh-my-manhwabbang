@@ -665,9 +665,12 @@ test.describe('E-74 oidc mode', () => {
       if (c.touch) await page.touchscreen.tap(centre.x, centre.y)
       else await wakeChrome(page)
       const logout = bar.getByRole('button', { name: '로그아웃', exact: true })
+      await expect(logout).toBeVisible()
+      const before = await accountSpot(bar)
       if (c.touch) await logout.tap()
       else await logout.click()
       await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+      expect(await accountSpot(bar), '저장 중…: the account and the bar are where they were').toEqual(before)
       expect(await missedControls(bar), '저장 중…: every other control of the bar takes a press at its centre').toEqual([])
       // Off the bar, so no pointer rests on it to hold it up.
       if (!c.touch) await page.mouse.move(centre.x, centre.y)
@@ -694,6 +697,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(leave).toBeVisible()
       if (c.touch) await page.screenshot({ path: shotPath('mb6-held-400-viewer.png') })
       expect(await missedControls(bar), '저장 없이 로그아웃: every other control of the bar takes a press at its centre').toEqual([])
+      expect(await accountSpot(bar), '저장 없이 로그아웃: the account and the bar are where they were').toEqual(before)
       expect(await screen(), 'the button centre is what a tap or click lands on').toEqual({
         fullscreen: c.fullscreen,
         leaveHit: true,
@@ -1507,16 +1511,20 @@ test.describe('E-74 oidc mode', () => {
       const h = await heldWriteInLibrary(browser, c.touch)
       await expect(h.nav.getByTestId('self-name')).toHaveText(LONG_NAME)
       await headerHolds(h.page, h.nav, `${c.name}, before`)
+      const before = await accountSpot(h.nav)
       if (c.touch) await h.logout.tap()
       else await h.logout.click()
       const saving = h.nav.getByRole('button', { name: '저장 중…' })
       await expect(saving).toBeVisible()
+      expect(await accountSpot(h.nav), '저장 중…: the account and the bar are where they were').toEqual(before)
       expect(await centreHits(h.page, '저장 중…'), '저장 중… under the pointer').toBe(true)
       expect(await missedControls(h.nav), "저장 중…: the header's other controls take a press").toEqual([])
       const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
       await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
       await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await headerHolds(h.page, h.nav, `${c.name}, stalled`, true)
+      expect(await accountSpot(h.nav), '저장 없이 로그아웃: the account and the bar are where they were').toEqual(before)
+      if (c.touch) await h.page.screenshot({ path: shotPath('mb6-held-400-library.png') })
       expect(await missedControls(h.nav), "저장 없이 로그아웃: the header's other controls take a press").toEqual([])
       expect(await centreHits(h.page, '저장 없이 로그아웃'), 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout).toBe(0)
@@ -1907,14 +1915,17 @@ test.describe('E-74 oidc mode', () => {
   }
 
   /**
-   * MB-6's evidence: the library's top bar, 설정 › 계정 and the viewer's bar at 1440 and 400, as
-   * `mb6-{label}-{width}-{place}.png` under this test's output directory.
+   * MB-6's evidence: the library's top bar, a series screen's, 설정 › 계정 and the viewer's bar at
+   * 1440, 900, 740 and 400, as `mb6-{label}-{width}-{place}.png` under this test's output directory.
    */
   async function captureAccount(browser: Browser, user: User | 'erin' | 'frank', label: string): Promise<void> {
     for (const [opts, width] of [
       [DESKTOP, 1440],
+      [{ viewport: { width: 900, height: 860 } }, 900],
+      [{ ...TOUCH, viewport: { width: 740, height: 860 } }, 740],
       [TOUCH, 400],
     ] as const) {
+      const touch = width < 768
       const context = await browser.newContext({ baseURL: BASE, ...opts })
       const page = await context.newPage()
       await signIn(page, user)
@@ -1922,13 +1933,18 @@ test.describe('E-74 oidc mode', () => {
       const shot = (place: string) => page.screenshot({ path: shotPath(`mb6-${label}-${String(width)}-${place}.png`) })
       await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
       await shot('library')
+      await page.goto(`/series/${cloverSid}`)
+      await expect(libraryHeader(page).getByRole('button', { name: '라이브러리', exact: true })).toBeVisible()
+      await shot('series')
+      await page.goto('/')
+      await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
       await openSettings(page)
       await expect(page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel')).toBeVisible()
       await page.getByRole('dialog', { name: '설정' }).getByTestId('account-panel').scrollIntoViewIfNeeded()
       await shot('settings')
       await page.keyboard.press('Escape')
       await openViewerDirect(page, cloverSid, cloverBook, 1)
-      if (width === 400) {
+      if (touch) {
         const box = await viewer(page).boundingBox()
         await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
       } else await wakeChrome(page)
@@ -1939,13 +1955,14 @@ test.describe('E-74 oidc mode', () => {
   }
 
   test('(y1) captures of the account area with collection off (MB-6 evidence)', async ({ browser }) => {
+    test.setTimeout(120_000)
     await captureAccount(browser, 'bob', 'collection-off')
   })
 
   test('(y2) @profile captures of the account area: a name, an email alone, no profile, a long name (MB-6 evidence)', async ({
     browser,
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(240_000)
     await captureAccount(browser, 'alice', 'name')
     await captureAccount(browser, 'erin', 'email-only')
     await captureAccount(browser, 'frank', 'no-profile')
@@ -1959,8 +1976,8 @@ test.describe('E-74 oidc mode', () => {
    * tall with the account hidden); every control is on screen and none overlaps another.
    */
   const RULE_WIDTHS = [360, 400, 600, 740, 768, 900, 1024, 1280, 1440] as const
-  async function barRule(bar: ReturnType<Page['locator']>): Promise<string[]> {
-    return bar.evaluateAll((all) => {
+  async function barRule(bar: ReturnType<Page['locator']>, rows = true): Promise<string[]> {
+    const fails = await bar.evaluateAll((all) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
       if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
@@ -2002,7 +2019,7 @@ test.describe('E-74 oidc mode', () => {
       area.style.display = 'none'
       const without = b.getBoundingClientRect().height
       area.style.display = display
-      if (Math.abs(withIt - without) > 1) fails.push(`adds a row: ${withIt.toFixed(0)} vs ${without.toFixed(0)}px without it`)
+      if (Math.abs(withIt - without) > 1) fails.push(`ROWS adds a row: ${withIt.toFixed(0)} vs ${without.toFixed(0)}px without it`)
       if (fails.length > 0) {
         fails.push(
           `at: ${items.map((i) => `${i.name} ${[i.r.left, i.r.top, i.r.width, i.r.height].map((v) => v.toFixed(0)).join(',')}`).join(' ; ')}`,
@@ -2010,13 +2027,62 @@ test.describe('E-74 oidc mode', () => {
       }
       return fails
     })
+    return rows ? fails.map((f) => f.replace(/^ROWS /, '')) : fails.filter((f) => !f.startsWith('ROWS ') && !f.startsWith('at: '))
+  }
+
+  /**
+   * The label's share of the row (MB-6 r3 (4)): cut or at 0 only where the room is really gone —
+   * the label box at its own cap, or the bar's stretching element (the library's search field, the
+   * viewer's title) at its minimum. Below 768 the label is read, not drawn ('hidden').
+   */
+  type NameState = 'hidden' | 'full' | 'cut'
+  async function nameRule(bar: ReturnType<Page['locator']>): Promise<{ state: NameState; width: number; fail: string | null }> {
+    return bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const el = b?.querySelector<HTMLElement>('[data-testid="self-name"]')
+      if (b === undefined || el === null || el === undefined) return { state: 'hidden' as const, width: 0, fail: 'no label' }
+      const st = getComputedStyle(el)
+      if (st.position === 'absolute' && el.getBoundingClientRect().width <= 1) return { state: 'hidden' as const, width: 0, fail: null }
+      const w = el.getBoundingClientRect().width
+      const cut = w < 1 || el.scrollWidth > el.clientWidth + 1
+      if (!cut) return { state: 'full' as const, width: w, fail: null }
+      const cap = st.maxWidth === 'none' ? Infinity : parseFloat(st.maxWidth)
+      const search = b.querySelector('input[type="search"]')?.parentElement
+      const title = b.querySelector('[role="heading"]')
+      let stretch = ''
+      if (search !== null && search !== undefined) {
+        const min = parseFloat(getComputedStyle(search).minWidth) || 0
+        const sw = search.getBoundingClientRect().width
+        if (sw > min + 1) stretch = `search ${sw.toFixed(0)}px over its ${min.toFixed(0)}px minimum`
+      } else if (title !== null) {
+        const tw = title.getBoundingClientRect().width
+        if (tw > 1) stretch = `title ${tw.toFixed(0)}px`
+      }
+      const fail = w < cap - 1 && stretch !== '' ? `label cut at ${w.toFixed(0)}px (cap ${String(cap)}) while ${stretch}` : null
+      return { state: 'cut' as const, width: w, fail }
+    })
+  }
+
+  /** The table's expectation per cell: read, not drawn, below 768; else a short name or the state whole, a 64-character name or a long address cut but partly seen. */
+  function labelWant(user: string, width: number): NameState {
+    if (width < 768) return 'hidden'
+    return user === 'alice' || user === 'frank' ? 'full' : 'cut'
+  }
+  function labelFails(where: string, user: string, width: number, got: { state: NameState; width: number; fail: string | null }): string[] {
+    const out: string[] = []
+    if (got.fail !== null) out.push(`${where}: ${got.fail}`)
+    const want = labelWant(user, width)
+    if (got.state !== want) out.push(`${where}: label ${got.state}, want ${want}`)
+    if (got.state === 'cut' && got.width < 1) out.push(`${where}: label cut to 0px`)
+    return out
   }
 
   test('(z) @profile the account ends the first row of the library bar and the viewer bar at every width (MB-6 rule)', async ({
     browser,
   }) => {
-    test.setTimeout(600_000)
+    test.setTimeout(900_000)
     const fails: string[] = []
+    const names: string[] = []
     for (const user of ['alice', 'bob', 'erin', 'frank'] as const) {
       for (const touch of [true, false]) {
         const widths = RULE_WIDTHS.filter((w) => (w < 768) === touch)
@@ -2033,6 +2099,29 @@ test.describe('E-74 oidc mode', () => {
           await page.goto('/')
           await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
           for (const f of await barRule(libraryHeader(page))) fails.push(`${user} ${String(width)} library: ${f}`)
+          const lib = await nameRule(libraryHeader(page))
+          names.push(`${user} ${String(width)} library ${lib.state} ${lib.width.toFixed(0)}`)
+          fails.push(...labelFails(`${user} ${String(width)} library`, user, width, lib))
+          if (user === 'alice' || user === 'bob') {
+            await page.goto(`/series/${cloverSid}`)
+            await expect(libraryHeader(page).getByRole('button', { name: '라이브러리', exact: true })).toBeVisible()
+            const series = await barRule(libraryHeader(page), false)
+            for (const f of series) fails.push(`${user} ${String(width)} series: ${f}`)
+            const rows = (await barRule(libraryHeader(page))).filter((f) => f.startsWith('adds a row'))
+            if (rows.length > 0) {
+              const at = await libraryHeader(page).evaluate((h) =>
+                ['라이브러리 탐색 열기', '라이브러리', '시리즈 검색 (초성 가능)', '계정']
+                  .map((n) => h.querySelector(`[aria-label^="${n}"]`) ?? [...h.querySelectorAll('button')].find((x) => x.textContent?.trim() === n))
+                  .map((e) => e?.getBoundingClientRect())
+                  .map((r) => (r === undefined ? '-' : [r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0)).join(',')))
+                  .join(' ; '),
+              )
+              console.log(`MB-6 series rows ${user} ${String(width)}: ${rows.join(' ')} — menu ; 라이브러리 ; search ; account = ${at}`)
+            }
+            const sn = await nameRule(libraryHeader(page))
+            names.push(`${user} ${String(width)} series ${sn.state} ${sn.width.toFixed(0)}`)
+            fails.push(...labelFails(`${user} ${String(width)} series`, user, width, sn))
+          }
           if (width === 360) {
             const at = await libraryHeader(page).evaluate((h) =>
               ['라이브러리 탐색 열기', '시리즈 검색 (초성 가능)', '계정']
@@ -2050,10 +2139,14 @@ test.describe('E-74 oidc mode', () => {
           } else await wakeChrome(page)
           await expect(bar).toHaveAttribute('data-visible', 'true')
           for (const f of await barRule(bar)) fails.push(`${user} ${String(width)} viewer: ${f}`)
+          const vn = await nameRule(bar)
+          names.push(`${user} ${String(width)} viewer ${vn.state} ${vn.width.toFixed(0)}`)
+          fails.push(...labelFails(`${user} ${String(width)} viewer`, user, width, vn))
         }
         await context.close()
       }
     }
+    console.log(`MB-6 label states: ${names.join(' | ')}`)
     expect(fails).toEqual([])
   })
 
@@ -2126,6 +2219,16 @@ test.describe('E-74 oidc mode', () => {
     expect(all.includes(sub) || all.includes(sub.slice(0, 8)), `${where}: no id`).toBe(false)
   }
 
+  /** Where the account sits and how tall its bar is, to the pixel: what a logout's waiting states must not move. */
+  async function accountSpot(bar: ReturnType<Page['locator']>): Promise<{ top: number; right: number; height: number } | null> {
+    return bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+      if (b === undefined || a === undefined) return null
+      return { top: Math.round(a.top), right: Math.round(a.right), height: Math.round(b.getBoundingClientRect().height) }
+    })
+  }
+
   /** The bar's controls outside the account whose centre a press would not reach (something lies over them). */
   async function missedControls(bar: ReturnType<Page['locator']>): Promise<string[]> {
     return bar.evaluateAll((all) => {
@@ -2149,7 +2252,9 @@ test.describe('E-74 oidc mode', () => {
 
   async function centreHits(page: Page, label: string): Promise<boolean> {
     return page.evaluate((label) => {
-      const button = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label)
+      const button = [...document.querySelectorAll('button')].find(
+        (b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label,
+      )
       const r = button?.getBoundingClientRect()
       const at = r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
       return button !== undefined && at !== null && button.contains(at)

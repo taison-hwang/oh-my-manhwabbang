@@ -16,23 +16,24 @@ type Phase = 'idle' | 'saving' | 'stalled'
 const LABEL: Readonly<Record<Phase, string>> = {
   idle: '로그아웃',
   saving: '저장 중…',
-  stalled: '저장 없이 로그아웃',
+  stalled: '저장 중…',
 }
+const LEAVE = '저장 없이 로그아웃'
 
 /**
  * The local logout, at the right of the header (MB-6) — the library's top bar
  * and the viewer's own. A top-level form POST: the answer is the server's
  * 로그아웃됨 page. The caller mounts it in oidc mode only.
  *
- * With `beforeSubmit` the one button carries the state, with no dialog to place:
- * 저장 중… while the viewer's unsent page lands (the POST ends the session that
- * write needs), then the logout follows by itself. If the wait outlasts the
- * limit the same button reads 저장 없이 로그아웃 under a notice, and only a click
- * on it posts before the write is done; the wait goes on behind it.
+ * With `beforeSubmit` the button reads 저장 중… while the viewer's unsent page
+ * lands (the POST ends the session that write needs), then the logout follows
+ * by itself. The button keeps one width in every state, so the bar's first row
+ * never moves (MB-6 r3): what the wait says, and the 저장 없이 로그아웃 offered
+ * once it outlasts the limit, open in a notice under the bar. Only a click on
+ * that one posts before the write is done; the wait goes on behind it.
  *
- * `compact` keeps the idle button to its icon below 768px; the waiting states
- * always say what they are. Space and Enter on the button are the button's:
- * the viewer listens for Space on the window to turn the page.
+ * `compact` keeps the button to its icon below 1024px. Space and Enter on the
+ * buttons are theirs: the viewer listens for Space on the window to turn the page.
  */
 export function LogoutButton({
   compact,
@@ -60,11 +61,11 @@ export function LogoutButton({
     // At the press, not at the POST: the other tabs stop drawing this session while L-2 still waits (ruling 9b).
     announceLogout()
     if (beforeSubmit === undefined) return
-    if (phase === 'stalled') {
+    if (phase === 'stalled' && (event.nativeEvent as SubmitEvent).submitter?.dataset.leave !== undefined) {
       leaving.current = true
       return
     }
-    if (phase === 'saving') {
+    if (phase !== 'idle') {
       event.preventDefault()
       return
     }
@@ -79,7 +80,6 @@ export function LogoutButton({
   }
 
   const noticeId = useId()
-  const iconOnly = compact && phase === 'idle'
 
   return (
     <form
@@ -93,26 +93,49 @@ export function LogoutButton({
       <Button
         type="submit"
         variant="secondary"
-        className={cn('gap-[7px] whitespace-nowrap text-sm', iconOnly && 'max-lg:w-9 max-lg:px-0')}
+        className={cn('gap-[7px] whitespace-nowrap text-sm', compact && 'max-lg:w-9 max-lg:px-0')}
         aria-label={LABEL[phase]}
         // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page, where Space turns it.
-        aria-disabled={phase === 'saving'}
-        aria-describedby={phase === 'stalled' ? noticeId : undefined}
+        aria-disabled={phase !== 'idle'}
+        aria-describedby={phase === 'idle' ? undefined : noticeId}
         onKeyDown={keepKey}
       >
         <LogOut size={14} aria-hidden={true} />
-        <span className={iconOnly ? 'max-lg:sr-only' : undefined}>{LABEL[phase]}</span>
+        {/* Both labels in one cell: the button is as wide as the wider in every state. */}
+        <span className={cn('grid', compact && 'max-lg:sr-only')} aria-hidden={true}>
+          {(['idle', 'saving'] as const).map((p) => (
+            <span key={p} className={cn('[grid-area:1/1]', LABEL[p] !== LABEL[phase] && 'invisible')}>
+              {LABEL[p]}
+            </span>
+          ))}
+        </span>
       </Button>
       {/* Not positioned against the form: the bar is the containing block, so the notice opens
           under the whole bar, over the content, and covers none of the bar's controls. */}
-      {phase === 'stalled' && (
-        <p
+      {phase !== 'idle' && (
+        <div
           id={noticeId}
           role="status"
-          className="absolute right-4 top-full z-10 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] rounded-md bg-surface px-3 py-2 text-xs text-ink shadow-md"
+          className="absolute right-4 top-full z-10 mt-1 flex w-max max-w-[min(20rem,calc(100vw-2rem))] flex-col items-end gap-2 rounded-md bg-surface px-3 py-2 text-xs text-ink shadow-md"
         >
-          읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.
-        </p>
+          <p>
+            {phase === 'saving'
+              ? '저장 중… 읽은 위치를 저장하면 로그아웃합니다.'
+              : '읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.'}
+          </p>
+          {phase === 'stalled' && (
+            <Button
+              type="submit"
+              variant="secondary"
+              className="text-sm"
+              aria-label={LEAVE}
+              data-leave=""
+              onKeyDown={keepKey}
+            >
+              {LEAVE}
+            </Button>
+          )}
+        </div>
       )}
     </form>
   )
@@ -158,9 +181,10 @@ function SelfAccount({
       role="group"
       aria-label={`계정 ${label.text}`}
       aria-describedby={label.hint === undefined ? undefined : hintId}
-      // Flex basis 0 and a grid whose label track may fall to 0: the bar places the
-      // picture and the logout alone, and the label takes only the room left over.
-      className="grid max-w-max grow basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]"
+      // Flex basis 0, no shrink, and a grid whose label track may fall to 0: the bar places
+      // the picture and the logout first, and the label takes the room left over, ahead of the
+      // bar's stretching element (its grow outweighs the rest's).
+      className="grid max-w-max shrink-0 grow-[10000] basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]"
     >
       <Avatar sub={user.sub} src={user.avatar_url} />
       {/* Below 768 the name is read, not drawn: the picture and the logout keep their room. */}

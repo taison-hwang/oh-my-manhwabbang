@@ -122,6 +122,27 @@ describe('LogoutButton', () => {
       submit.mockRestore()
     })
 
+    it('after the limit the bar button still reads 저장 중… and 저장 없이 로그아웃 lives in the notice under the bar (MB-6 r3)', async () => {
+      const submit = open()
+      const beforeSubmit = vi.fn<() => Promise<Result>>().mockResolvedValueOnce('timeout').mockReturnValue(never())
+      render(<LogoutButton compact={false} beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      const leave = await screen.findByRole('button', { name: '저장 없이 로그아웃' })
+      expect(screen.getByRole('status')).toContainElement(leave)
+      const held = screen.getByRole('button', { name: '저장 중…' })
+      expect(held).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(held)
+      expect(submit, 'the held button does not post').not.toHaveBeenCalled()
+      submit.mockRestore()
+    })
+
+    it('says 저장 중… in the notice under the bar while the write lands, even with the icon-only button', async () => {
+      const beforeSubmit = vi.fn<() => Promise<Result>>().mockReturnValue(never())
+      render(<LogoutButton compact beforeSubmit={beforeSubmit} />)
+      fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+      expect(await screen.findByRole('status')).toHaveTextContent('저장 중…')
+    })
+
     it('keeps waiting past the limit and posts when the write is done', async () => {
       const submit = open()
       const beforeSubmit = vi.fn<() => Promise<Result>>().mockResolvedValueOnce('timeout').mockResolvedValueOnce('settled')

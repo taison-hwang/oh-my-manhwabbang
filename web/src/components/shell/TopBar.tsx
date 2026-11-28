@@ -36,12 +36,29 @@ const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
   { value: 'books', label: '권 수' },
 ]
 
-// Grow order with an account: the sort box first (it wraps otherwise), then the navigation (the
-// search up to its width), the account's label last. Below 720 px the three do not fit one row,
-// so the sort box takes the second row and the account stays on the first.
-const ACCOUNT_NAV = 'flex max-w-max grow-[100] basis-0 flex-wrap items-center gap-3'
-const ACCOUNT_BOX =
-  'max-[719px]:order-1 max-[719px]:basis-full min-[720px]:ml-auto min-[720px]:max-w-max min-[720px]:grow-[10000] min-[720px]:basis-0'
+// With an account the account never wraps: it holds the first row's right end in every state.
+// From the width where navigation, the sort box and the account share a row (720 px; 1280 px on a
+// series screen, whose 라이브러리 button that row has no room for below), the bar is one row of two:
+// the rest, which asks for its controls in one row at their minimum, and the account, whose label
+// takes what is left up to its cap before the search field grows. Narrower, the bar is a grid: the
+// navigation and the account share the first row, the account fixed in its last cell with its
+// label first, and the sort box has the row below, as wide as the bar (MB-6 r3, ui-spec §8.7).
+const ACCOUNT_LAYOUT = {
+  home: {
+    header:
+      'items-start max-[719px]:grid max-[719px]:grid-cols-[minmax(0,1fr)_auto] max-[719px]:[&>[data-testid=header-account]]:col-start-2 max-[719px]:[&>[data-testid=header-account]]:row-start-1',
+    rest: 'flex grow flex-wrap items-center gap-3 max-[719px]:contents',
+    nav: 'flex grow flex-wrap items-center gap-3 max-[719px]:col-start-1 max-[719px]:row-start-1',
+    box: 'max-[719px]:col-span-2 min-[720px]:ml-auto',
+  },
+  series: {
+    header:
+      'items-start max-xl:grid max-xl:grid-cols-[minmax(0,1fr)_auto] max-xl:[&>[data-testid=header-account]]:col-start-2 max-xl:[&>[data-testid=header-account]]:row-start-1',
+    rest: 'flex grow flex-wrap items-center gap-3 max-xl:contents',
+    nav: 'flex grow flex-wrap items-center gap-3 max-xl:col-start-1 max-xl:row-start-1',
+    box: 'max-xl:col-span-2 xl:ml-auto',
+  },
+} as const
 
 const VIEW_OPTIONS: readonly SegOption<ViewMode>[] = [
   { value: 'grid', label: '그리드', icon: <LayoutGrid size={13} /> },
@@ -83,6 +100,7 @@ export function TopBar({
   account,
   className,
 }: TopBarProps) {
+  const layout = ACCOUNT_LAYOUT[showBack ? 'series' : 'home']
   return (
     // The banner landmark (audit #6).
     <header
@@ -92,181 +110,183 @@ export function TopBar({
         // content band below it — an unpositioned sibling's box-shadow is
         // painted before the next sibling's background, so the bar would have
         // cast onto nothing.
-        'relative z-sticky flex flex-none flex-wrap items-center gap-3 bg-surface px-4 py-3 shadow-md',
-        // A row the account has alone (its wider waiting labels can wrap it) still ends at the right.
-        account !== undefined && 'justify-between max-[719px]:[&>[data-testid=header-account]]:ml-auto',
+        'relative z-sticky flex flex-none gap-3 bg-surface px-4 py-3 shadow-md',
+        account === undefined ? 'flex-wrap items-center' : layout.header,
         className,
       )}
     >
-      {/* With an account the bar is three groups — navigation, the sort box, the account — so the
-          account can hold the first row's right end (MB-6, ui-spec §8.7). Without one the groups
-          are `contents` and the bar is the flat row it always was. */}
-      <div className={account === undefined ? 'contents' : ACCOUNT_NAV}>
-        <Button
-          variant="secondary"
-          icon
-          className="lg:hidden"
-          onClick={onOpenDrawer}
-          aria-label="라이브러리 탐색 열기"
-        >
-          <Menu size={16} aria-hidden={true} />
-        </Button>
-
-        {showBack && (
-          <Button variant="secondary" className="gap-[7px] text-sm" onClick={onBack}>
-            <ArrowLeft size={13} aria-hidden={true} />
-            라이브러리
+      {/* With an account: the rest (navigation, the sort box) and the account (MB-6, ui-spec §8.7).
+          Without one the groups are `contents` and the bar is the flat row it always was. */}
+      <div className={account === undefined ? 'contents' : layout.rest}>
+        <div className={account === undefined ? 'contents' : layout.nav}>
+          <Button
+            variant="secondary"
+            icon
+            className="lg:hidden"
+            onClick={onOpenDrawer}
+            aria-label="라이브러리 탐색 열기"
+          >
+            <Menu size={16} aria-hidden={true} />
           </Button>
-        )}
 
-        {/* No trailing spacer: the field itself is the elastic element now, so the
-            controls sit against it instead of against the right edge.
-
-            ## Both decorations are *inside* the field, so both take cream ink
-
-            The icon and the ⌘K hint are siblings positioned over the `.input`,
-            not children of it, so nothing about the class reaches them — but the
-            reader sees them on the field's surface, and E-42 makes that surface
-            an absolute cream in every theme. `--ink-dim` is a pale teal in the dark
-            theme, i.e. **1.50:1** on that cream: the two marks would vanish in
-            exactly the theme where the field looks most like a control.
-            `--on-control-dim` is the absolute dim ink for it — 5.90 washed on the
-            fill — and it is the same ink the field's own placeholder uses, which
-            is what these two should agree with. The chip below takes the *full*
-            absolute ink instead, for a reason measured on the render rather than
-            on the tokens: see its own note. */}
-        <div
-          className={cn(
-            'relative min-w-[220px] md:max-w-[400px]',
-            // A one-track grid, so the field's intrinsic sizes are 220 and 400 (a flex item's are its
-            // content's): the navigation group places on 220 and grows to 400 before the account's
-            // label gets any room. Below 400 px the floor is 184, what the menu and the account leave
-            // of a 360 px row (MB-6, ui-spec §8.7).
-            account === undefined
-              ? 'flex-[1_1_260px]'
-              : 'grid flex-[1_1_220px] grid-cols-[minmax(220px,400px)] max-[399px]:min-w-[184px] max-[399px]:basis-[184px] max-[399px]:grid-cols-[minmax(184px,400px)]',
+          {showBack && (
+            <Button variant="secondary" className="gap-[7px] text-sm" onClick={onBack}>
+              <ArrowLeft size={13} aria-hidden={true} />
+              라이브러리
+            </Button>
           )}
-        >
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-[11px] top-1/2 -translate-y-1/2 text-on-control-dim"
-          >
-            <Search size={15} />
-          </span>
-          <Input
-            type="search"
-            name="q"
-            value={query}
-            onChange={(e) => {
-              onQueryChange(e.target.value)
-            }}
-            placeholder="시리즈 검색 (초성 가능)"
-            aria-label="시리즈 검색 (초성 가능)"
-            className="pl-[34px] pr-[52px]"
-          />
-          {/* E-46 turns the hint back into an **outlined chip**, and the reason
-              the outline works now is the reason it did not before.
 
-              E-42 made it a recess because `border-rule` was a theme-relative
-              hairline drawn on a fill that no longer flipped with it: barely
-              visible in light, a hard dark line in dark, so the same chip read as
-              two different things in the two themes. `--control-border` is an
-              absolute, like the fill it is drawn on, so that split cannot happen
-              — the chip looks identical in both themes, which is what a hint
-              sitting inside an absolute control should do.
+          {/* No trailing spacer: the field itself is the elastic element now, so the
+              controls sit against it instead of against the right edge.
 
-              The recess also carried a defect worth not re-introducing.
-              `--shadow-control-inset` is sized for a 36px control (3px offset,
-              7px blur) and this chip is 14.8px tall, so the two lobes met in the
-              middle and no pixel of it was actually `--control-well`: the
-              top-left was ochre and the bottom-right near-white. Against the real
-              top-left pixels the dim ink measured 4.55 washed — under AA — while
-              the declared pair read 5.65 and looked fine. A flat 1px box has one
-              ground and the declared pair is the real one, so that whole class of
-              gap closes with it.
+              ## Both decorations are *inside* the field, so both take cream ink
 
-              **The ink is `--on-control-dim` and not the prototype's
-              neutral-600.** On this field neutral-600 is 4.60 washed and **4.39
-              at peak grain**, i.e. under AA at 11px — the same measured refusal
-              E-32 §4 made of three of its own prototype's colours. The dim
-              control ink is 6.37 washed with 5.97 at peak.
-
-              `font-ui`, because a keycap is a keycap: the prototype sends `.kbd`
-              to the sans for the same reason it sends every numeral there. */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2 border border-control-border px-[5px] font-ui text-xs tracking-[.04em] text-on-control-dim"
-          >
-            {commandKeyHint()}
-          </span>
-        </div>
-
-        {scanning && (
-          <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
-            <span aria-hidden="true" className="h-[2px] w-[96px] bg-fill-track">
-              <span className="block h-full bg-accent" style={{ width: `${scanPercent.toString()}%` }} />
-            </span>
-            {`${scanPercent.toString()}%`}
-          </div>
-        )}
-      </div>
-
-      {/* **The sort group and the view toggle sit against the right edge**, and
-          they are **one box** so that they stay together while doing it.
-
-          `ml-auto` is what moves them: it eats the slack the search field leaves
-          once the field has hit its 400px cap, so the controls travel with the
-          right edge instead of trailing the field across an otherwise empty bar.
-          The field keeps `flex-[1_1_260px]` — it still takes the space it is
-          entitled to; what changes is where the *leftover* goes.
-
-          The wrapper is not tidiness. Put `ml-auto` on the sort group alone and
-          the two controls are independent flex items of a **wrapping** bar: at
-          768 the sort group ends line 1 flush right and the toggle starts line 2
-          flush *left*, 520px from the edge its sibling is pinned to (measured).
-          Two `ml-auto`s are worse — the free space splits between them and the
-          pair comes apart. One box with its own `flex-wrap` and `justify-end`
-          keeps them adjacent at every width and right-aligned on whatever line
-          they land on, including when the box itself wraps internally at 320.
-
-          The scan indicator, when it is on, stays with the field on the left —
-          it is a report about the library, not a control. */}
-      <div className={cn('flex flex-wrap items-center justify-end gap-3', account === undefined ? 'ml-auto' : ACCOUNT_BOX)}>
-        <div className="flex items-center gap-2">
-          <span
+              The icon and the ⌘K hint are siblings positioned over the `.input`,
+              not children of it, so nothing about the class reaches them — but the
+              reader sees them on the field's surface, and E-42 makes that surface
+              an absolute cream in every theme. `--ink-dim` is a pale teal in the dark
+              theme, i.e. **1.50:1** on that cream: the two marks would vanish in
+              exactly the theme where the field looks most like a control.
+              `--on-control-dim` is the absolute dim ink for it — 5.90 washed on the
+              fill — and it is the same ink the field's own placeholder uses, which
+              is what these two should agree with. The chip below takes the *full*
+              absolute ink instead, for a reason measured on the render rather than
+              on the tokens: see its own note. */}
+          <div
             className={cn(
-              'hidden items-center gap-[6px] font-ui text-3xs uppercase tracking-[.1em] text-ink-dim',
-              account === undefined ? 'md:inline-flex' : 'xl:inline-flex',
+              'relative min-w-[220px] md:max-w-[400px]',
+              // A width, not a basis: Chrome sizes the rest's one-row ask from widths. Below 400 px the
+              // floor is 184, what the menu and the account leave of a 360 px row (MB-6, ui-spec §8.7).
+              account === undefined
+                ? 'flex-[1_1_260px]'
+                : 'w-[220px] max-w-[400px] grow max-[399px]:w-[184px] max-[399px]:min-w-[184px]',
             )}
           >
-            <ArrowDownNarrowWide size={13} aria-hidden={true} />
-            Sort
-          </span>
-          <select
-            // Its natural width with an account: the 132px floor is the 8px that 768 lacks for one row.
-            className={cn('input w-auto cursor-pointer text-base', account === undefined && 'md:min-w-[132px]')}
-            name="sort"
-            value={sort}
-            aria-label="정렬"
-            onChange={(e) => {
-              onSortChange(e.target.value as SortKey)
-            }}
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-[11px] top-1/2 -translate-y-1/2 text-on-control-dim"
+            >
+              <Search size={15} />
+            </span>
+            <Input
+              type="search"
+              name="q"
+              value={query}
+              onChange={(e) => {
+                onQueryChange(e.target.value)
+              }}
+              placeholder="시리즈 검색 (초성 가능)"
+              aria-label="시리즈 검색 (초성 가능)"
+              className="pl-[34px] pr-[52px]"
+            />
+            {/* E-46 turns the hint back into an **outlined chip**, and the reason
+                the outline works now is the reason it did not before.
+
+                E-42 made it a recess because `border-rule` was a theme-relative
+                hairline drawn on a fill that no longer flipped with it: barely
+                visible in light, a hard dark line in dark, so the same chip read as
+                two different things in the two themes. `--control-border` is an
+                absolute, like the fill it is drawn on, so that split cannot happen
+                — the chip looks identical in both themes, which is what a hint
+                sitting inside an absolute control should do.
+
+                The recess also carried a defect worth not re-introducing.
+                `--shadow-control-inset` is sized for a 36px control (3px offset,
+                7px blur) and this chip is 14.8px tall, so the two lobes met in the
+                middle and no pixel of it was actually `--control-well`: the
+                top-left was ochre and the bottom-right near-white. Against the real
+                top-left pixels the dim ink measured 4.55 washed — under AA — while
+                the declared pair read 5.65 and looked fine. A flat 1px box has one
+                ground and the declared pair is the real one, so that whole class of
+                gap closes with it.
+
+                **The ink is `--on-control-dim` and not the prototype's
+                neutral-600.** On this field neutral-600 is 4.60 washed and **4.39
+                at peak grain**, i.e. under AA at 11px — the same measured refusal
+                E-32 §4 made of three of its own prototype's colours. The dim
+                control ink is 6.37 washed with 5.97 at peak.
+
+                `font-ui`, because a keycap is a keycap: the prototype sends `.kbd`
+                to the sans for the same reason it sends every numeral there. */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2 border border-control-border px-[5px] font-ui text-xs tracking-[.04em] text-on-control-dim"
+            >
+              {commandKeyHint()}
+            </span>
+          </div>
+
+          {scanning && (
+            <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
+              <span aria-hidden="true" className="h-[2px] w-[96px] bg-fill-track">
+                <span className="block h-full bg-accent" style={{ width: `${scanPercent.toString()}%` }} />
+              </span>
+              {`${scanPercent.toString()}%`}
+            </div>
+          )}
         </div>
 
-        <Seg
-          value={view}
-          options={VIEW_OPTIONS}
-          onChange={onViewChange}
-          aria-label="보기 방식"
-          className="flex-none whitespace-nowrap"
-        />
+        {/* **The sort group and the view toggle sit against the right edge**, and
+            they are **one box** so that they stay together while doing it.
+
+            `ml-auto` is what moves them: it eats the slack the search field leaves
+            once the field has hit its 400px cap, so the controls travel with the
+            right edge instead of trailing the field across an otherwise empty bar.
+            The field keeps `flex-[1_1_260px]` — it still takes the space it is
+            entitled to; what changes is where the *leftover* goes.
+
+            The wrapper is not tidiness. Put `ml-auto` on the sort group alone and
+            the two controls are independent flex items of a **wrapping** bar: at
+            768 the sort group ends line 1 flush right and the toggle starts line 2
+            flush *left*, 520px from the edge its sibling is pinned to (measured).
+            Two `ml-auto`s are worse — the free space splits between them and the
+            pair comes apart. One box with its own `flex-wrap` and `justify-end`
+            keeps them adjacent at every width and right-aligned on whatever line
+            they land on, including when the box itself wraps internally at 320.
+
+            The scan indicator, when it is on, stays with the field on the left —
+            it is a report about the library, not a control. */}
+        <div className={cn('flex flex-wrap items-center justify-end gap-3', account === undefined ? 'ml-auto' : layout.box)}>
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                'hidden items-center gap-[6px] font-ui text-3xs uppercase tracking-[.1em] text-ink-dim',
+                account === undefined ? 'md:inline-flex' : 'xl:inline-flex',
+              )}
+            >
+              <ArrowDownNarrowWide size={13} aria-hidden={true} />
+              Sort
+            </span>
+            <select
+              // Its natural width with an account: the 132px floor is the 8px that 768 lacks for one row.
+              className={cn('input w-auto cursor-pointer text-base', account === undefined && 'md:min-w-[132px]')}
+              name="sort"
+              value={sort}
+              aria-label="정렬"
+              onChange={(e) => {
+                onSortChange(e.target.value as SortKey)
+              }}
+            >
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <Seg
+            value={view}
+            options={VIEW_OPTIONS}
+            onChange={onViewChange}
+            aria-label="보기 방식"
+            // With an account, icons only below 1280: the room the account's label needs (labels stay read).
+            className={cn(
+              'flex-none whitespace-nowrap',
+              account !== undefined && 'max-xl:[&_.seg-opt>span]:mr-0 max-xl:[&_.seg-opt]:text-[0px]',
+            )}
+          />
+        </div>
       </div>
       {/* Last, so the right end is the account's: a notifications icon goes just before it
           when signup requests land (ui-spec §4.2: notifications → account → logout). */}
