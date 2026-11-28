@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, BrowserContextOptions, Page } from '@playwright/test'
 
 import {
   SERIES,
@@ -2010,12 +2010,12 @@ test.describe('E-74 oidc mode', () => {
       for (const i of items) {
         if (i.r.left < -1 || i.r.right > window.innerWidth + 1) fails.push(`${i.name} off screen`)
       }
-      for (let x = 0; x < items.length; x++) {
-        for (let y = x + 1; y < items.length; y++) {
-          const p = items[x].r
-          const q = items[y].r
+      for (const [x, one] of items.entries()) {
+        for (const other of items.slice(x + 1)) {
+          const p = one.r
+          const q = other.r
           if (p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1) {
-            fails.push(`${items[x].name} overlaps ${items[y].name}`)
+            fails.push(`${one.name} overlaps ${other.name}`)
           }
         }
       }
@@ -2437,7 +2437,7 @@ test.describe('E-74 oidc mode', () => {
     const probe = (n: Need | null, how: 'hide' | 'remove' | 'extra' | 'extra-input' | 'restore') =>
       bar.evaluateAll(
         (all, [n, how]) => {
-          const w = window as unknown as { mb6?: { x: Element; parent: Node; next: Node | null; style: HTMLStyleElement } }
+          const w = window as unknown as { mb6?: { x: Element; parent: Node; next: Node | null; style: HTMLStyleElement } | undefined }
           if (how === 'restore') {
             const k = w.mb6
             if (k === undefined) return
@@ -2637,7 +2637,7 @@ test.describe('E-74 oidc mode', () => {
       libraryHeader(page).evaluateAll((all, how) => {
         const b = all.find((el) => el.getBoundingClientRect().width > 0)
         const field = b?.querySelector('input[type="search"]')?.parentElement
-        if (!field?.parentElement) return
+        if (b === undefined || !field?.parentElement) return
         if (how === 'dummy') {
           const d = document.createElement('div')
           d.dataset.testid = 'wide-dummy'
@@ -2689,7 +2689,10 @@ test.describe('E-74 oidc mode', () => {
   test('(z5) @profile at N − 0.8 px each bar is laid out as below N, at N as from N (MB-6 r4)', async ({ playwright }) => {
     test.setTimeout(300_000)
     const zoomed = await playwright.chromium.launch({ channel: 'chrome', args: ['--force-device-scale-factor=1.25', '--window-size=1400,900'] })
-    const context = await zoomed.newContext({ baseURL: BASE, viewport: null, deviceScaleFactor: undefined, isMobile: undefined, hasTouch: undefined, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    // The project's `use` (Desktop Chrome) reaches this browser's contexts too; a null viewport takes none of its
+    // scale factor or mobile flags, so they are unset here.
+    const unset = { deviceScaleFactor: undefined, isMobile: undefined, hasTouch: undefined } as unknown as BrowserContextOptions
+    const context = await zoomed.newContext({ ...unset, baseURL: BASE, viewport: null, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
     const page = await context.newPage()
     await signIn(page, 'alice')
     const { cloverSid, cloverBook } = await facts(page)
@@ -2765,7 +2768,7 @@ test.describe('E-74 oidc mode', () => {
         const widths = RULE_WIDTHS.filter((w) => (w < 768) === touch)
         const context = await browser.newContext({
           baseURL: BASE,
-          viewport: { width: widths[0], height: 900 },
+          viewport: { width: widths[0] ?? RULE_WIDTHS[0], height: 900 },
           ...(touch ? { hasTouch: true, isMobile: true } : {}),
         })
         const page = await context.newPage()
