@@ -1948,6 +1948,9 @@ test.describe('E-74 oidc mode', () => {
         const box = await viewer(page).boundingBox()
         await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
       } else await wakeChrome(page)
+      await expect(viewerTopBar(page)).toHaveAttribute('data-visible', 'true')
+      // The bar fades in: the capture waits for the end of the fade, not its first frame.
+      await expect.poll(() => viewerTopBar(page).evaluate((el) => getComputedStyle(el).opacity)).toBe('1')
       await expect(viewerTopBar(page).getByTestId('header-account')).toBeVisible()
       await shot('viewer')
       await context.close()
@@ -2102,11 +2105,28 @@ test.describe('E-74 oidc mode', () => {
           const lib = await nameRule(libraryHeader(page))
           names.push(`${user} ${String(width)} library ${lib.state} ${lib.width.toFixed(0)}`)
           fails.push(...labelFails(`${user} ${String(width)} library`, user, width, lib))
+          if (width === 360) {
+            const at = await libraryHeader(page).evaluate((h) =>
+              ['라이브러리 탐색 열기', '시리즈 검색 (초성 가능)', '계정']
+                .map((n) => h.querySelector(`[aria-label^="${n}"]`)?.getBoundingClientRect())
+                .map((r) => (r === undefined ? '-' : [r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(1)).join(',')))
+                .join(' ; ') + ` ; header height ${h.getBoundingClientRect().height.toFixed(1)}`,
+            )
+            console.log(`MB-6 360 library ${user}: menu ; search ; account = ${at}`)
+          }
           if (user === 'alice' || user === 'bob') {
             await page.goto(`/series/${cloverSid}`)
             await expect(libraryHeader(page).getByRole('button', { name: '라이브러리', exact: true })).toBeVisible()
             const series = await barRule(libraryHeader(page), false)
             for (const f of series) fails.push(`${user} ${String(width)} series: ${f}`)
+            if (user === 'alice') {
+              const where = await libraryHeader(page).evaluate((h) => {
+                const box = h.querySelector('select[name="sort"]')?.getBoundingClientRect()
+                const acct = h.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+                return `header ${h.getBoundingClientRect().height.toFixed(0)}px, account top ${acct?.top.toFixed(0) ?? '-'}, sort top ${box?.top.toFixed(0) ?? '-'}`
+              })
+              console.log(`MB-6 series ${String(width)}: ${where}`)
+            }
             const rows = (await barRule(libraryHeader(page))).filter((f) => f.startsWith('adds a row'))
             if (rows.length > 0) {
               const at = await libraryHeader(page).evaluate((h) =>
@@ -2121,15 +2141,6 @@ test.describe('E-74 oidc mode', () => {
             const sn = await nameRule(libraryHeader(page))
             names.push(`${user} ${String(width)} series ${sn.state} ${sn.width.toFixed(0)}`)
             fails.push(...labelFails(`${user} ${String(width)} series`, user, width, sn))
-          }
-          if (width === 360) {
-            const at = await libraryHeader(page).evaluate((h) =>
-              ['라이브러리 탐색 열기', '시리즈 검색 (초성 가능)', '계정']
-                .map((n) => h.querySelector(`[aria-label^="${n}"]`)?.getBoundingClientRect())
-                .map((r) => (r === undefined ? '-' : [r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(1)).join(',')))
-                .join(' ; ') + ` ; header height ${h.getBoundingClientRect().height.toFixed(1)}`,
-            )
-            console.log(`MB-6 360 library ${user}: menu ; search ; account = ${at}`)
           }
           await openViewerDirect(page, cloverSid, cloverBook, 1)
           const bar = viewerTopBar(page)
