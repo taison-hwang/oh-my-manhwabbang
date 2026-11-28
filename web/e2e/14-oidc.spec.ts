@@ -671,7 +671,7 @@ test.describe('E-74 oidc mode', () => {
       else await logout.click()
       await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
       expect(await accountSpot(bar), '저장 중…: the account and the bar are where they were').toEqual(before)
-      expect(await missedControls(bar), '저장 중…: every other control of the bar takes a press at its centre').toEqual([])
+      expect(await missedControls(bar), '저장 중…: the drawn controls of the bar take a press at their centre').toEqual([])
       // Off the bar, so no pointer rests on it to hold it up.
       if (!c.touch) await page.mouse.move(centre.x, centre.y)
 
@@ -696,7 +696,7 @@ test.describe('E-74 oidc mode', () => {
       await expect(page.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await expect(leave).toBeVisible()
       if (c.touch) await page.screenshot({ path: shotPath('mb6-held-400-viewer.png') })
-      expect(await missedControls(bar), '저장 없이 로그아웃: every other control of the bar takes a press at its centre').toEqual([])
+      expect(await missedControls(bar), '저장 없이 로그아웃: the drawn controls of the bar take a press at their centre').toEqual([])
       expect(await accountSpot(bar), '저장 없이 로그아웃: the account and the bar are where they were').toEqual(before)
       expect(await screen(), 'the button centre is what a tap or click lands on').toEqual({
         fullscreen: c.fullscreen,
@@ -1518,14 +1518,14 @@ test.describe('E-74 oidc mode', () => {
       await expect(saving).toBeVisible()
       expect(await accountSpot(h.nav), '저장 중…: the account and the bar are where they were').toEqual(before)
       expect(await centreHits(h.page, '저장 중…'), '저장 중… under the pointer').toBe(true)
-      expect(await missedControls(h.nav), "저장 중…: the header's other controls take a press").toEqual([])
+      expect(await missedControls(h.nav), "저장 중…: the header's drawn controls take a press").toEqual([])
       const leave = h.nav.getByRole('button', { name: '저장 없이 로그아웃' })
       await expect(leave, 'the wait ran out').toBeVisible({ timeout: 45_000 })
       await expect(h.nav.getByText('읽은 위치 저장이 아직 끝나지 않았습니다.', { exact: false })).toBeVisible()
       await headerHolds(h.page, h.nav, `${c.name}, stalled`, true)
       expect(await accountSpot(h.nav), '저장 없이 로그아웃: the account and the bar are where they were').toEqual(before)
       if (c.touch) await h.page.screenshot({ path: shotPath('mb6-held-400-library.png') })
-      expect(await missedControls(h.nav), "저장 없이 로그아웃: the header's other controls take a press").toEqual([])
+      expect(await missedControls(h.nav), "저장 없이 로그아웃: the header's drawn controls take a press").toEqual([])
       expect(await centreHits(h.page, '저장 없이 로그아웃'), 'the button centre is what a tap or click lands on').toBe(true)
       expect(h.posts.logout).toBe(0)
       if (c.touch) await leave.tap()
@@ -1976,7 +1976,7 @@ test.describe('E-74 oidc mode', () => {
    * MB-6's rule for both bars, as a table: at every width the account (picture, label, logout)
    * ends the bar's first row, the logout against the bar's right padding; what wraps when a row
    * overflows is the other controls, never the account; the account adds no row (the bar is as
-   * tall with the account hidden); every control is on screen and none overlaps another.
+   * tall with the account hidden); every drawn control is on screen and none overlaps another.
    */
   const RULE_WIDTHS = [360, 400, 600, 740, 768, 900, 1024, 1280, 1440] as const
   async function barRule(bar: ReturnType<Page['locator']>, rows = true): Promise<string[]> {
@@ -1992,6 +1992,7 @@ test.describe('E-74 oidc mode', () => {
       const sel = 'input, select, button, [role="radiogroup"], [role="group"], [role="heading"]'
       const visible = (el: Element) => {
         const r = el.getBoundingClientRect()
+        // Layout of what is drawn: under 8 px is a visually hidden radio or word; presence is `NEEDS`' (stateRule).
         return r.width >= 8 && r.height >= 8 && getComputedStyle(el).visibility !== 'hidden'
       }
       const outside = [...b.querySelectorAll(sel)].filter((el) => !area.contains(el) && visible(el))
@@ -2291,63 +2292,189 @@ test.describe('E-74 oidc mode', () => {
   })
 
   /**
-   * A bar in any state (MB-6 r4 (3)), in this order: the picture and the logout are on screen and the logout's
-   * right edge is on the bar's right padding; the account is on the first row; every control of the bar,
-   * the account's included, is on screen and takes a press at its centre; nothing overlaps. Rows may grow.
+   * The controls each bar must have in each state (MB-6 r5), named here rather than read off the page, so one
+   * that is gone is a failure and not one fewer to check. `text`: what the element's own text starts with.
+   * `below`: there only below that width (the code's `lg:hidden`), absent or undrawn from it. `account`: inside
+   * the account area. `state`: only in that state.
    */
-  async function stateRule(bar: ReturnType<Page['locator']>, held = false): Promise<string[]> {
-    const own = await bar.evaluateAll((all, held) => {
+  interface Need {
+    name: string
+    sel: string
+    text?: string
+    below?: number
+    account?: true
+    state?: 'held' | 'override'
+  }
+  const SEG = (group: string, options: [string, string][]): Need[] =>
+    options.map(([value, label]) => ({ name: `${group} ${label}`, sel: `[role="radiogroup"][aria-label="${group}"] label[data-value="${value}"]` }))
+  const ACCOUNT_NEEDS: Need[] = [
+    { name: '로그아웃', sel: 'form[action$="/api/auth/logout"] > button', account: true },
+    { name: '저장 없이 로그아웃', sel: 'button[data-leave]', account: true, state: 'held' },
+  ]
+  const SHELF_NEEDS: Need[] = [
+    { name: '메뉴', sel: 'button[aria-label="라이브러리 탐색 열기"]', below: 1024 },
+    { name: '검색', sel: 'input[type="search"]' },
+    { name: '정렬', sel: 'select[aria-label="정렬"]' },
+    ...SEG('보기 방식', [
+      ['grid', '그리드'],
+      ['list', '리스트'],
+    ]),
+  ]
+  const NEEDS: Record<'library' | 'series' | 'viewer', Need[]> = {
+    library: [...SHELF_NEEDS, ...ACCOUNT_NEEDS],
+    series: [{ name: '라이브러리', sel: 'button', text: '라이브러리' }, ...SHELF_NEEDS, ...ACCOUNT_NEEDS],
+    viewer: [
+      { name: '뒤로', sel: 'button', text: '뒤로' },
+      { name: '라이브러리', sel: 'button[data-role="viewer-library"]' },
+      { name: '표지로', sel: 'button', text: '표지로' },
+      { name: '개별 설정 칩', sel: 'button[data-role="viewer-override-chip"]', state: 'override' },
+      ...SEG('표시 모드', [
+        ['single', '단면'],
+        ['spread', '양면'],
+        ['vertical', '세로'],
+      ]),
+      ...SEG('읽기 방향', [
+        ['ltr', 'L→R'],
+        ['rtl', 'R→L'],
+      ]),
+      ...SEG('맞춤', [
+        ['width', '너비'],
+        ['height', '높이'],
+        ['contain', '화면'],
+        ['original', '원본'],
+      ]),
+      ...ACCOUNT_NEEDS,
+    ],
+  }
+  type Kind = keyof typeof NEEDS
+  type State = 'held' | 'override' | undefined
+  const needsOf = (kind: Kind, state: State) => NEEDS[kind].filter((n) => n.state === undefined || n.state === state)
+
+  /**
+   * A bar in a state (MB-6 r4 (3), r5): the picture is on screen; each control of `NEEDS` for the bar and state
+   * is there, drawn, on screen and takes a press at its centre, or — one with `below`, at or past that width —
+   * is absent or undrawn; a drawn control not in the table fails as unlisted; then `barRule` without its row rule.
+   */
+  async function stateRule(bar: ReturnType<Page['locator']>, kind: Kind, state?: State): Promise<string[]> {
+    const own = await bar.evaluateAll((all, needs) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
       if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
       const fails: string[] = []
       const picture = area.firstElementChild?.getBoundingClientRect()
-      const logout = area.querySelector<HTMLElement>('form[action$="/api/auth/logout"] > button, form[action$="/api/auth/logout"] button')
-      for (const [name, r] of [
-        ['picture', picture],
-        ['logout', logout?.getBoundingClientRect()],
-      ] as const) {
-        if (r === undefined) fails.push(`no ${name}`)
-        else if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
-          fails.push(`${name} off screen at x ${r.left.toFixed(0)}–${r.right.toFixed(0)}`)
-        }
+      if (picture === undefined) fails.push('no picture')
+      else if (picture.left < -1 || picture.right > window.innerWidth + 1 || picture.top < -1 || picture.bottom > window.innerHeight + 1) {
+        fails.push('picture off screen')
       }
-      // The controls that must be there, drawn, on screen and pressable at their centre — none is skipped for
-      // being small or gone: the logout, after the limit the notice's 저장 없이 로그아웃, and the bar's own
-      // search field, sort select, segmented controls and 라이브러리 / 뒤로 buttons wherever the bar has them.
-      const required: [string, Element | null | undefined][] = [
-        ['logout', logout],
-        ...(held ? ([['저장 없이 로그아웃', area.querySelector('button[data-leave]')]] as [string, Element | null][]) : []),
-        ...[...b.querySelectorAll('input[type="search"], select, [role="radiogroup"]')].map(
-          (x): [string, Element] => [x.getAttribute('aria-label') ?? x.tagName, x],
-        ),
-        ...[...b.querySelectorAll('button')]
-          .filter((x) => ['라이브러리', '뒤로'].includes(x.textContent?.trim() ?? ''))
-          .map((x): [string, Element] => [x.textContent?.trim() ?? '', x]),
-      ]
-      for (const [name, x] of required) {
-        if (x === null || x === undefined) {
-          fails.push(`no ${name}`)
+      const drawn = (x: Element) => {
+        const r = x.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && getComputedStyle(x).visibility !== 'hidden'
+      }
+      const found: Element[] = []
+      for (const n of needs) {
+        const x = [...b.querySelectorAll(n.sel)].find(
+          (el) => (n.account === true) === area.contains(el) && (n.text === undefined || (el.textContent?.trim().startsWith(n.text) ?? false)),
+        )
+        if (n.below !== undefined && window.innerWidth >= n.below) {
+          if (x !== undefined) found.push(x)
+          if (x !== undefined && drawn(x)) fails.push(`${n.name} is drawn from ${String(n.below)}px`)
           continue
         }
+        if (x === undefined) {
+          fails.push(`no ${n.name}`)
+          continue
+        }
+        found.push(x)
         const r = x.getBoundingClientRect()
-        if (r.width < 8 || r.height < 8 || getComputedStyle(x).visibility === 'hidden') {
-          fails.push(`${name} is not drawn (${r.width.toFixed(0)}×${r.height.toFixed(0)})`)
+        if (!drawn(x)) {
+          fails.push(`${n.name} is not drawn (${r.width.toFixed(0)}×${r.height.toFixed(0)})`)
           continue
         }
         if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
-          fails.push(`${name} off screen`)
+          fails.push(`${n.name} off screen`)
           continue
         }
-        // A segmented control takes its press on an option; the group's centre may fall between two.
-        const target = x.getAttribute('role') === 'radiogroup' ? (x.querySelector('label') ?? x) : x
-        const t = target.getBoundingClientRect()
-        const at = document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2)
-        if (at === null || !target.contains(at)) fails.push(`${name} takes no press at its centre`)
+        const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        if (at === null || !x.contains(at)) fails.push(`${n.name} takes no press at its centre`)
+      }
+      // A control with no box is one nobody can see or press; a seg's radio is inside its label.
+      const controls = 'button, select, input:not([type="radio"]), a[href], [role="radiogroup"] label, [tabindex]:not([tabindex="-1"])'
+      for (const el of b.querySelectorAll(controls)) {
+        if (drawn(el) && !found.some((f) => f === el || f.contains(el))) {
+          fails.push(`unlisted control ${(el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 30)}`)
+        }
       }
       return fails
-    }, held)
-    return [...own, ...(await barRule(bar, false)), ...(await missedControls(bar)).map((m) => `${m} takes no press at its centre`)]
+    }, needsOf(kind, state))
+    return [...own, ...(await barRule(bar, false))]
+  }
+
+  /**
+   * The table checks itself (MB-6 r5 (4)): each control of `NEEDS` for the bar and state, hidden (`display:none`)
+   * and then taken out of the DOM, makes `stateRule` fail naming it, and an extra drawn button makes it fail as
+   * unlisted. Each is put back before the next.
+   */
+  async function selfCheck(bar: ReturnType<Page['locator']>, kind: Kind, state: State, wake?: () => Promise<void>): Promise<string[]> {
+    const fails: string[] = []
+    const seen: string[] = []
+    const width = await bar.evaluateAll(() => window.innerWidth)
+    const probe = (n: Need | null, how: 'hide' | 'remove' | 'extra' | 'restore') =>
+      bar.evaluateAll(
+        (all, [n, how]) => {
+          const w = window as unknown as { mb6?: { x: Element; parent: Node; next: Node | null; style: HTMLStyleElement } }
+          if (how === 'restore') {
+            const k = w.mb6
+            if (k === undefined) return
+            k.style.remove()
+            k.x.removeAttribute('data-mb6-probe')
+            if (!k.x.isConnected) k.parent.insertBefore(k.x, k.next)
+            if (k.x.textContent === 'MB6 extra') k.x.remove()
+            w.mb6 = undefined
+            return
+          }
+          const b = all.find((el) => el.getBoundingClientRect().width > 0)
+          const area = b?.querySelector('[data-testid="header-account"]')
+          if (b === undefined || area === null || area === undefined) return
+          const style = document.createElement('style')
+          document.head.append(style)
+          if (how === 'extra' || n === null) {
+            const x = document.createElement('button')
+            x.textContent = 'MB6 extra'
+            b.append(x)
+            w.mb6 = { x, parent: b, next: null, style }
+            return
+          }
+          const x = [...b.querySelectorAll(n.sel)].find(
+            (el) => (n.account === true) === area.contains(el) && (n.text === undefined || (el.textContent?.trim().startsWith(n.text) ?? false)),
+          )
+          if (x?.parentNode == null) return
+          w.mb6 = { x, parent: x.parentNode, next: x.nextSibling, style }
+          x.setAttribute('data-mb6-probe', '')
+          if (how === 'hide') style.textContent = '[data-mb6-probe] { display: none !important }'
+          else x.remove()
+        },
+        [n, how] as const,
+      )
+    for (const n of needsOf(kind, state).filter((x) => x.below === undefined || width < x.below)) {
+      for (const how of ['hide', 'remove'] as const) {
+        if (wake !== undefined) await wake()
+        await probe(n, how)
+        const got = await stateRule(bar, kind, state)
+        await probe(null, 'restore')
+        const hit = got.find((f) => f === `no ${n.name}` || f.startsWith(`${n.name} `))
+        seen.push(`${n.name} ${how}: ${hit ?? '—'}`)
+        if (hit === undefined) fails.push(`self-check: ${n.name} ${how} was not caught (${got.join('; ')})`)
+      }
+    }
+    if (wake !== undefined) await wake()
+    await probe(null, 'extra')
+    const got = await stateRule(bar, kind, state)
+    await probe(null, 'restore')
+    const hit = got.find((f) => f.startsWith('unlisted control MB6 extra'))
+    seen.push(`extra: ${hit ?? '—'}`)
+    if (hit === undefined) fails.push(`self-check: an unlisted button was not caught (${got.join('; ')})`)
+    console.log(`MB-6 self-check ${kind}${state === undefined ? '' : ` ${state}`} ${String(width)}: ${seen.join(' | ')}`)
+    return fails
   }
 
   /** The widths a state is measured at (MB-6 r4 (2)): the narrow side and its breakpoints, then 1024 and 1440. */
@@ -2376,11 +2503,14 @@ test.describe('E-74 oidc mode', () => {
   }) => {
     test.setTimeout(900_000)
     const fails: string[] = []
-    const sweep = async (page: Page, where: string, bar: () => ReturnType<Page['locator']>, wake?: () => Promise<void>) => {
+    const sweep = async (page: Page, where: string, kind: Kind, bar: () => ReturnType<Page['locator']>, wake?: () => Promise<void>) => {
+      const state: State = where.includes(' held ') ? 'held' : where.includes('override') ? 'override' : undefined
       for (const width of STATE_WIDTHS) {
         await page.setViewportSize({ width, height: 900 })
         if (wake !== undefined) await wake()
-        for (const f of await stateRule(bar(), where.includes(' held '))) fails.push(`${where} ${String(width)}: ${f}`)
+        for (const f of await stateRule(bar(), kind, state)) fails.push(`${where} ${String(width)}: ${f}`)
+        // At 519, the width of the b1d28cd ruling's two checks, the table proves it fails item by item.
+        if (width === 519) for (const f of await selfCheck(bar(), kind, state, wake)) fails.push(`${where} ${String(width)}: ${f}`)
       }
     }
     for (const user of ['alice', 'erin'] as const) {
@@ -2392,7 +2522,7 @@ test.describe('E-74 oidc mode', () => {
       await page.route('**/api/scan/status', (route) => route.fulfill({ json: SCANNING }))
       await page.goto('/')
       await expect(libraryHeader(page).getByText('42%')).toBeVisible()
-      await sweep(page, `${user} scanning library`, () => libraryHeader(page))
+      await sweep(page, `${user} scanning library`, 'library', () => libraryHeader(page))
       for (const width of [360, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 })
         const line = await libraryHeader(page).evaluateAll((all) => {
@@ -2408,7 +2538,7 @@ test.describe('E-74 oidc mode', () => {
       }
       await page.goto(`/series/${cloverSid}`)
       await expect(libraryHeader(page).getByText('42%')).toBeVisible()
-      await sweep(page, `${user} scanning series`, () => libraryHeader(page))
+      await sweep(page, `${user} scanning series`, 'series', () => libraryHeader(page))
       await page.unroute('**/api/scan/status')
       // The viewer with the per-volume override chip and a long title.
       await page.route(`**/api/books/${cloverBook}`, async (route) => {
@@ -2428,7 +2558,7 @@ test.describe('E-74 oidc mode', () => {
         await page.touchscreen.tap((vb?.x ?? 0) + (vb?.width ?? 0) / 2, (vb?.y ?? 0) + (vb?.height ?? 0) / 2)
         await expect(bar).toHaveAttribute('data-visible', 'true')
       }
-      await sweep(page, `${user} override+long title viewer`, () => bar, wake)
+      await sweep(page, `${user} override+long title viewer`, 'viewer', () => bar, wake)
       await context.close()
     }
 
@@ -2460,16 +2590,16 @@ test.describe('E-74 oidc mode', () => {
         await wake()
         await bar.getByRole('button', { name: '로그아웃', exact: true }).tap()
         await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
-        await sweep(vp, 'bob saving viewer', () => bar, wake)
+        await sweep(vp, 'bob saving viewer', 'viewer', () => bar, wake)
         await expect(bar.getByRole('button', { name: '저장 없이 로그아웃' })).toBeVisible({ timeout: 45_000 })
-        await sweep(vp, 'bob held viewer', () => bar, wake)
+        await sweep(vp, 'bob held viewer', 'viewer', () => bar, wake)
         await context.close()
       } else {
         await held.logout.tap()
         await expect(held.nav.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
-        await sweep(page, 'bob saving library', () => libraryHeader(page))
+        await sweep(page, 'bob saving library', 'library', () => libraryHeader(page))
         await expect(held.nav.getByRole('button', { name: '저장 없이 로그아웃' })).toBeVisible({ timeout: 45_000 })
-        await sweep(page, 'bob held library', () => libraryHeader(page))
+        await sweep(page, 'bob held library', 'library', () => libraryHeader(page))
         held.release()
         await held.context.close()
       }
@@ -2501,8 +2631,8 @@ test.describe('E-74 oidc mode', () => {
           if (back !== undefined) back.lastChild?.replaceWith(document.createTextNode('라이브러리로 돌아가기 — 아주 긴 복귀 버튼 글자'))
         }
       }, how)
-    const check = async (where: string) => {
-      for (const f of await stateRule(libraryHeader(page))) fails.push(`${where}: ${f}`)
+    const check = async (where: string, kind: Kind) => {
+      for (const f of await stateRule(libraryHeader(page), kind)) fails.push(`${where}: ${f}`)
       const clash = await libraryHeader(page).evaluateAll((all) => {
         const b = all.find((el) => el.getBoundingClientRect().width > 0)
         const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
@@ -2519,14 +2649,14 @@ test.describe('E-74 oidc mode', () => {
       await page.goto('/')
       await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
       await widen('dummy')
-      await check(`library ${String(width)} + 600px element`)
+      await check(`library ${String(width)} + 600px element`, 'library')
     }
     for (const how of ['dummy', 'label'] as const) {
       await page.setViewportSize({ width: 512, height: 900 })
       await page.goto(`/series/${cloverSid}`)
       await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
       await widen(how)
-      await check(`series 512 + ${how === 'dummy' ? '600px element' : 'long 라이브러리 label'}`)
+      await check(`series 512 + ${how === 'dummy' ? '600px element' : 'long 라이브러리 label'}`, 'series')
     }
     await context.close()
     console.log(`MB-6 push: ${String(fails.length)} failures`)
@@ -2803,7 +2933,10 @@ test.describe('E-74 oidc mode', () => {
     })
   }
 
-  /** The bar's controls outside the account whose centre a press would not reach (something lies over them). */
+  /**
+   * The bar's drawn controls outside the account whose centre a press would not reach (something lies over them).
+   * It sees only what is drawn; that the bar's controls are all there is `stateRule`'s, from `NEEDS`.
+   */
   async function missedControls(bar: ReturnType<Page['locator']>): Promise<string[]> {
     return bar.evaluateAll((all) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)

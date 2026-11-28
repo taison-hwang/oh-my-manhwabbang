@@ -908,7 +908,7 @@ Left → right:
    With an account (oidc), below 1280 px the two options show their icons alone; their names stay read (§8.7).
 7. **Account** (**MB-6**, user 2026-11-28) — in oidc mode only, the bar's last child, after the box of 5 and
    6, and it ends the bar's first row at its right edge at the widths §8.7's table measures (360–1440 px), and in
-   every state — it never wraps; the rest of the bar does (§8.7 Rows). 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
+   each state §8.7's `(z3)` measures — it never wraps; the rest of the bar does (§8.7 Rows). 헤더 오른쪽 끝의 순서는 알림 아이콘 자리 → 계정 표시 → 로그아웃이다(사용자 2026-11-28, MB-6).
    The notifications icon of SG-1 (docs/service-plan/signup-approval.md) is not built yet; it goes just before
    the account when it is. Picture, the self label (§8.7), logout. Password and no-auth modes draw nothing here, as
    before MB-6 (password mode has no logout control in the app; the pixel baselines are no-auth scenes and do not move). The sidebar, the drawer and
@@ -2221,7 +2221,7 @@ bar (§4.2 item 7) and of the viewer's (§6.6 item 7), for admins and members al
 `user` only: picture (24 px box) → self label → logout, one row. `role="group"` named `계정 {self label}`, so the
 label is read wherever it is not drawn.
 
-- **The label** is drawn on one line at every width, `truncate`, as far as the row has room and up to its cap
+- **The label** is drawn on one line, `truncate`, as far as the row has room and up to its cap
   (`max-width` 9rem = 144 px, 14rem = 224 px from 1024 px), with the label as its `title`; the area's name reads
   it whole wherever it is cut. It is cut, or 0 wide, only where its row has no room left (below). Below 768 px the
   area's gaps are 4 px (8 px from 768). From 1024 px the
@@ -2229,16 +2229,16 @@ label is read wherever it is not drawn.
   library bar shows its `SORT` caption from 1280 px, lets the sort select take its natural width, and below 1280
   px draws the 보기 방식 options as their icons alone (the option names stay in the accessibility tree) — the room a
   short label needs at 768 px.
-- **The logout keeps one width in every state** (MB-6 r3): the button holds both of its words (`로그아웃`,
+- **The logout keeps one width in its three states** (idle, 저장 중…, after the limit; MB-6 r3): the button holds both of its words (`로그아웃`,
   `저장 중…`) in one cell and draws the current one, so pressing it moves nothing in the bar. Below 1024 px it is
-  its icon in every state. What the wait says opens in a notice **under the whole bar**, over the content,
+  its icon in each of them. What the wait says opens in a notice **under the whole bar**, over the content,
   right-aligned with the bar's padding (absolute against the bar): `저장 중… 읽은 위치를 저장하면 로그아웃합니다.`,
   and once L-2's limit has passed `읽은 위치 저장이 아직 끝나지 않았습니다. 끝나면 로그아웃합니다.` with the
   **저장 없이 로그아웃** button in that notice — the one control that posts before the write lands (one press, one
   POST). The bar's button reads `저장 중…` (`aria-disabled`) until the logout goes. The notice covers none of the
-  bar's controls: every other control takes a press at its centre while it shows.
+  bar's controls: while it shows, each control of the bar's row in `(z3)`'s table takes a press at its centre.
 - **Rows (the rule, MB-6 r3–r4).** In both bars the account (picture, label, logout) **never wraps and is never
-  pushed**: in every state it holds the first row's right end, the logout's right edge on the bar's right padding,
+  pushed**: in each state `(z3)` measures it holds the first row's right end, the logout's right edge on the bar's right padding,
   whatever the rest of the bar does — a 라이브러리 button on a series screen, a long name, a scan running, a waiting
   logout. What gives way is the rest of the bar.
   - The library bar with an account is one wrapping flex row laid out from the right. The account is its first
@@ -2269,8 +2269,8 @@ label is read wherever it is not drawn.
   - `(z)`: at 360, 400, 600, 740, 768, 900, 1024, 1280 and 1440 px, for a short name, a 64-character name, a
     77-character email and no profile, in the library bar and the viewer bar, and for the short and the
     64-character name on a series screen (also at 480, 511, 512 and 519 px) — the account is on the first row; the
-    logout's right edge is on the bar's right padding; every control is on screen and none overlaps another; in the
-    library and the viewer bar the bar is as tall with the account hidden (the account adds no row; a series
+    logout's right edge is on the bar's right padding; each control drawn 8 px or more is on screen and none
+    overlaps another; in the library and the viewer bar the bar is as tall with the account hidden (the account adds no row; a series
     screen may add rows, MB-6 r3 (5)); a cut or 0-wide label is at its cap, or on its row nothing stretching is
     past its minimum and no room is unused. From 768 px, all three bars: the short name and `계정 정보 확인 필요`
     **whole**, the 64-character name and the long email **cut** with part of them seen (wider than 0); below 768 px
@@ -2283,14 +2283,22 @@ label is read wherever it is not drawn.
   - `(z3)`, the states: at 360, 399, 400, 511, 512, 519, 520, 600, 719, 720, 767, 768, 1023, 1024, 1139, 1140, 1279,
     1280 and 1440 px — a scan running (library and series screen), the viewer with the override chip and a long
     title (short name and email), and the logout's 저장 중… and after-the-limit states (viewer and library). In
-    each: the picture and the logout are on screen and the logout's right edge is on the bar's right padding; the
-    account is on the first row; every control of the bar, the account's included, takes a press at its centre;
-    nothing overlaps. Rows may grow. The required controls — the logout, after the limit the notice's 저장 없이
-    로그아웃, and the bar's search field, sort select, segmented controls and 라이브러리 / 뒤로 — must be there,
-    drawn, on screen and pressable at every width; none is skipped for being small or gone. While a scan runs, the progress starts at the bar's
-    left padding on a line below the account's row (360, 768, 1440 px).
-  - `(z5)`: every "below N" here is exact — at N − 0.8 CSS px (a 125 % display scale) the bar is laid out as below
-    N and at N as from N, for 400 (the 184 px field), 512 (the series search line), 720 and 1280 (the sort box's
+    each: the picture is on screen, and each control of the table below is there, drawn, on screen and takes a
+    press at its centre (a missing one fails by its name); a drawn control of the bar that is not in the table fails
+    as unlisted; the logout's right edge is on the bar's right padding, the account is on the first row and
+    nothing drawn 8 px or more overlaps. Rows may grow. While a scan runs, the progress starts at the bar's left
+    padding on a line below the account's row (360, 768, 1440 px). At 519 px in each state the table checks
+    itself: each of its controls, hidden and then taken out of the DOM, fails by its name, and an extra button
+    fails as unlisted.
+
+    | Bar | Controls (`NEEDS`) |
+    | --- | --- |
+    | Library | 메뉴 (below 1024 px; absent or undrawn from it), 검색, 정렬, 보기 방식 그리드, 보기 방식 리스트, 로그아웃 |
+    | Series screen | 라이브러리, then the library's |
+    | Viewer | 뒤로, 라이브러리, 표지로, 표시 모드 단면 · 양면 · 세로, 읽기 방향 L→R · R→L, 맞춤 너비 · 높이 · 화면 · 원본, 로그아웃 |
+    | After the limit | + 저장 없이 로그아웃 (in the notice) |
+    | Override chip state | + 개별 설정 칩 (viewer) |
+  - `(z5)`: at N − 0.8 CSS px (a 125 % display scale) the bar is laid out as below N and at N as from N, for 400 (the 184 px field), 512 (the series search line), 720 and 1280 (the sort box's
     row; at 1280 the 보기 방식 names too) and 1140 (the viewer's grid). The bars' queries below N are
     `not all and (min-width: N)`, the exact complement of `min-width: N`.
   - `(z4)`: at 360, 400 and 768 px in the library and 512 px on a series screen, a 600 px element put into the
@@ -2298,9 +2306,8 @@ label is read wherever it is not drawn.
     overlap the account.
   - `(l)`/`(x7)` (400 and 1440 px, library and viewer): the account's top and right and the bar's height are the
     same under 저장 중… and after the limit as before the press.
-  - The bar's states not in `(z3)`: the menu button (it is there below 1024 px at every width measured), the
-    series screen's 라이브러리 button (`(z)`/`(z2)`), the `SORT` caption and the 보기 방식 icons (they follow the
-    width), and a viewer volume without 표지로 (one control fewer on the controls' rows).
+  - Not in `(z3)`'s table: the `SORT` caption and the 보기 방식 names (`(z2)`, `accountFacts`), and a viewer volume
+    without 표지로 (every synthetic volume has a cover).
 - Nothing of the account is in the sidebar, the rail or the drawer. Below
   768 px the screen order (account last on the first row, controls below) differs from the Tab order (the
   controls before the account, the DOM's).
