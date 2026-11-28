@@ -2295,8 +2295,8 @@ test.describe('E-74 oidc mode', () => {
    * right edge is on the bar's right padding; the account is on the first row; every control of the bar,
    * the account's included, is on screen and takes a press at its centre; nothing overlaps. Rows may grow.
    */
-  async function stateRule(bar: ReturnType<Page['locator']>): Promise<string[]> {
-    const own = await bar.evaluateAll((all) => {
+  async function stateRule(bar: ReturnType<Page['locator']>, held = false): Promise<string[]> {
+    const own = await bar.evaluateAll((all, held) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
       if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
@@ -2312,15 +2312,41 @@ test.describe('E-74 oidc mode', () => {
           fails.push(`${name} off screen at x ${r.left.toFixed(0)}–${r.right.toFixed(0)}`)
         }
       }
-      // Every button of the account area: the bar's logout, and after the limit the notice's 저장 없이 로그아웃.
-      for (const x of area.querySelectorAll<HTMLElement>('button')) {
+      // The controls that must be there, drawn, on screen and pressable at their centre — none is skipped for
+      // being small or gone: the logout, after the limit the notice's 저장 없이 로그아웃, and the bar's own
+      // search field, sort select, segmented controls and 라이브러리 / 뒤로 buttons wherever the bar has them.
+      const required: [string, Element | null | undefined][] = [
+        ['logout', logout],
+        ...(held ? ([['저장 없이 로그아웃', area.querySelector('button[data-leave]')]] as [string, Element | null][]) : []),
+        ...[...b.querySelectorAll('input[type="search"], select, [role="radiogroup"]')].map(
+          (x): [string, Element] => [x.getAttribute('aria-label') ?? x.tagName, x],
+        ),
+        ...[...b.querySelectorAll('button')]
+          .filter((x) => ['라이브러리', '뒤로'].includes(x.textContent?.trim() ?? ''))
+          .map((x): [string, Element] => [x.textContent?.trim() ?? '', x]),
+      ]
+      for (const [name, x] of required) {
+        if (x === null || x === undefined) {
+          fails.push(`no ${name}`)
+          continue
+        }
         const r = x.getBoundingClientRect()
-        if (r.width < 8 || r.height < 8) continue
-        const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-        if (at === null || !x.contains(at)) fails.push(`${(x.getAttribute('aria-label') ?? x.textContent ?? '').trim()} takes no press at its centre`)
+        if (r.width < 8 || r.height < 8 || getComputedStyle(x).visibility === 'hidden') {
+          fails.push(`${name} is not drawn (${r.width.toFixed(0)}×${r.height.toFixed(0)})`)
+          continue
+        }
+        if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+          fails.push(`${name} off screen`)
+          continue
+        }
+        // A segmented control takes its press on an option; the group's centre may fall between two.
+        const target = x.getAttribute('role') === 'radiogroup' ? (x.querySelector('label') ?? x) : x
+        const t = target.getBoundingClientRect()
+        const at = document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2)
+        if (at === null || !target.contains(at)) fails.push(`${name} takes no press at its centre`)
       }
       return fails
-    })
+    }, held)
     return [...own, ...(await barRule(bar, false)), ...(await missedControls(bar)).map((m) => `${m} takes no press at its centre`)]
   }
 
@@ -2354,7 +2380,7 @@ test.describe('E-74 oidc mode', () => {
       for (const width of STATE_WIDTHS) {
         await page.setViewportSize({ width, height: 900 })
         if (wake !== undefined) await wake()
-        for (const f of await stateRule(bar())) fails.push(`${where} ${String(width)}: ${f}`)
+        for (const f of await stateRule(bar(), where.includes(' held '))) fails.push(`${where} ${String(width)}: ${f}`)
       }
     }
     for (const user of ['alice', 'erin'] as const) {
@@ -2504,6 +2530,79 @@ test.describe('E-74 oidc mode', () => {
     }
     await context.close()
     console.log(`MB-6 push: ${String(fails.length)} failures`)
+    expect(fails).toEqual([])
+  })
+
+  /**
+   * Each breakpoint of the bars with an account at a fractional width (MB-6 r4): at N − 0.8 CSS px — what a
+   * 125 % display scale gives — the bar is laid out as below N, at N as from N, so no width falls between the
+   * two. A browser of its own at device scale 1.25, its window sized until the page is exactly that wide.
+   */
+  test('(z5) @profile at N − 0.8 px each bar is laid out as below N, at N as from N (MB-6 r4)', async ({ playwright }) => {
+    test.setTimeout(300_000)
+    const zoomed = await playwright.chromium.launch({ channel: 'chrome', args: ['--force-device-scale-factor=1.25', '--window-size=1400,900'] })
+    const context = await zoomed.newContext({ baseURL: BASE, viewport: null, deviceScaleFactor: undefined, isMobile: undefined, hasTouch: undefined, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    const page = await context.newPage()
+    await signIn(page, 'alice')
+    const { cloverSid, cloverBook } = await facts(page)
+    const cdp = await context.newCDPSession(page)
+    const { windowId } = await cdp.send('Browser.getWindowForTarget')
+    const sizeTo = async (target: number) => {
+      for (let w = Math.round(target) - 8; w <= Math.round(target) + 8; w++) {
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: w, height: 900 } })
+        await page.waitForTimeout(120)
+        const cw = await page.evaluate(() => document.documentElement.getBoundingClientRect().width)
+        if (Math.abs(cw - target) < 0.05) return cw
+      }
+      throw new Error(`no window makes the page ${String(target)} px wide`)
+    }
+    const measure = async (viewerBar: boolean) => {
+      const bar = viewerBar ? viewerTopBar(page) : libraryHeader(page)
+      if (viewerBar && (await bar.getAttribute('data-visible')) !== 'true') {
+        await wakeChrome(page)
+        await expect(bar).toHaveAttribute('data-visible', 'true')
+      }
+      return bar.evaluateAll((all) => {
+        const b = all.find((el) => el.getBoundingClientRect().width > 0)
+        const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+        const sel = b?.querySelector('select')?.getBoundingClientRect()
+        const field = b?.querySelector('input[type="search"]')?.parentElement?.getBoundingClientRect()
+        const opts = [...(b?.querySelectorAll<HTMLElement>('[role="radiogroup"] .seg-opt') ?? [])]
+        return {
+          sortOnAccountRow: a !== undefined && sel !== undefined && sel.top < a.bottom && sel.bottom > a.top,
+          searchBelow: a !== undefined && field !== undefined && field.top >= a.bottom,
+          searchWidth: Math.round(field?.width ?? 0),
+          namesDrawn: opts.length > 0 && opts.every((x) => parseFloat(getComputedStyle(x).fontSize) > 0),
+          barDisplay: b === undefined ? '' : getComputedStyle(b).display,
+        }
+      })
+    }
+    const cases = [
+      { n: 400, path: '/', viewer: false, key: 'searchWidth', below: 184, from: 220 },
+      { n: 512, path: `/series/${cloverSid}`, viewer: false, key: 'searchBelow', below: true, from: false },
+      { n: 720, path: '/', viewer: false, key: 'sortOnAccountRow', below: false, from: true },
+      { n: 1140, path: `/series/${cloverSid}/books/${cloverBook}?page=1`, viewer: true, key: 'barDisplay', below: 'grid', from: 'flex' },
+      { n: 1280, path: `/series/${cloverSid}`, viewer: false, key: 'sortOnAccountRow', below: false, from: true },
+      { n: 1280, path: '/', viewer: false, key: 'namesDrawn', below: false, from: true },
+    ] as const
+    const fails: string[] = []
+    const seen: string[] = []
+    for (const c of cases) {
+      await page.goto(c.path)
+      await expect(page.getByTestId('header-account').first()).toBeAttached()
+      for (const [target, want] of [
+        [c.n - 0.8, c.below],
+        [c.n, c.from],
+      ] as const) {
+        const width = await sizeTo(target)
+        const value = (await measure(c.viewer))[c.key]
+        seen.push(`${c.viewer ? 'viewer' : c.path === '/' ? 'library' : 'series'} ${width.toFixed(1)} ${c.key}=${String(value)}`)
+        if (value !== want) fails.push(`${width.toFixed(1)} ${c.path}: ${c.key} is ${String(value)}, want ${String(want)}`)
+      }
+    }
+    console.log(`MB-6 fractional: ${seen.join(' | ')}`)
+    await context.close()
+    await zoomed.close()
     expect(fails).toEqual([])
   })
 

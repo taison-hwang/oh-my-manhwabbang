@@ -52,15 +52,15 @@ const ACCOUNT_LAYOUT = {
     back: '',
     search: 'order-3 mr-auto',
     scan: 'order-[85] basis-full',
-    box: 'max-[719px]:order-[90] max-[719px]:basis-full min-[720px]:order-1 min-[720px]:ml-auto min-[720px]:flex-nowrap',
+    box: '[@media_not_all_and_(min-width:720px)]:order-[90] [@media_not_all_and_(min-width:720px)]:basis-full min-[720px]:order-1 min-[720px]:ml-auto min-[720px]:flex-nowrap',
   },
   series: {
     header: 'flex flex-row-reverse flex-wrap items-start [&>[data-testid=header-account]]:-order-1',
     menu: 'order-5 flex-none',
-    back: 'order-4 flex-none whitespace-nowrap max-[511px]:mr-auto',
-    search: 'order-3 mr-auto max-[511px]:order-[80] max-[511px]:basis-full',
+    back: 'order-4 flex-none whitespace-nowrap [@media_not_all_and_(min-width:512px)]:mr-auto',
+    search: 'order-3 mr-auto [@media_not_all_and_(min-width:512px)]:order-[80] [@media_not_all_and_(min-width:512px)]:basis-full',
     scan: 'order-[85] basis-full',
-    box: 'max-[1279px]:order-[90] max-[1279px]:basis-full min-[1280px]:order-1 min-[1280px]:ml-auto min-[1280px]:flex-nowrap',
+    box: '[@media_not_all_and_(min-width:1280px)]:order-[90] [@media_not_all_and_(min-width:1280px)]:basis-full min-[1280px]:order-1 min-[1280px]:ml-auto min-[1280px]:flex-nowrap',
   },
 } as const
 
@@ -171,7 +171,7 @@ export function TopBar({
               // floor is 184, what the menu and the account leave of a 360 px row (MB-6, ui-spec §8.7).
               account === undefined
                 ? 'flex-[1_1_260px]'
-                : cn('w-[220px] max-w-[400px] grow max-[399px]:w-[184px] max-[399px]:min-w-[184px]', layout.search),
+                : cn('w-[220px] max-w-[400px] grow [@media_not_all_and_(min-width:400px)]:w-[184px] [@media_not_all_and_(min-width:400px)]:min-w-[184px]', layout.search),
             )}
           >
             <span
@@ -288,7 +288,7 @@ export function TopBar({
             // With an account, icons only below 1280: the room the account's label needs (labels stay read).
             className={cn(
               'flex-none whitespace-nowrap',
-              account !== undefined && 'max-[1279px]:[&_.seg-opt>span]:mr-0 max-[1279px]:[&_.seg-opt]:text-[0px]',
+              account !== undefined && '[@media_not_all_and_(min-width:1280px)]:[&_.seg-opt>span]:mr-0 [@media_not_all_and_(min-width:1280px)]:[&_.seg-opt]:text-[0px]',
             )}
           />
         </div>

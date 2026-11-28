@@ -181,10 +181,10 @@ const SEG_CLASS = 'flex-none whitespace-nowrap'
 // account on the first row, the account's label sized before the title, the controls on the rows
 // below, as wide as the bar.
 const ACCOUNT_BAR =
-  'items-start max-[1139px]:grid max-[1139px]:grid-cols-[auto_auto_minmax(0,1fr)_auto] max-[1139px]:[&>[data-testid=header-account]]:col-[-2/-1] max-[1139px]:[&>[data-testid=header-account]]:row-start-1'
-const ACCOUNT_REST = 'flex grow flex-wrap items-center gap-3 max-[1139px]:contents'
-const ACCOUNT_NAV = 'flex grow items-center gap-3 [&>button]:flex-none [&>button]:whitespace-nowrap max-[1139px]:contents'
-const ACCOUNT_CONTROLS = 'flex flex-wrap items-center gap-3 max-[1139px]:col-span-full min-[1140px]:ml-auto'
+  'items-start [@media_not_all_and_(min-width:1140px)]:grid [@media_not_all_and_(min-width:1140px)]:grid-cols-[auto_auto_minmax(0,1fr)_auto] [@media_not_all_and_(min-width:1140px)]:[&>[data-testid=header-account]]:col-[-2/-1] [@media_not_all_and_(min-width:1140px)]:[&>[data-testid=header-account]]:row-start-1'
+const ACCOUNT_REST = 'flex grow flex-wrap items-center gap-3 [@media_not_all_and_(min-width:1140px)]:contents'
+const ACCOUNT_NAV = 'flex grow items-center gap-3 [&>button]:flex-none [&>button]:whitespace-nowrap [@media_not_all_and_(min-width:1140px)]:contents'
+const ACCOUNT_CONTROLS = 'flex flex-wrap items-center gap-3 [@media_not_all_and_(min-width:1140px)]:col-span-full min-[1140px]:ml-auto'
 
 export function ViewerTopBar({
   visible,
@@ -292,7 +292,7 @@ export function ViewerTopBar({
           {/* The screen's one level-1 heading — the viewer had none (10-23 a11y
               audit #5). A role rather than an <h1>: base.css styles `h1` (42px,
               heading face and weight) and the volume name would inherit it. */}
-          <div className={cn('flex min-w-0 flex-col', account !== undefined && 'w-0 grow max-[1139px]:w-auto')} role="heading" aria-level={1}>
+          <div className={cn('flex min-w-0 flex-col', account !== undefined && 'w-0 grow [@media_not_all_and_(min-width:1140px)]:w-auto')} role="heading" aria-level={1}>
             {/* E-32: 800 → 700. Styled as a card title, not a display heading. */}
             <span
               className="truncate font-heading text-base font-bold text-ink"

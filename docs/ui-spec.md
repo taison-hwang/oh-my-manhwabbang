@@ -2285,9 +2285,14 @@ label is read wherever it is not drawn.
     title (short name and email), and the logout's 저장 중… and after-the-limit states (viewer and library). In
     each: the picture and the logout are on screen and the logout's right edge is on the bar's right padding; the
     account is on the first row; every control of the bar, the account's included, takes a press at its centre;
-    nothing overlaps. Rows may grow. Every button of the account area is measured, so after the limit the
-    notice's 저장 없이 로그아웃 as well as the bar's 저장 중…. While a scan runs, the progress starts at the bar's
+    nothing overlaps. Rows may grow. The required controls — the logout, after the limit the notice's 저장 없이
+    로그아웃, and the bar's search field, sort select, segmented controls and 라이브러리 / 뒤로 — must be there,
+    drawn, on screen and pressable at every width; none is skipped for being small or gone. While a scan runs, the progress starts at the bar's
     left padding on a line below the account's row (360, 768, 1440 px).
+  - `(z5)`: every "below N" here is exact — at N − 0.8 CSS px (a 125 % display scale) the bar is laid out as below
+    N and at N as from N, for 400 (the 184 px field), 512 (the series search line), 720 and 1280 (the sort box's
+    row; at 1280 the 보기 방식 names too) and 1140 (the viewer's grid). The bars' queries below N are
+    `not all and (min-width: N)`, the exact complement of `min-width: N`.
   - `(z4)`: at 360, 400 and 768 px in the library and 512 px on a series screen, a 600 px element put into the
     navigation (and, on the series screen, the 라이브러리 label made long) — as `(z3)`, and the element does not
     overlap the account.
