@@ -39,23 +39,26 @@ const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
 // With an account the bar is one grid whose first row ends with the account, in every state; only
 // its columns change with the width (MB-6 r3, ui-spec §8.7). The account's column takes its label up
 // to the cap first; the first column, on its minimum one row, then takes the rest, so the search field
-// grows after the label. Where the sort box fits the first row (720 px; 1024 px on a series screen,
+// grows after the label. Where the sort box fits the first row (720 px; 1280 px on a series screen,
 // whose 라이브러리 button takes its room below that) it has the middle column; narrower, the row below.
 // A series screen below 512 px has no first row for menu, 라이브러리 and the search field beside the
-// picture and the logout: the search field has the second row and the sort box the third.
+// picture and the logout: the search field has the second row and the sort box the third. The first
+// column holds only controls of a fixed width, buttons unwrapped, so its floor never grows past what
+// the e2e sweep measures beside the account; the scan progress, which comes and goes, has a row of its
+// own (MB-6 r4: in the first row it pushed the logout off the bar).
 const ACCOUNT_ACCOUNT =
   '[&>[data-testid=header-account]]:col-[-2/-1] [&>[data-testid=header-account]]:row-start-1 [&>[data-testid=header-account]]:justify-self-end'
 const ACCOUNT_LAYOUT = {
   home: {
     header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[minmax(min-content,1fr)_auto] min-[720px]:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
-    nav: 'col-start-1 row-start-1 flex items-center gap-3',
+    nav: 'col-start-1 row-start-1 flex items-center gap-3 [&>button]:flex-none [&>button]:whitespace-nowrap',
     box: 'max-[719px]:col-span-full min-[720px]:col-start-2 min-[720px]:row-start-1 min-[720px]:flex-nowrap',
     search: '',
   },
   series: {
-    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[auto_auto_minmax(min-content,1fr)] min-[512px]:grid-cols-[minmax(min-content,1fr)_auto] lg:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
-    nav: 'contents min-[512px]:col-start-1 min-[512px]:row-start-1 min-[512px]:flex min-[512px]:items-center min-[512px]:gap-3',
-    box: 'max-lg:col-span-full lg:col-start-2 lg:row-start-1 lg:flex-nowrap',
+    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[auto_auto_minmax(min-content,1fr)] min-[512px]:grid-cols-[minmax(min-content,1fr)_auto] xl:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
+    nav: 'contents [&>button]:whitespace-nowrap min-[512px]:col-start-1 min-[512px]:row-start-1 min-[512px]:flex min-[512px]:items-center min-[512px]:gap-3 min-[512px]:[&>button]:flex-none',
+    box: 'max-xl:col-span-full xl:col-start-2 xl:row-start-1 xl:flex-nowrap',
     search: 'max-[511px]:col-span-full max-[511px]:!w-auto',
   },
 } as const
@@ -101,6 +104,14 @@ export function TopBar({
   className,
 }: TopBarProps) {
   const layout = ACCOUNT_LAYOUT[showBack ? 'series' : 'home']
+  const scanIndicator = (
+    <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
+      <span aria-hidden="true" className="h-[2px] w-[96px] bg-fill-track">
+        <span className="block h-full bg-accent" style={{ width: `${scanPercent.toString()}%` }} />
+      </span>
+      {`${scanPercent.toString()}%`}
+    </div>
+  )
   return (
     // The banner landmark (audit #6).
     <header
@@ -216,15 +227,9 @@ export function TopBar({
             </span>
           </div>
 
-          {scanning && (
-            <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
-              <span aria-hidden="true" className="h-[2px] w-[96px] bg-fill-track">
-                <span className="block h-full bg-accent" style={{ width: `${scanPercent.toString()}%` }} />
-              </span>
-              {`${scanPercent.toString()}%`}
-            </div>
-          )}
+          {scanning && account === undefined && scanIndicator}
         </div>
+        {scanning && account !== undefined && <div className="col-span-full">{scanIndicator}</div>}
 
         {/* **The sort group and the view toggle sit against the right edge**, and
             they are **one box** so that they stay together while doing it.

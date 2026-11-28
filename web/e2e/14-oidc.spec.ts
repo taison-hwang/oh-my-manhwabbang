@@ -2238,6 +2238,153 @@ test.describe('E-74 oidc mode', () => {
     expect(fails).toEqual([])
   })
 
+  /**
+   * A bar in any state (MB-6 r4 (3)), in this order: the picture and the logout are on screen and the logout's
+   * right edge is on the bar's right padding; the account is on the first row; every control of the bar,
+   * the account's included, is on screen and takes a press at its centre; nothing overlaps. Rows may grow.
+   */
+  async function stateRule(bar: ReturnType<Page['locator']>): Promise<string[]> {
+    const own = await bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
+      if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
+      const fails: string[] = []
+      const picture = area.firstElementChild?.getBoundingClientRect()
+      const logout = area.querySelector<HTMLElement>('form[action$="/api/auth/logout"] > button, form[action$="/api/auth/logout"] button')
+      for (const [name, r] of [
+        ['picture', picture],
+        ['logout', logout?.getBoundingClientRect()],
+      ] as const) {
+        if (r === undefined) fails.push(`no ${name}`)
+        else if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+          fails.push(`${name} off screen at x ${r.left.toFixed(0)}–${r.right.toFixed(0)}`)
+        }
+      }
+      if (logout !== null) {
+        const r = logout.getBoundingClientRect()
+        const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        if (at === null || !logout.contains(at)) fails.push('logout takes no press at its centre')
+      }
+      return fails
+    })
+    return [...own, ...(await barRule(bar, false)), ...(await missedControls(bar)).map((m) => `${m} takes no press at its centre`)]
+  }
+
+  /** The widths a state is measured at (MB-6 r4 (2)): the narrow side and its breakpoints, then 1024 and 1440. */
+  const STATE_WIDTHS = [360, 399, 400, 511, 512, 519, 520, 600, 719, 720, 767, 768, 1023, 1024, 1139, 1140, 1279, 1280, 1440] as const
+  const SCANNING = {
+    state: 'indexing',
+    run_id: 'run-mb6',
+    full: false,
+    started_at: 1_753_600_000,
+    finished_at: null,
+    roots: ['fixture'],
+    current_root: 'fixture',
+    current_item: 'Clover 클로버 (총4권)/Clover 클로버 1.zip',
+    total: 96,
+    done: 41,
+    errors: 0,
+    covers_total: 10,
+    covers_done: 4,
+    elapsed_ms: 12_400,
+    eta_ms: 19_600,
+    last_error: null,
+  }
+
+  test('(z3) @profile the states of the bars at the narrow widths: the account stays on screen and takes its press (MB-6 r4)', async ({
+    browser,
+  }) => {
+    test.setTimeout(900_000)
+    const fails: string[] = []
+    const sweep = async (page: Page, where: string, bar: () => ReturnType<Page['locator']>, wake?: () => Promise<void>) => {
+      for (const width of STATE_WIDTHS) {
+        await page.setViewportSize({ width, height: 900 })
+        if (wake !== undefined) await wake()
+        for (const f of await stateRule(bar())) fails.push(`${where} ${String(width)}: ${f}`)
+      }
+    }
+    for (const user of ['alice', 'erin'] as const) {
+      const context = await browser.newContext({ baseURL: BASE, viewport: { width: 400, height: 900 }, hasTouch: true, isMobile: true })
+      const page = await context.newPage()
+      await signIn(page, user)
+      const { cloverSid, cloverBook } = await facts(page)
+      // Scanning: the progress the library's bar draws while the scanner runs.
+      await page.route('**/api/scan/status', (route) => route.fulfill({ json: SCANNING }))
+      await page.goto('/')
+      await expect(libraryHeader(page).getByText('42%')).toBeVisible()
+      await sweep(page, `${user} scanning library`, () => libraryHeader(page))
+      await page.goto(`/series/${cloverSid}`)
+      await expect(libraryHeader(page).getByText('42%')).toBeVisible()
+      await sweep(page, `${user} scanning series`, () => libraryHeader(page))
+      await page.unroute('**/api/scan/status')
+      // The viewer with the per-volume override chip and a long title.
+      await page.route(`**/api/books/${cloverBook}`, async (route) => {
+        const res = await route.fetch()
+        const body = (await res.json()) as { prefs: { is_override: boolean }; series_name: string; name: string }
+        body.prefs.is_override = true
+        body.series_name = `${body.series_name} ${'가나다라마바사아자차카타파하'.repeat(4)}`
+        body.name = `${body.name} ${'abcdefghij'.repeat(6)}`
+        await route.fulfill({ response: res, json: body })
+      })
+      await openViewerDirect(page, cloverSid, cloverBook, 1)
+      const bar = viewerTopBar(page)
+      await expect(bar.locator('[data-role="viewer-override-chip"]')).toBeAttached()
+      const wake = async () => {
+        if ((await bar.getAttribute('data-visible')) === 'true') return
+        const vb = await viewer(page).boundingBox()
+        await page.touchscreen.tap((vb?.x ?? 0) + (vb?.width ?? 0) / 2, (vb?.y ?? 0) + (vb?.height ?? 0) / 2)
+        await expect(bar).toHaveAttribute('data-visible', 'true')
+      }
+      await sweep(page, `${user} override+long title viewer`, () => bar, wake)
+      await context.close()
+    }
+
+    // The logout's two waiting states, in the viewer and in the library (one 30 s limit each).
+    for (const where of ['viewer', 'library'] as const) {
+      const held = await heldWriteInLibrary(browser, true)
+      const { page } = held
+      if (where === 'viewer') {
+        held.release()
+        await held.context.close()
+        const base = await otherUser(browser, 'bob')
+        const { cloverSid, cloverBook } = await facts(base.page)
+        await base.context.close()
+        const context = await browser.newContext({ baseURL: BASE, viewport: { width: 400, height: 900 }, hasTouch: true, isMobile: true })
+        const vp = await context.newPage()
+        await signIn(vp, 'bob')
+        const first = waitForProgressWrite(vp, cloverBook)
+        await openViewerDirect(vp, cloverSid, cloverBook, 1)
+        await first
+        await vp.route(`**/api/books/${cloverBook}/progress`, () => new Promise<void>(() => undefined))
+        await vp.keyboard.press('ArrowRight')
+        const bar = viewerTopBar(vp)
+        const wake = async () => {
+          if ((await bar.getAttribute('data-visible')) === 'true') return
+          const vb = await viewer(vp).boundingBox()
+          await vp.touchscreen.tap((vb?.x ?? 0) + (vb?.width ?? 0) / 2, (vb?.y ?? 0) + (vb?.height ?? 0) / 2)
+          await expect(bar).toHaveAttribute('data-visible', 'true')
+        }
+        await wake()
+        await bar.getByRole('button', { name: '로그아웃', exact: true }).tap()
+        await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+        await sweep(vp, 'bob saving viewer', () => bar, wake)
+        await expect(bar.getByRole('button', { name: '저장 없이 로그아웃' })).toBeAttached({ timeout: 45_000 })
+        await sweep(vp, 'bob held viewer', () => bar, wake)
+        await context.close()
+      } else {
+        await held.logout.tap()
+        await expect(held.nav.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
+        await sweep(page, 'bob saving library', () => libraryHeader(page))
+        await expect(held.nav.getByRole('button', { name: '저장 없이 로그아웃' })).toBeAttached({ timeout: 45_000 })
+        await sweep(page, 'bob held library', () => libraryHeader(page))
+        held.release()
+        await held.context.close()
+      }
+    }
+    console.log(`MB-6 states: ${String(STATE_WIDTHS.length)} widths, ${String(fails.length)} failures`)
+    expect(fails).toEqual([])
+  })
+
   test('(z) @profile the account ends the first row of the library bar and the viewer bar at every width (MB-6 rule)', async ({
     browser,
   }) => {
