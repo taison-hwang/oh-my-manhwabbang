@@ -2051,7 +2051,23 @@ test.describe('E-74 oidc mode', () => {
       const hidden = st.position === 'absolute' && el.getBoundingClientRect().width <= 1
       const w = hidden ? 0 : el.getBoundingClientRect().width
       const cut = hidden || w < 1 || el.scrollWidth > el.clientWidth + 1
-      if (!cut) return { state: 'full' as const, width: w, fail: null }
+      if (!cut) {
+        // A whole label leaves the rest of its row to the stretching element: none of it may lie unused while
+        // the search field on that row is under its 400 px.
+        const ar = area.getBoundingClientRect()
+        const sf = b.querySelector('input[type="search"]')?.parentElement?.getBoundingClientRect()
+        const gap = parseFloat(getComputedStyle(b).columnGap) || 0
+        if (sf !== undefined && sf.top < ar.bottom && sf.bottom > ar.top && sf.width < 399) {
+          const unused = ar.left - sf.right - gap
+          const others = [...b.querySelectorAll('select, [role="radiogroup"]')]
+            .map((x) => x.getBoundingClientRect())
+            .filter((r) => r.width > 0 && r.top < ar.bottom && r.bottom > ar.top && r.left > sf.right)
+          if (others.length === 0 && unused > 1) {
+            return { state: 'full' as const, width: w, fail: `search ${sf.width.toFixed(0)}px with ${unused.toFixed(0)}px of its row unused` }
+          }
+        }
+        return { state: 'full' as const, width: w, fail: null }
+      }
       const state = hidden ? ('hidden' as const) : ('cut' as const)
       const cap = st.maxWidth === 'none' ? Infinity : parseFloat(st.maxWidth)
       if (w >= cap - 1) return { state, width: w, fail: null }
@@ -2097,6 +2113,131 @@ test.describe('E-74 oidc mode', () => {
     return out
   }
 
+  /**
+   * No room left lying (MB-6 r3, Orchestrator 11-28): on any row of the bar that holds something which could
+   * still grow — a search field under its 400 px, a cut label under its cap, a cut title — no gap between two
+   * neighbours exceeds the bar's gap; a search field alone on its row fills the row's content box or its 400 px.
+   */
+  async function slackRule(bar: ReturnType<Page['locator']>): Promise<string[]> {
+    return bar.evaluateAll((all) => {
+      const b = all.find((el) => el.getBoundingClientRect().width > 0)
+      const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
+      if (b === undefined || area === null || area === undefined) return ['no bar or no account area']
+      const cs = getComputedStyle(b)
+      const gap = parseFloat(cs.columnGap) || 0
+      const box = b.getBoundingClientRect()
+      const left = box.left + parseFloat(cs.paddingLeft)
+      const right = box.right - parseFloat(cs.paddingRight)
+      const search = b.querySelector('input[type="search"]')?.parentElement ?? null
+      const heading = b.querySelector<HTMLElement>('[role="heading"]')
+      const name = area.querySelector<HTMLElement>('[data-testid="self-name"]')
+      const cutText = (el: HTMLElement) => [el, ...el.querySelectorAll<HTMLElement>('*')].some((x) => x.scrollWidth > x.clientWidth + 1)
+      const nodes = [
+        ...[...b.querySelectorAll<HTMLElement>('button, [role="radiogroup"], [role="heading"]')].filter((x) => !area.contains(x)),
+        // The sort select with its 'Sort' caption, which is drawn from 1280 px.
+        ...[...b.querySelectorAll('select')].flatMap((x) => (x.parentElement === null ? [] : [x.parentElement])),
+        ...(search === null ? [] : [search]),
+        area,
+      ].filter((x) => !nodes0(x))
+      function nodes0(x: HTMLElement): boolean {
+        const r = x.getBoundingClientRect()
+        return (r.width < 1 && x !== heading) || getComputedStyle(x).visibility === 'hidden' || (search !== null && search.contains(x) && x !== search)
+      }
+      const items = nodes
+        .filter((x) => !nodes.some((o) => o !== x && o.contains(x)))
+        .map((x) => ({ x, r: x.getBoundingClientRect() }))
+      const fails: string[] = []
+      const rows: (typeof items)[] = []
+      for (const it of items.sort((p, q) => p.r.top - q.r.top)) {
+        const row = rows.find((rw) => rw.some((o) => it.r.top < o.r.bottom - 2 && it.r.bottom > o.r.top + 2))
+        if (row === undefined) rows.push([it])
+        else row.push(it)
+      }
+      for (const row of rows) {
+        row.sort((p, q) => p.r.left - q.r.left)
+        const grows: string[] = []
+        for (const it of row) {
+          if (it.x === search && it.r.width < 399) grows.push(`search ${it.r.width.toFixed(0)}px`)
+          if (heading !== null && it.x === heading && cutText(heading)) grows.push(`title cut at ${it.r.width.toFixed(0)}px`)
+          if (it.x === area && name !== null) {
+            const cap = parseFloat(getComputedStyle(name).maxWidth) || Infinity
+            const w = name.getBoundingClientRect().width
+            if (cutText(name) && w < cap - 1) grows.push(`label cut at ${w.toFixed(0)}px`)
+          }
+        }
+        if (row.length === 1 && row[0]?.x === search) {
+          const want = Math.min(right - left, 400)
+          if (Math.abs((row[0]?.r.width ?? 0) - want) > 1) fails.push(`search alone on its row is ${(row[0]?.r.width ?? 0).toFixed(0)}px, want ${want.toFixed(0)}`)
+          continue
+        }
+        if (grows.length === 0) continue
+        for (let i = 1; i < row.length; i++) {
+          const g = (row[i]?.r.left ?? 0) - (row[i - 1]?.r.right ?? 0)
+          if (g > gap + 1) fails.push(`${g.toFixed(0)}px gap at x ${(row[i - 1]?.r.right ?? 0).toFixed(0)} while ${grows.join(', ')}; row ${row.map((o) => `${o.x.tagName.toLowerCase()}${o.x.dataset.testid === undefined ? '' : `#${o.x.dataset.testid}`} ${o.r.left.toFixed(0)}-${o.r.right.toFixed(0)}`).join(' | ')}`)
+        }
+        const first = row[0]
+        const last = row[row.length - 1]
+        if (first !== undefined && first.r.left - left > 1) fails.push(`row starts ${(first.r.left - left).toFixed(0)}px in while ${grows.join(', ')}`)
+        if (last !== undefined && right - last.r.right > 1) fails.push(`row ends ${(right - last.r.right).toFixed(0)}px short while ${grows.join(', ')}`)
+      }
+      return fails
+    })
+  }
+
+  /** The widths the sweep measures: every 20 px from 360 to 1440, and each breakpoint in the bars' code and the pixel below it. */
+  const BREAKPOINTS = [400, 512, 720, 768, 1024, 1140, 1280] as const
+  const SWEEP = [...new Set([...Array.from({ length: 55 }, (_, i) => 360 + i * 20), ...BREAKPOINTS.flatMap((w) => [w - 1, w])])].sort((p, q) => p - q)
+
+  test('(z2) @profile a sweep of widths: the account ends the first row and no room lies unused (MB-6 r3)', async ({ browser }) => {
+    test.setTimeout(900_000)
+    const fails: string[] = []
+    for (const user of ['alice', 'erin'] as const) {
+      for (const touch of [true, false]) {
+        const widths = SWEEP.filter((w) => (w < 768) === touch)
+        const context = await browser.newContext({
+          baseURL: BASE,
+          viewport: { width: widths[0] ?? 400, height: 900 },
+          ...(touch ? { hasTouch: true, isMobile: true } : {}),
+        })
+        const page = await context.newPage()
+        await signIn(page, user)
+        const { cloverSid, cloverBook } = await facts(page)
+        const screens = [
+          { name: 'library', open: () => page.goto('/'), bar: () => libraryHeader(page), rows: true },
+          { name: 'series', open: () => page.goto(`/series/${cloverSid}`), bar: () => libraryHeader(page), rows: false },
+        ] as const
+        for (const sc of screens) {
+          await sc.open()
+          await expect(sc.bar().getByTestId('header-account')).toBeVisible()
+          for (const width of widths) {
+            await page.setViewportSize({ width, height: 900 })
+            const where = `${user} ${String(width)} ${sc.name}`
+            for (const f of await barRule(sc.bar(), sc.rows)) fails.push(`${where}: ${f}`)
+            for (const f of await slackRule(sc.bar())) fails.push(`${where}: ${f}`)
+          }
+        }
+        await openViewerDirect(page, cloverSid, cloverBook, 1)
+        const bar = viewerTopBar(page)
+        for (const width of widths) {
+          await page.setViewportSize({ width, height: 900 })
+          if ((await bar.getAttribute('data-visible')) !== 'true') {
+            if (touch) {
+              const vb = await viewer(page).boundingBox()
+              await page.touchscreen.tap((vb?.x ?? 0) + (vb?.width ?? 0) / 2, (vb?.y ?? 0) + (vb?.height ?? 0) / 2)
+            } else await wakeChrome(page)
+            await expect(bar).toHaveAttribute('data-visible', 'true')
+          }
+          const where = `${user} ${String(width)} viewer`
+          for (const f of await barRule(bar)) fails.push(`${where}: ${f}`)
+          for (const f of await slackRule(bar)) fails.push(`${where}: ${f}`)
+        }
+        await context.close()
+      }
+    }
+    console.log(`MB-6 sweep: ${String(SWEEP.length)} widths, ${String(fails.length)} failures`)
+    expect(fails).toEqual([])
+  })
+
   test('(z) @profile the account ends the first row of the library bar and the viewer bar at every width (MB-6 rule)', async ({
     browser,
   }) => {
@@ -2136,6 +2277,28 @@ test.describe('E-74 oidc mode', () => {
             await expect(libraryHeader(page).getByRole('button', { name: '라이브러리', exact: true })).toBeVisible()
             const series = await barRule(libraryHeader(page), false)
             for (const f of series) fails.push(`${user} ${String(width)} series: ${f}`)
+            const own = await libraryHeader(page).evaluate((h) => {
+              const sf = h.querySelector('input[type="search"]')?.parentElement?.getBoundingClientRect()
+              const ar = h.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+              const cs = getComputedStyle(h)
+              const inner = h.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+              if (sf === undefined || ar === undefined || sf.top < ar.bottom) return null
+              if (Math.abs(sf.width - inner) > 1) return `search on a row of its own is ${sf.width.toFixed(0)} of ${inner.toFixed(0)}px`
+              // ...and it is there only because the first row has no room for its minimum beside the account at its smallest.
+              const gap = parseFloat(cs.columnGap) || 0
+              const firstEnd = Math.max(
+                ...[...h.querySelectorAll('button')]
+                  .filter((x) => !(h.querySelector('[data-testid="header-account"]')?.contains(x) ?? false))
+                  .map((x) => x.getBoundingClientRect())
+                  .filter((r) => r.width > 0 && r.top < ar.bottom && r.bottom > ar.top)
+                  .map((r) => r.right),
+              )
+              const name = h.querySelector('[data-testid="self-name"]')?.getBoundingClientRect().width ?? 0
+              const room = ar.left + name - firstEnd - gap
+              const min = parseFloat(getComputedStyle(h.querySelector('input[type="search"]')?.parentElement ?? h).minWidth) || 0
+              return room >= min + gap ? `search on a row of its own while the first row has ${room.toFixed(0)}px (minimum ${min.toFixed(0)})` : null
+            })
+            if (own !== null) fails.push(`${user} ${String(width)} series: ${own}`)
             if (user === 'alice') {
               const where = await libraryHeader(page).evaluate((h) => {
                 const box = h.querySelector('select[name="sort"]')?.getBoundingClientRect()
@@ -2161,6 +2324,19 @@ test.describe('E-74 oidc mode', () => {
           }
           await openViewerDirect(page, cloverSid, cloverBook, 1)
           const bar = viewerTopBar(page)
+          if (touch && width === widths[widths.length - 1] && (user === 'alice' || user === 'bob')) {
+            // Between the table's widths, where a series screen changes how it rows (MB-6 r3).
+            for (const extra of [480, 511, 512, 519]) {
+              await page.setViewportSize({ width: extra, height: 900 })
+              await page.goto(`/series/${cloverSid}`)
+              await expect(libraryHeader(page).getByRole('button', { name: '라이브러리', exact: true })).toBeVisible()
+              for (const f of await barRule(libraryHeader(page), false)) fails.push(`${user} ${String(extra)} series: ${f}`)
+              const sx = await nameRule(libraryHeader(page))
+              if (sx.fail !== null) fails.push(`${user} ${String(extra)} series: ${sx.fail}`)
+            }
+            await page.setViewportSize({ width, height: 900 })
+            await openViewerDirect(page, cloverSid, cloverBook, 1)
+          }
           if (touch) {
             const box = await viewer(page).boundingBox()
             await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)

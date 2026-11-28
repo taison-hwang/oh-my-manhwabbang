@@ -36,32 +36,27 @@ const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
   { value: 'books', label: '권 수' },
 ]
 
-// With an account the account never wraps: it holds the first row's right end in every state.
-// From the width where navigation, the sort box and the account share a row (720 px; 1280 px on a
-// series screen, whose 라이브러리 button that row has no room for below), the bar is one row of two:
-// the rest, which asks for its controls in one row at their minimum, and the account, whose label
-// takes what is left up to its cap before the search field grows. Narrower, the bar is a grid: the
-// navigation (its one row, wrapping only past the picture and the logout) and then the account's
-// label share the first row, the account fixed at the end of its last cell, and the sort box has the
-// row below, as wide as the bar. A series screen below 520 px has no first row for menu, 라이브러리 and
-// the search field beside the account: there the search field takes the second row, as wide as the
-// bar, and the account's label the first row's room (MB-6 r3, ui-spec §8.7).
+// With an account the bar is one grid whose first row ends with the account, in every state; only
+// its columns change with the width (MB-6 r3, ui-spec §8.7). The account's column takes its label up
+// to the cap first; the first column, on its minimum one row, then takes the rest, so the search field
+// grows after the label. Where the sort box fits the first row (720 px; 1024 px on a series screen,
+// whose 라이브러리 button takes its room below that) it has the middle column; narrower, the row below.
+// A series screen below 512 px has no first row for menu, 라이브러리 and the search field beside the
+// picture and the logout: the search field has the second row and the sort box the third.
+const ACCOUNT_ACCOUNT =
+  '[&>[data-testid=header-account]]:col-[-2/-1] [&>[data-testid=header-account]]:row-start-1 [&>[data-testid=header-account]]:justify-self-end'
 const ACCOUNT_LAYOUT = {
   home: {
-    header:
-      'items-start max-[719px]:grid max-[719px]:grid-cols-[minmax(auto,max-content)_minmax(min-content,1fr)] max-[719px]:[&>[data-testid=header-account]]:col-start-2 max-[719px]:[&>[data-testid=header-account]]:row-start-1 max-[719px]:[&>[data-testid=header-account]]:justify-self-end',
-    rest: 'flex grow flex-wrap items-center gap-3 max-[719px]:contents',
-    nav: 'flex grow flex-wrap items-center gap-3 max-[719px]:col-start-1 max-[719px]:row-start-1',
-    box: 'max-[719px]:col-span-2 min-[720px]:ml-auto',
+    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[minmax(min-content,1fr)_auto] min-[720px]:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
+    nav: 'col-start-1 row-start-1 flex items-center gap-3',
+    box: 'max-[719px]:col-span-full min-[720px]:col-start-2 min-[720px]:row-start-1 min-[720px]:flex-nowrap',
     search: '',
   },
   series: {
-    header:
-      'items-start max-xl:grid max-xl:grid-cols-[minmax(auto,max-content)_minmax(min-content,1fr)] max-[519px]:grid-cols-[auto_auto_minmax(min-content,1fr)] max-xl:[&>[data-testid=header-account]]:col-[-2/-1] max-xl:[&>[data-testid=header-account]]:row-start-1 max-xl:[&>[data-testid=header-account]]:justify-self-end',
-    rest: 'flex grow flex-wrap items-center gap-3 max-xl:contents',
-    nav: 'flex grow flex-wrap items-center gap-3 max-xl:col-start-1 max-xl:row-start-1 max-[519px]:contents',
-    box: 'max-xl:col-span-full xl:ml-auto',
-    search: 'max-[519px]:col-span-full max-[519px]:w-auto',
+    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[auto_auto_minmax(min-content,1fr)] min-[512px]:grid-cols-[minmax(min-content,1fr)_auto] lg:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
+    nav: 'contents min-[512px]:col-start-1 min-[512px]:row-start-1 min-[512px]:flex min-[512px]:items-center min-[512px]:gap-3',
+    box: 'max-lg:col-span-full lg:col-start-2 lg:row-start-1 lg:flex-nowrap',
+    search: 'max-[511px]:col-span-full max-[511px]:!w-auto',
   },
 } as const
 
@@ -115,14 +110,14 @@ export function TopBar({
         // content band below it — an unpositioned sibling's box-shadow is
         // painted before the next sibling's background, so the bar would have
         // cast onto nothing.
-        'relative z-sticky flex flex-none gap-3 bg-surface px-4 py-3 shadow-md',
-        account === undefined ? 'flex-wrap items-center' : layout.header,
+        'relative z-sticky flex-none gap-3 bg-surface px-4 py-3 shadow-md',
+        account === undefined ? 'flex flex-wrap items-center' : layout.header,
         className,
       )}
     >
       {/* With an account: the rest (navigation, the sort box) and the account (MB-6, ui-spec §8.7).
           Without one the groups are `contents` and the bar is the flat row it always was. */}
-      <div className={account === undefined ? 'contents' : layout.rest}>
+      <div className="contents">
         <div className={account === undefined ? 'contents' : layout.nav}>
           <Button
             variant="secondary"

@@ -2240,19 +2240,18 @@ label is read wherever it is not drawn.
 - **Rows (the rule, MB-6 r3).** In both bars the account (picture, label, logout) **never wraps**: it holds the
   first row's right end, the logout's right edge on the bar's right padding, whatever the rest of the bar does —
   a 라이브러리 button on a series screen, a long name, a waiting logout. What wraps is the rest of the bar.
-  - From the width where the rest fits one row beside the account — **720 px** in the library, **1280 px** on a
-    series screen (its 라이브러리 button leaves the sort box no room on the first row below that), **1140 px** in the
-    viewer — the bar is one flex row of two: the rest, which wraps inside itself, and the account.
-  - Narrower, the bar is a grid with the account fixed at the end of the first row's last cell and the controls
-    (the sort box, the view controls) on the rows below, as wide as the bar. In the library the first cell is the
-    navigation's one row (menu, 라이브러리, the search field at its minimum) and the account's cell takes the rest;
-    a series screen below 520 px, whose first row cannot hold menu, 라이브러리 and the search field beside the
-    picture and the logout, puts the search field on the second row, as wide as the bar. In the viewer the first
-    row's cells are 뒤로, 라이브러리, the title (from 0) and the account.
+  - The library bar with an account is one grid whose first row ends with the account: the first column is the
+    navigation's one row (menu, 라이브러리, the search field), and the account's column is as wide as the account
+    up to the label's cap. The sort box takes a middle column of the first row from **720 px** in the library and
+    from **1024 px** on a series screen (below that its 라이브러리 button leaves the short name no room beside it:
+    measured, the short name was cut at 768 px with the sort box on the first row); narrower, it has the row below,
+    as wide as the bar. A series screen below **512 px** puts the search field on the second row, alone and as wide
+    as that row up to 400 px, and the sort box on a third (511 px is on the e2e sweep below).
+  - The viewer bar from **1140 px** is one flex row of two, the rest (wrapping inside itself) and the account;
+    narrower, a grid whose first row's cells are 뒤로, 라이브러리, the title (from 0) and the account.
 - **Who gets the room first.** The rest asks for its controls in one row at their minimum — the search field at
   its minimum (220 px; 184 px below 400 px), the viewer's title at nothing. The account's label then takes what is
-  left, up to its cap; only after that does the search field grow (to 400 px; in the grid widths it stays at its
-  minimum) or the title get room. So a label is cut, or 0 wide, only where the room is gone: on the account's row
+  left, up to its cap; only after that does the search field grow (to 400 px) or the title get room. So a label is cut, or 0 wide, only where the room is gone: on the account's row
   nothing is unused and nothing stretching is past its minimum (or the label is at its cap).
 - **What the e2e table measures** (`14-oidc.spec.ts` (z)): at 360, 400, 600, 740, 768, 900, 1024, 1280 and 1440 px,
   for a short name, a 64-character name, a 77-character email and no profile, in the library bar and the viewer
@@ -2269,12 +2268,17 @@ label is read wherever it is not drawn.
   whole or 144 px. And in
   `(l)`/`(x7)` (400 and 1440 px, library and viewer): the account's top and right and the bar's height are the
   same under 저장 중… and after the limit as before the press. The table passes (MB-6 r3, 2026-11-28).
-- **A series screen below 1280 px** puts the sort box on the row below even where a bar without an account would
+- **A series screen below 1024 px** puts the sort box on the row below even where a bar without an account would
   hold it on the first (row growth allowed, MB-6 r3 (5)). Measured (`(z)`'s log, short name): at 360 and 400 px the
-  search field has the second row, as wide as the bar, under 메뉴, 라이브러리 and the account, and the sort box a third (header 186 px,
-  account top 12, sort top 127); 600–740 px two rows (130 px, sort top 71); 768–1280 px two rows (108 px, sort top
-  60 — at 1280 the first row has no room for the sort box either, and the rest wraps it); 1440 px one row (63 px).
-  The account's top is 12 px, the first row's, at every one of them.
+  search field has the second row under 메뉴, 라이브러리 and the account, and the sort box a third (header 186 px,
+  account top 12, sort top 127); 600–740 px two rows (130 px, sort top 71); 768 and 900 px two rows (108 px, sort
+  top 60); 1024 px one row (72 px); 1280 px 60 px; 1440 px 63 px. The account's top is 12 px at every one of them.
+- **The e2e sweep** (`14-oidc.spec.ts` (z2)): every 20 px from 360 to 1440 and each breakpoint of the bars and the
+  pixel below it (399/400, 511/512, 719/720, 767/768, 1023/1024, 1139/1140, 1279/1280), the library, a series screen
+  and the viewer, a short name and an email: the account ends the first row, nothing overlaps, and on a row that
+  holds something that could still grow (a search field under 400 px, a cut label under its cap, a cut title) no
+  gap between neighbours or at the row's ends is wider than the bar's gap; a search field alone on its row is as
+  wide as the row or 400 px. It passes (MB-6 r3, 2026-11-28).
 - **The search field's minimum with an account** is 220 px, and **184 px below 400 px** (Orchestrator 2026-11-28):
   at 360 px the menu and 220 px of search left 52 px of the 328 px row and the account needs 88. Measured at
   360 px: menu 16–60, search 72–256, account 268–344, all on the row at y 12–56, header 130 px — as tall as with
