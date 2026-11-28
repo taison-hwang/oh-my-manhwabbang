@@ -1989,7 +1989,8 @@ test.describe('E-74 oidc mode', () => {
       const fails: string[] = []
       const box = b.getBoundingClientRect()
       const padRight = parseFloat(getComputedStyle(b).paddingRight)
-      const sel = 'input, select, button, [role="radiogroup"], [role="group"], [role="heading"]'
+      // A segmented control's options one by one, so two options that overlap are two boxes that overlap.
+      const sel = 'input, select, button, [role="radiogroup"] label, [role="group"], [role="heading"]'
       const visible = (el: Element) => {
         const r = el.getBoundingClientRect()
         // Layout of what is drawn: under 8 px is a visually hidden radio or word; presence is `NEEDS`' (stateRule).
@@ -2355,7 +2356,18 @@ test.describe('E-74 oidc mode', () => {
    * is there, drawn, on screen and takes a press at its centre, or — one with `below`, at or past that width —
    * is absent or undrawn; a drawn control not in the table fails as unlisted; then `barRule` without its row rule.
    */
-  async function stateRule(bar: ReturnType<Page['locator']>, kind: Kind, state?: State): Promise<string[]> {
+  async function stateRule(bar: ReturnType<Page['locator']>, kind: Kind, state?: State, wake?: () => Promise<void>): Promise<string[]> {
+    // The viewer's bar hides itself on a timer, inert and out of reach: a measurement it hid during is taken
+    // again once it is woken, so what fails is what is wrong with the bar as drawn.
+    for (let attempt = 1; ; attempt++) {
+      if (wake !== undefined) await wake()
+      const got = await stateRuleOnce(bar, kind, state)
+      if ((await bar.getAttribute('data-visible')) !== 'false') return got
+      if (attempt === 3) return [...got, 'the bar hid while measured, three times']
+    }
+  }
+
+  async function stateRuleOnce(bar: ReturnType<Page['locator']>, kind: Kind, state: State): Promise<string[]> {
     const own = await bar.evaluateAll((all, needs) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
@@ -2398,7 +2410,11 @@ test.describe('E-74 oidc mode', () => {
         if (at === null || !x.contains(at)) fails.push(`${n.name} takes no press at its centre`)
       }
       // A control with no box is one nobody can see or press; a seg's radio is inside its label.
-      const controls = 'button, select, input:not([type="radio"]), a[href], [role="radiogroup"] label, [tabindex]:not([tabindex="-1"])'
+      const controls = [
+        'button, select, input, textarea, a[href], area[href], summary, label, [contenteditable]:not([contenteditable="false"])',
+        '[tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"]',
+        '[role="tab"], [role="menuitem"], [role="option"], [role="combobox"], [role="textbox"], [role="slider"], [role="spinbutton"]',
+      ].join(', ')
       for (const el of b.querySelectorAll(controls)) {
         if (drawn(el) && !found.some((f) => f === el || f.contains(el))) {
           fails.push(`unlisted control ${(el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 30)}`)
@@ -2418,7 +2434,7 @@ test.describe('E-74 oidc mode', () => {
     const fails: string[] = []
     const seen: string[] = []
     const width = await bar.evaluateAll(() => window.innerWidth)
-    const probe = (n: Need | null, how: 'hide' | 'remove' | 'extra' | 'restore') =>
+    const probe = (n: Need | null, how: 'hide' | 'remove' | 'extra' | 'extra-input' | 'restore') =>
       bar.evaluateAll(
         (all, [n, how]) => {
           const w = window as unknown as { mb6?: { x: Element; parent: Node; next: Node | null; style: HTMLStyleElement } }
@@ -2428,7 +2444,7 @@ test.describe('E-74 oidc mode', () => {
             k.style.remove()
             k.x.removeAttribute('data-mb6-probe')
             if (!k.x.isConnected) k.parent.insertBefore(k.x, k.next)
-            if (k.x.textContent === 'MB6 extra') k.x.remove()
+            if (k.x.getAttribute('aria-label') === 'MB6 extra') k.x.remove()
             w.mb6 = undefined
             return
           }
@@ -2437,8 +2453,9 @@ test.describe('E-74 oidc mode', () => {
           if (b === undefined || area === null || area === undefined) return
           const style = document.createElement('style')
           document.head.append(style)
-          if (how === 'extra' || n === null) {
-            const x = document.createElement('button')
+          if (how === 'extra' || how === 'extra-input' || n === null) {
+            const x = document.createElement(how === 'extra-input' ? 'textarea' : 'button')
+            x.setAttribute('aria-label', 'MB6 extra')
             x.textContent = 'MB6 extra'
             b.append(x)
             w.mb6 = { x, parent: b, next: null, style }
@@ -2459,20 +2476,22 @@ test.describe('E-74 oidc mode', () => {
       for (const how of ['hide', 'remove'] as const) {
         if (wake !== undefined) await wake()
         await probe(n, how)
-        const got = await stateRule(bar, kind, state)
+        const got = await stateRule(bar, kind, state, wake)
         await probe(null, 'restore')
         const hit = got.find((f) => f === `no ${n.name}` || f.startsWith(`${n.name} `))
         seen.push(`${n.name} ${how}: ${hit ?? '—'}`)
         if (hit === undefined) fails.push(`self-check: ${n.name} ${how} was not caught (${got.join('; ')})`)
       }
     }
-    if (wake !== undefined) await wake()
-    await probe(null, 'extra')
-    const got = await stateRule(bar, kind, state)
-    await probe(null, 'restore')
-    const hit = got.find((f) => f.startsWith('unlisted control MB6 extra'))
-    seen.push(`extra: ${hit ?? '—'}`)
-    if (hit === undefined) fails.push(`self-check: an unlisted button was not caught (${got.join('; ')})`)
+    for (const how of ['extra', 'extra-input'] as const) {
+      if (wake !== undefined) await wake()
+      await probe(null, how)
+      const got = await stateRule(bar, kind, state, wake)
+      await probe(null, 'restore')
+      const hit = got.find((f) => f.startsWith('unlisted control MB6 extra'))
+      seen.push(`${how === 'extra' ? 'extra button' : 'extra textarea'}: ${hit ?? '—'}`)
+      if (hit === undefined) fails.push(`self-check: an unlisted ${how === 'extra' ? 'button' : 'textarea'} was not caught (${got.join('; ')})`)
+    }
     console.log(`MB-6 self-check ${kind}${state === undefined ? '' : ` ${state}`} ${String(width)}: ${seen.join(' | ')}`)
     return fails
   }
@@ -2507,8 +2526,7 @@ test.describe('E-74 oidc mode', () => {
       const state: State = where.includes(' held ') ? 'held' : where.includes('override') ? 'override' : undefined
       for (const width of STATE_WIDTHS) {
         await page.setViewportSize({ width, height: 900 })
-        if (wake !== undefined) await wake()
-        for (const f of await stateRule(bar(), kind, state)) fails.push(`${where} ${String(width)}: ${f}`)
+        for (const f of await stateRule(bar(), kind, state, wake)) fails.push(`${where} ${String(width)}: ${f}`)
         // At 519, the width of the b1d28cd ruling's two checks, the table proves it fails item by item.
         if (width === 519) for (const f of await selfCheck(bar(), kind, state, wake)) fails.push(`${where} ${String(width)}: ${f}`)
       }
