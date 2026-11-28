@@ -2260,7 +2260,12 @@ label is read wherever it is not drawn.
   field keeps 220 px and its 260 px basis), the viewer's title at nothing. The account's label then takes what is
   left, up to its cap; only after that does the search field grow (to 400 px) or the title get room. So a label is
   cut, or 0 wide, only where the room is gone.
-- **What the e2e tables assert** (`14-oidc.spec.ts`; the numbers in this section are the ones they hold):
+- **What the e2e tables assert** (`14-oidc.spec.ts`). The numbers above are asserted where named here: the label's
+  cap, the area's gaps, the logout's word and the label's title, the `SORT` caption and the 보기 방식 names, the sort
+  box's row (720 / 1280 px) and the series screen's search row (512 px) in `(z2)` at every width it sweeps
+  (`accountFacts`); the 360 px search field's 184 px in `(z)`; the scan progress's line in `(z3)`. Described from
+  the code and not asserted: the bars' structure (flex row, grid, orders), the search field's 220 px floor and
+  260 px basis without an account (that screen is held by the pixel baseline), and the Tab order below.
   - `(z)`: at 360, 400, 600, 740, 768, 900, 1024, 1280 and 1440 px, for a short name, a 64-character name, a
     77-character email and no profile, in the library bar and the viewer bar, and for the short and the
     64-character name on a series screen (also at 480, 511, 512 and 519 px) — the account is on the first row; the
@@ -2272,7 +2277,7 @@ label is read wherever it is not drawn.
     the rule alone decides. The 360 px library row is the menu, 184 px of search and the account.
   - `(z2)`, the sweep: every 20 px from 360 to 1440 and each breakpoint and the pixel below it (399/400, 511/512,
     719/720, 767/768, 1023/1024, 1139/1140, 1279/1280), the library, a series screen and the viewer, a short name
-    and an email — as `(z)`, and on a row that holds something that could still grow (a search field under 400
+    and an email — as `(z)`, the facts above (`accountFacts`), and on a row that holds something that could still grow (a search field under 400
     px, a cut label under its cap, a cut title) no gap between neighbours or at the row's ends is wider than the
     bar's gap; a search field alone on its row is as wide as the row or 400 px.
   - `(z3)`, the states: at 360, 399, 400, 511, 512, 519, 520, 600, 719, 720, 767, 768, 1023, 1024, 1139, 1140, 1279,
@@ -2280,7 +2285,9 @@ label is read wherever it is not drawn.
     title (short name and email), and the logout's 저장 중… and after-the-limit states (viewer and library). In
     each: the picture and the logout are on screen and the logout's right edge is on the bar's right padding; the
     account is on the first row; every control of the bar, the account's included, takes a press at its centre;
-    nothing overlaps. Rows may grow.
+    nothing overlaps. Rows may grow. Every button of the account area is measured, so after the limit the
+    notice's 저장 없이 로그아웃 as well as the bar's 저장 중…. While a scan runs, the progress starts at the bar's
+    left padding on a line below the account's row (360, 768, 1440 px).
   - `(z4)`: at 360, 400 and 768 px in the library and 512 px on a series screen, a 600 px element put into the
     navigation (and, on the series screen, the 라이브러리 label made long) — as `(z3)`, and the element does not
     overlap the account.

@@ -60,7 +60,7 @@ const ACCOUNT_LAYOUT = {
     back: 'order-4 flex-none whitespace-nowrap max-[511px]:mr-auto',
     search: 'order-3 mr-auto max-[511px]:order-[80] max-[511px]:basis-full',
     scan: 'order-[85] basis-full',
-    box: 'max-xl:order-[90] max-xl:basis-full xl:order-1 xl:ml-auto xl:flex-nowrap',
+    box: 'max-[1279px]:order-[90] max-[1279px]:basis-full min-[1280px]:order-1 min-[1280px]:ml-auto min-[1280px]:flex-nowrap',
   },
 } as const
 
@@ -256,7 +256,7 @@ export function TopBar({
             <span
               className={cn(
                 'hidden items-center gap-[6px] font-ui text-3xs uppercase tracking-[.1em] text-ink-dim',
-                account === undefined ? 'md:inline-flex' : 'xl:inline-flex',
+                account === undefined ? 'md:inline-flex' : 'min-[1280px]:inline-flex',
               )}
             >
               <ArrowDownNarrowWide size={13} aria-hidden={true} />
@@ -288,7 +288,7 @@ export function TopBar({
             // With an account, icons only below 1280: the room the account's label needs (labels stay read).
             className={cn(
               'flex-none whitespace-nowrap',
-              account !== undefined && 'max-xl:[&_.seg-opt>span]:mr-0 max-xl:[&_.seg-opt]:text-[0px]',
+              account !== undefined && 'max-[1279px]:[&_.seg-opt>span]:mr-0 max-[1279px]:[&_.seg-opt]:text-[0px]',
             )}
           />
         </div>

@@ -2184,6 +2184,48 @@ test.describe('E-74 oidc mode', () => {
     })
   }
 
+  /**
+   * The numbers ui-spec §8.7 gives for the library bar with an account, at one width: the label's cap (144 px,
+   * 224 px from 1024), the area's gap (4 px, 8 px from 768), the logout's word (drawn from 1024), its title (the
+   * label), the SORT caption and the 보기 방식 option names (drawn from 1280), and on a series screen the search
+   * field below the account's row below 512 px.
+   */
+  async function accountFacts(bar: ReturnType<Page['locator']>, width: number, series: boolean): Promise<string[]> {
+    return bar.evaluateAll(
+      (all, { width, series }) => {
+        const b = all.find((el) => el.getBoundingClientRect().width > 0)
+        const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
+        const name = area?.querySelector<HTMLElement>('[data-testid="self-name"]')
+        if (b === undefined || area === null || area === undefined || name === null || name === undefined) return ['no account area']
+        const fails: string[] = []
+        const cap = parseFloat(getComputedStyle(name).maxWidth)
+        if (cap !== (width >= 1024 ? 224 : 144)) fails.push(`label cap ${String(cap)}px`)
+        const gap = parseFloat(getComputedStyle(area).columnGap)
+        if (gap !== (width >= 768 ? 8 : 4)) fails.push(`account gap ${String(gap)}px`)
+        if (!(name.title === name.textContent || name.title.startsWith(`${name.textContent ?? ''} — `))) fails.push(`label title "${name.title}"`)
+        const word = [...area.querySelectorAll<HTMLElement>('form[action$="/api/auth/logout"] > button span')].some(
+          // Below 1024 the words' cell is visually hidden (1 px, clipped) while the word inside keeps its width.
+          (x) => x.textContent?.trim() === '로그아웃' && (x.parentElement?.getBoundingClientRect().width ?? 0) > 8,
+        )
+        if (word !== width >= 1024) fails.push(`the logout's word is ${word ? '' : 'not '}drawn`)
+        const caption = [...b.querySelectorAll<HTMLElement>('span')].find((x) => x.textContent?.trim().toUpperCase() === 'SORT')
+        const captionDrawn = caption !== undefined && caption.getBoundingClientRect().width > 0
+        if (captionDrawn !== width >= 1280) fails.push(`the SORT caption is ${captionDrawn ? '' : 'not '}drawn`)
+        const opts = [...b.querySelectorAll<HTMLElement>('[role="radiogroup"] .seg-opt')]
+        const named = opts.length > 0 && opts.every((x) => parseFloat(getComputedStyle(x).fontSize) > 0)
+        if (named !== width >= 1280) fails.push(`the 보기 방식 names are ${named ? '' : 'not '}drawn`)
+        if (series) {
+          const a = area.getBoundingClientRect()
+          const f = b.querySelector('input[type="search"]')?.parentElement?.getBoundingClientRect()
+          const below = f !== undefined && f.top >= a.bottom
+          if (below !== width < 512) fails.push(`the search field is ${below ? '' : 'not '}below the account's row`)
+        }
+        return fails
+      },
+      { width, series },
+    )
+  }
+
   /** The widths the sweep measures: every 20 px from 360 to 1440, and each breakpoint in the bars' code and the pixel below it. */
   const BREAKPOINTS = [400, 512, 720, 768, 1024, 1140, 1280] as const
   const SWEEP = [...new Set([...Array.from({ length: 55 }, (_, i) => 360 + i * 20), ...BREAKPOINTS.flatMap((w) => [w - 1, w])])].sort((p, q) => p - q)
@@ -2214,6 +2256,16 @@ test.describe('E-74 oidc mode', () => {
             const where = `${user} ${String(width)} ${sc.name}`
             for (const f of await barRule(sc.bar(), sc.rows)) fails.push(`${where}: ${f}`)
             for (const f of await slackRule(sc.bar())) fails.push(`${where}: ${f}`)
+            // The sort box is on the account's row from its breakpoint (720 px; 1280 px on a series screen), below it under.
+            const joins = width >= (sc.name === 'library' ? 720 : 1280)
+            const sortRow = await sc.bar().evaluateAll((all) => {
+              const b = all.find((el) => el.getBoundingClientRect().width > 0)
+              const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+              const sel = b?.querySelector('select')?.getBoundingClientRect()
+              return a === undefined || sel === undefined ? null : sel.top < a.bottom && sel.bottom > a.top
+            })
+            if (sortRow !== joins) fails.push(`${where}: the sort box is ${sortRow === true ? 'on' : 'not on'} the account's row`)
+            for (const f of await accountFacts(sc.bar(), width, sc.name === 'series')) fails.push(`${where}: ${f}`)
           }
         }
         await openViewerDirect(page, cloverSid, cloverBook, 1)
@@ -2260,10 +2312,12 @@ test.describe('E-74 oidc mode', () => {
           fails.push(`${name} off screen at x ${r.left.toFixed(0)}–${r.right.toFixed(0)}`)
         }
       }
-      if (logout !== null) {
-        const r = logout.getBoundingClientRect()
+      // Every button of the account area: the bar's logout, and after the limit the notice's 저장 없이 로그아웃.
+      for (const x of area.querySelectorAll<HTMLElement>('button')) {
+        const r = x.getBoundingClientRect()
+        if (r.width < 8 || r.height < 8) continue
         const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-        if (at === null || !logout.contains(at)) fails.push('logout takes no press at its centre')
+        if (at === null || !x.contains(at)) fails.push(`${(x.getAttribute('aria-label') ?? x.textContent ?? '').trim()} takes no press at its centre`)
       }
       return fails
     })
@@ -2313,6 +2367,19 @@ test.describe('E-74 oidc mode', () => {
       await page.goto('/')
       await expect(libraryHeader(page).getByText('42%')).toBeVisible()
       await sweep(page, `${user} scanning library`, () => libraryHeader(page))
+      for (const width of [360, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 })
+        const line = await libraryHeader(page).evaluateAll((all) => {
+          const b = all.find((el) => el.getBoundingClientRect().width > 0)
+          const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+          const p = [...(b?.querySelectorAll<HTMLElement>('div') ?? [])].find((x) => x.textContent?.trim() === '42%' && x.children.length === 1)
+          if (b === undefined || a === undefined || p === undefined) return 'no progress'
+          const r = p.getBoundingClientRect()
+          const left = b.getBoundingClientRect().left + parseFloat(getComputedStyle(b).paddingLeft)
+          return r.top >= a.bottom && Math.abs(r.left - left) <= 1 ? null : `progress at ${r.left.toFixed(0)},${r.top.toFixed(0)}`
+        })
+        if (line !== null) fails.push(`${user} scanning library ${String(width)}: ${line}`)
+      }
       await page.goto(`/series/${cloverSid}`)
       await expect(libraryHeader(page).getByText('42%')).toBeVisible()
       await sweep(page, `${user} scanning series`, () => libraryHeader(page))
@@ -2368,14 +2435,14 @@ test.describe('E-74 oidc mode', () => {
         await bar.getByRole('button', { name: '로그아웃', exact: true }).tap()
         await expect(bar.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
         await sweep(vp, 'bob saving viewer', () => bar, wake)
-        await expect(bar.getByRole('button', { name: '저장 없이 로그아웃' })).toBeAttached({ timeout: 45_000 })
+        await expect(bar.getByRole('button', { name: '저장 없이 로그아웃' })).toBeVisible({ timeout: 45_000 })
         await sweep(vp, 'bob held viewer', () => bar, wake)
         await context.close()
       } else {
         await held.logout.tap()
         await expect(held.nav.getByRole('button', { name: '저장 중…' })).toHaveAttribute('aria-disabled', 'true')
         await sweep(page, 'bob saving library', () => libraryHeader(page))
-        await expect(held.nav.getByRole('button', { name: '저장 없이 로그아웃' })).toBeAttached({ timeout: 45_000 })
+        await expect(held.nav.getByRole('button', { name: '저장 없이 로그아웃' })).toBeVisible({ timeout: 45_000 })
         await sweep(page, 'bob held library', () => libraryHeader(page))
         held.release()
         await held.context.close()
@@ -2473,6 +2540,8 @@ test.describe('E-74 oidc mode', () => {
                 .join(' ; ') + ` ; header height ${h.getBoundingClientRect().height.toFixed(1)}`,
             )
             console.log(`MB-6 360 library ${user}: menu ; search ; account = ${at}`)
+            const field = await libraryHeader(page).evaluate((h) => h.querySelector('input[type="search"]')?.parentElement?.getBoundingClientRect().width ?? 0)
+            if (Math.abs(field - 184) > 1) fails.push(`${user} 360 library: the search field is ${field.toFixed(1)}px, not 184`)
           }
           if (user === 'alice' || user === 'bob') {
             await page.goto(`/series/${cloverSid}`)
