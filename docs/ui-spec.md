@@ -2241,19 +2241,21 @@ label is read wherever it is not drawn.
   pushed**: in every state it holds the first row's right end, the logout's right edge on the bar's right padding,
   whatever the rest of the bar does — a 라이브러리 button on a series screen, a long name, a scan running, a waiting
   logout. What gives way is the rest of the bar.
-  - The library bar with an account is one grid whose first row ends with the account. The first column holds
-    only controls of a fixed width — menu, 라이브러리 (its words unwrapped), the search field — and the account's
-    column is as wide as the account up to the label's cap. The sort box takes a middle column of the first row
-    from **720 px** in the library and from **1280 px** on a series screen; narrower, it has the row below, as wide
-    as the bar. A series screen below **512 px** puts the search field on the second row, alone and as wide as that
-    row up to 400 px, and the sort box on a third.
-  - **The scan progress** (the bar and its percentage, while the scanner runs) has a row of its own under the
-    first, left-aligned: the bar is a row taller while a scan runs (row growth allowed, MB-6 r4 (1)). Without an
-    account it stays where it was, after the search field.
+  - The library bar with an account is one wrapping flex row laid out from the right. The account is its first
+    item, and the first item of a line never leaves it: the account holds the first row's right end whatever else
+    the bar holds. Every other control has its own place in the row and wraps to a line below **on its own** when
+    the room runs out; nothing has a floor that can push the account (`(z4)` puts a 600 px element and a long
+    라이브러리 label in the navigation). The sort box joins the first row from **720 px** in the library and from
+    **1280 px** on a series screen; below, it has a line of its own, as wide as the bar. A series screen below
+    **512 px** puts the search field on the second line, alone and as wide as that line up to 400 px.
+  - **The scan progress** (the bar and its percentage, while the scanner runs) has a line of its own under the
+    first, as wide as the bar, left-aligned: the bar is a row taller while a scan runs (row growth allowed, MB-6 r4
+    (1)). Without an account it stays where it was, after the search field.
   - The viewer bar from **1140 px** is one flex row of two, the rest (wrapping inside itself) and the account;
     narrower, a grid whose first row's cells are 뒤로, 라이브러리, the title (from 0) and the account; the controls
     (the override chip, 표지로, the three segmented controls) wrap on the rows below.
-- **Who gets the room first.** The first row asks for its controls at their minimum — the search field at its
+- **Who gets the room first.** The first row asks for its controls at their minimum (the account at its picture
+  and logout) — the search field at its
   minimum (220 px; 184 px below 400 px, what the menu and the account leave of a 360 px row; without an account the
   field keeps 220 px and its 260 px basis), the viewer's title at nothing. The account's label then takes what is
   left, up to its cap; only after that does the search field grow (to 400 px) or the title get room. So a label is
@@ -2279,6 +2281,9 @@ label is read wherever it is not drawn.
     each: the picture and the logout are on screen and the logout's right edge is on the bar's right padding; the
     account is on the first row; every control of the bar, the account's included, takes a press at its centre;
     nothing overlaps. Rows may grow.
+  - `(z4)`: at 360, 400 and 768 px in the library and 512 px on a series screen, a 600 px element put into the
+    navigation (and, on the series screen, the 라이브러리 label made long) — as `(z3)`, and the element does not
+    overlap the account.
   - `(l)`/`(x7)` (400 and 1440 px, library and viewer): the account's top and right and the bar's height are the
     same under 저장 중… and after the limit as before the press.
   - The bar's states not in `(z3)`: the menu button (it is there below 1024 px at every width measured), the

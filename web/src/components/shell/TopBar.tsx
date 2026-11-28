@@ -36,30 +36,31 @@ const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
   { value: 'books', label: '권 수' },
 ]
 
-// With an account the bar is one grid whose first row ends with the account, in every state; only
-// its columns change with the width (MB-6 r3, ui-spec §8.7). The account's column takes its label up
-// to the cap first; the first column, on its minimum one row, then takes the rest, so the search field
-// grows after the label. Where the sort box fits the first row (720 px; 1280 px on a series screen,
-// whose 라이브러리 button takes its room below that) it has the middle column; narrower, the row below.
-// A series screen below 512 px has no first row for menu, 라이브러리 and the search field beside the
-// picture and the logout: the search field has the second row and the sort box the third. The first
-// column holds only controls of a fixed width, buttons unwrapped, so its floor never grows past what
-// the e2e sweep measures beside the account; the scan progress, which comes and goes, has a row of its
-// own (MB-6 r4: in the first row it pushed the logout off the bar).
-const ACCOUNT_ACCOUNT =
-  '[&>[data-testid=header-account]]:col-[-2/-1] [&>[data-testid=header-account]]:row-start-1 [&>[data-testid=header-account]]:justify-self-end'
+// With an account the bar is one wrapping flex row laid out from the right (MB-6 r4, ui-spec §8.7).
+// The account is its first item: the first item of a line always stays on it, so the account holds
+// the first row's right end whatever else the bar holds. Every other control is an item of the same
+// row with its own order and wraps to a line below on its own when the room runs out — nothing has a
+// floor that can push the account. The account's basis is its picture and logout, and it grows (up to
+// its label's cap) before the search field does, so the label takes the room the first row's controls
+// leave before the field grows. The sort box joins the first row from 720 px (1280 px on a series
+// screen, where 라이브러리 takes its room); below, it and the scan progress have lines of their own as
+// wide as the bar, and on a series screen below 512 px the search field does too.
 const ACCOUNT_LAYOUT = {
   home: {
-    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[minmax(min-content,1fr)_auto] min-[720px]:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
-    nav: 'col-start-1 row-start-1 flex items-center gap-3 [&>button]:flex-none [&>button]:whitespace-nowrap',
-    box: 'max-[719px]:col-span-full min-[720px]:col-start-2 min-[720px]:row-start-1 min-[720px]:flex-nowrap',
-    search: '',
+    header: 'flex flex-row-reverse flex-wrap items-start [&>[data-testid=header-account]]:-order-1',
+    menu: 'order-5 flex-none',
+    back: '',
+    search: 'order-3 mr-auto',
+    scan: 'order-[85] basis-full',
+    box: 'max-[719px]:order-[90] max-[719px]:basis-full min-[720px]:order-1 min-[720px]:ml-auto min-[720px]:flex-nowrap',
   },
   series: {
-    header: `grid items-start ${ACCOUNT_ACCOUNT} grid-cols-[auto_auto_minmax(min-content,1fr)] min-[512px]:grid-cols-[minmax(min-content,1fr)_auto] xl:grid-cols-[minmax(min-content,1fr)_auto_auto]`,
-    nav: 'contents [&>button]:whitespace-nowrap min-[512px]:col-start-1 min-[512px]:row-start-1 min-[512px]:flex min-[512px]:items-center min-[512px]:gap-3 min-[512px]:[&>button]:flex-none',
-    box: 'max-xl:col-span-full xl:col-start-2 xl:row-start-1 xl:flex-nowrap',
-    search: 'max-[511px]:col-span-full max-[511px]:!w-auto',
+    header: 'flex flex-row-reverse flex-wrap items-start [&>[data-testid=header-account]]:-order-1',
+    menu: 'order-5 flex-none',
+    back: 'order-4 flex-none whitespace-nowrap max-[511px]:mr-auto',
+    search: 'order-3 mr-auto max-[511px]:order-[80] max-[511px]:basis-full',
+    scan: 'order-[85] basis-full',
+    box: 'max-xl:order-[90] max-xl:basis-full xl:order-1 xl:ml-auto xl:flex-nowrap',
   },
 } as const
 
@@ -105,7 +106,7 @@ export function TopBar({
 }: TopBarProps) {
   const layout = ACCOUNT_LAYOUT[showBack ? 'series' : 'home']
   const scanIndicator = (
-    <div className="flex items-center gap-2 text-xs tabular-nums text-ink-muted">
+    <div className={cn('flex items-center gap-2 text-xs tabular-nums text-ink-muted', account !== undefined && layout.scan)}>
       <span aria-hidden="true" className="h-[2px] w-[96px] bg-fill-track">
         <span className="block h-full bg-accent" style={{ width: `${scanPercent.toString()}%` }} />
       </span>
@@ -129,11 +130,11 @@ export function TopBar({
       {/* With an account: the rest (navigation, the sort box) and the account (MB-6, ui-spec §8.7).
           Without one the groups are `contents` and the bar is the flat row it always was. */}
       <div className="contents">
-        <div className={account === undefined ? 'contents' : layout.nav}>
+        <div className="contents">
           <Button
             variant="secondary"
             icon
-            className="lg:hidden"
+            className={cn('lg:hidden', account !== undefined && layout.menu)}
             onClick={onOpenDrawer}
             aria-label="라이브러리 탐색 열기"
           >
@@ -141,7 +142,7 @@ export function TopBar({
           </Button>
 
           {showBack && (
-            <Button variant="secondary" className="gap-[7px] text-sm" onClick={onBack}>
+            <Button variant="secondary" className={cn('gap-[7px] text-sm', account !== undefined && layout.back)} onClick={onBack}>
               <ArrowLeft size={13} aria-hidden={true} />
               라이브러리
             </Button>
@@ -227,9 +228,8 @@ export function TopBar({
             </span>
           </div>
 
-          {scanning && account === undefined && scanIndicator}
+          {scanning && scanIndicator}
         </div>
-        {scanning && account !== undefined && <div className="col-span-full">{scanIndicator}</div>}
 
         {/* **The sort group and the view toggle sit against the right edge**, and
             they are **one box** so that they stay together while doing it.

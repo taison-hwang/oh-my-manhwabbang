@@ -2385,6 +2385,61 @@ test.describe('E-74 oidc mode', () => {
     expect(fails).toEqual([])
   })
 
+  test('(z4) @profile whatever the navigation holds, it cannot push the account (MB-6 r4 (1))', async ({ browser }) => {
+    test.setTimeout(300_000)
+    const fails: string[] = []
+    const context = await browser.newContext({ baseURL: BASE, viewport: { width: 400, height: 900 }, hasTouch: true, isMobile: true })
+    const page = await context.newPage()
+    await signIn(page, 'alice')
+    const { cloverSid } = await facts(page)
+    const widen = async (how: 'dummy' | 'label') =>
+      libraryHeader(page).evaluateAll((all, how) => {
+        const b = all.find((el) => el.getBoundingClientRect().width > 0)
+        const field = b?.querySelector('input[type="search"]')?.parentElement
+        if (!field?.parentElement) return
+        if (how === 'dummy') {
+          const d = document.createElement('div')
+          d.dataset.testid = 'wide-dummy'
+          d.style.width = '600px'
+          d.style.height = '20px'
+          field.parentElement.insertBefore(d, field.nextSibling)
+        } else {
+          const back = [...b.querySelectorAll('button')].find((x) => x.textContent?.trim() === '라이브러리')
+          if (back !== undefined) back.lastChild?.replaceWith(document.createTextNode('라이브러리로 돌아가기 — 아주 긴 복귀 버튼 글자'))
+        }
+      }, how)
+    const check = async (where: string) => {
+      for (const f of await stateRule(libraryHeader(page))) fails.push(`${where}: ${f}`)
+      const clash = await libraryHeader(page).evaluateAll((all) => {
+        const b = all.find((el) => el.getBoundingClientRect().width > 0)
+        const a = b?.querySelector('[data-testid="header-account"]')?.getBoundingClientRect()
+        const d = b?.querySelector('[data-testid="wide-dummy"]')?.getBoundingClientRect()
+        if (a === undefined || d === undefined) return null
+        return d.left < a.right - 1 && d.right > a.left + 1 && d.top < a.bottom - 1 && d.bottom > a.top + 1
+          ? `the wide element overlaps the account (${d.left.toFixed(0)}–${d.right.toFixed(0)} vs ${a.left.toFixed(0)}–${a.right.toFixed(0)})`
+          : null
+      })
+      if (clash !== null) fails.push(`${where}: ${clash}`)
+    }
+    for (const width of [360, 400, 768]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/')
+      await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
+      await widen('dummy')
+      await check(`library ${String(width)} + 600px element`)
+    }
+    for (const how of ['dummy', 'label'] as const) {
+      await page.setViewportSize({ width: 512, height: 900 })
+      await page.goto(`/series/${cloverSid}`)
+      await expect(libraryHeader(page).getByTestId('header-account')).toBeVisible()
+      await widen(how)
+      await check(`series 512 + ${how === 'dummy' ? '600px element' : 'long 라이브러리 label'}`)
+    }
+    await context.close()
+    console.log(`MB-6 push: ${String(fails.length)} failures`)
+    expect(fails).toEqual([])
+  })
+
   test('(z) @profile the account ends the first row of the library bar and the viewer bar at every width (MB-6 rule)', async ({
     browser,
   }) => {
