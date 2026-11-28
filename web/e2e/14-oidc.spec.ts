@@ -2043,40 +2043,57 @@ test.describe('E-74 oidc mode', () => {
     return bar.evaluateAll((all) => {
       const b = all.find((el) => el.getBoundingClientRect().width > 0)
       const el = b?.querySelector<HTMLElement>('[data-testid="self-name"]')
-      if (b === undefined || el === null || el === undefined) return { state: 'hidden' as const, width: 0, fail: 'no label' }
+      const area = b?.querySelector<HTMLElement>('[data-testid="header-account"]')
+      if (b === undefined || el === null || el === undefined || area === null || area === undefined) {
+        return { state: 'hidden' as const, width: 0, fail: 'no label' }
+      }
       const st = getComputedStyle(el)
-      if (st.position === 'absolute' && el.getBoundingClientRect().width <= 1) return { state: 'hidden' as const, width: 0, fail: null }
-      const w = el.getBoundingClientRect().width
-      const cut = w < 1 || el.scrollWidth > el.clientWidth + 1
+      const hidden = st.position === 'absolute' && el.getBoundingClientRect().width <= 1
+      const w = hidden ? 0 : el.getBoundingClientRect().width
+      const cut = hidden || w < 1 || el.scrollWidth > el.clientWidth + 1
       if (!cut) return { state: 'full' as const, width: w, fail: null }
+      const state = hidden ? ('hidden' as const) : ('cut' as const)
       const cap = st.maxWidth === 'none' ? Infinity : parseFloat(st.maxWidth)
+      if (w >= cap - 1) return { state, width: w, fail: null }
+      const a = area.getBoundingClientRect()
+      // Only room on the account's own row could have gone to the label.
+      const onRow = (r: DOMRect) => r.top < a.bottom && r.bottom > a.top
       const search = b.querySelector('input[type="search"]')?.parentElement
       const title = b.querySelector('[role="heading"]')
-      let stretch = ''
-      if (search !== null && search !== undefined) {
+      const why: string[] = []
+      if (search !== null && search !== undefined && onRow(search.getBoundingClientRect())) {
         const min = parseFloat(getComputedStyle(search).minWidth) || 0
         const sw = search.getBoundingClientRect().width
-        if (sw > min + 1) stretch = `search ${sw.toFixed(0)}px over its ${min.toFixed(0)}px minimum`
-      } else if (title !== null) {
+        if (sw > min + 1) why.push(`search ${sw.toFixed(0)}px over its ${min.toFixed(0)}px minimum`)
+      } else if (title !== null && onRow(title.getBoundingClientRect())) {
         const tw = title.getBoundingClientRect().width
-        if (tw > 1) stretch = `title ${tw.toFixed(0)}px`
+        if (tw > 1) why.push(`title ${tw.toFixed(0)}px`)
       }
-      const fail = w < cap - 1 && stretch !== '' ? `label cut at ${w.toFixed(0)}px (cap ${String(cap)}) while ${stretch}` : null
-      return { state: 'cut' as const, width: w, fail }
+      // Room left unused on the account's row: the gap between the account and what ends before it.
+      const gapX = parseFloat(getComputedStyle(b).columnGap) || 0
+      const before = [...b.querySelectorAll('input, select, button, [role="radiogroup"], [role="heading"]')]
+        .filter((x) => !area.contains(x))
+        .map((x) => x.getBoundingClientRect())
+        .filter((r) => onRow(r) && r.right <= a.left + 1)
+      const end = Math.max(b.getBoundingClientRect().left + parseFloat(getComputedStyle(b).paddingLeft), ...before.map((r) => r.right))
+      const free = a.left - end - gapX
+      if (free > 1) why.push(`${free.toFixed(0)}px of its row unused`)
+      const fail = why.length > 0 ? `label ${state} at ${w.toFixed(0)}px (cap ${String(cap)}) while ${why.join(', ')}` : null
+      return { state, width: w, fail }
     })
   }
 
-  /** The table's expectation per cell: read, not drawn, below 768; else a short name or the state whole, a 64-character name or a long address cut but partly seen. */
-  function labelWant(user: string, width: number): NameState {
-    if (width < 768) return 'hidden'
+  /** The table's expectation per cell from 768 px: a short name or the state whole, a 64-character name or a long address cut but partly seen. Below 768 the rule above decides. */
+  function labelWant(user: string, width: number): NameState | null {
+    if (width < 768) return null
     return user === 'alice' || user === 'frank' ? 'full' : 'cut'
   }
   function labelFails(where: string, user: string, width: number, got: { state: NameState; width: number; fail: string | null }): string[] {
     const out: string[] = []
     if (got.fail !== null) out.push(`${where}: ${got.fail}`)
     const want = labelWant(user, width)
-    if (got.state !== want) out.push(`${where}: label ${got.state}, want ${want}`)
-    if (got.state === 'cut' && got.width < 1) out.push(`${where}: label cut to 0px`)
+    if (want !== null && got.state !== want) out.push(`${where}: label ${got.state}, want ${want}`)
+    if (want === 'cut' && got.width < 1) out.push(`${where}: label cut to 0px`)
     return out
   }
 

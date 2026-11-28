@@ -41,22 +41,27 @@ const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
 // series screen, whose 라이브러리 button that row has no room for below), the bar is one row of two:
 // the rest, which asks for its controls in one row at their minimum, and the account, whose label
 // takes what is left up to its cap before the search field grows. Narrower, the bar is a grid: the
-// navigation and the account share the first row, the account fixed in its last cell with its
-// label first, and the sort box has the row below, as wide as the bar (MB-6 r3, ui-spec §8.7).
+// navigation (its one row, wrapping only past the picture and the logout) and then the account's
+// label share the first row, the account fixed at the end of its last cell, and the sort box has the
+// row below, as wide as the bar. A series screen below 520 px has no first row for menu, 라이브러리 and
+// the search field beside the account: there the search field takes the second row, as wide as the
+// bar, and the account's label the first row's room (MB-6 r3, ui-spec §8.7).
 const ACCOUNT_LAYOUT = {
   home: {
     header:
-      'items-start max-[719px]:grid max-[719px]:grid-cols-[minmax(0,1fr)_auto] max-[719px]:[&>[data-testid=header-account]]:col-start-2 max-[719px]:[&>[data-testid=header-account]]:row-start-1',
+      'items-start max-[719px]:grid max-[719px]:grid-cols-[minmax(auto,max-content)_minmax(min-content,1fr)] max-[719px]:[&>[data-testid=header-account]]:col-start-2 max-[719px]:[&>[data-testid=header-account]]:row-start-1 max-[719px]:[&>[data-testid=header-account]]:justify-self-end',
     rest: 'flex grow flex-wrap items-center gap-3 max-[719px]:contents',
     nav: 'flex grow flex-wrap items-center gap-3 max-[719px]:col-start-1 max-[719px]:row-start-1',
     box: 'max-[719px]:col-span-2 min-[720px]:ml-auto',
+    search: '',
   },
   series: {
     header:
-      'items-start max-xl:grid max-xl:grid-cols-[minmax(0,1fr)_auto] max-xl:[&>[data-testid=header-account]]:col-start-2 max-xl:[&>[data-testid=header-account]]:row-start-1',
+      'items-start max-xl:grid max-xl:grid-cols-[minmax(auto,max-content)_minmax(min-content,1fr)] max-[519px]:grid-cols-[auto_auto_minmax(min-content,1fr)] max-xl:[&>[data-testid=header-account]]:col-[-2/-1] max-xl:[&>[data-testid=header-account]]:row-start-1 max-xl:[&>[data-testid=header-account]]:justify-self-end',
     rest: 'flex grow flex-wrap items-center gap-3 max-xl:contents',
-    nav: 'flex grow flex-wrap items-center gap-3 max-xl:col-start-1 max-xl:row-start-1',
-    box: 'max-xl:col-span-2 xl:ml-auto',
+    nav: 'flex grow flex-wrap items-center gap-3 max-xl:col-start-1 max-xl:row-start-1 max-[519px]:contents',
+    box: 'max-xl:col-span-full xl:ml-auto',
+    search: 'max-[519px]:col-span-full max-[519px]:w-auto',
   },
 } as const
 
@@ -159,7 +164,7 @@ export function TopBar({
               // floor is 184, what the menu and the account leave of a 360 px row (MB-6, ui-spec §8.7).
               account === undefined
                 ? 'flex-[1_1_260px]'
-                : 'w-[220px] max-w-[400px] grow max-[399px]:w-[184px] max-[399px]:min-w-[184px]',
+                : cn('w-[220px] max-w-[400px] grow max-[399px]:w-[184px] max-[399px]:min-w-[184px]', layout.search),
             )}
           >
             <span

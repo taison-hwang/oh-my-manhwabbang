@@ -184,13 +184,14 @@ function SelfAccount({
       // Flex basis 0, no shrink, and a grid whose label track may fall to 0: the bar places
       // the picture and the logout first, and the label takes the room left over, ahead of the
       // bar's stretching element (its grow outweighs the rest's).
-      className="grid max-w-max shrink-0 grow-[10000] basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:grid-cols-[auto_auto]"
+      // Below 768 the gaps are 4 px: a 360 px row has 76 px for the picture and the logout (ui-spec §8.7).
+      className="grid max-w-max shrink-0 grow-[10000] basis-0 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-2 max-md:gap-x-1"
     >
       <Avatar sub={user.sub} src={user.avatar_url} />
-      {/* Below 768 the name is read, not drawn: the picture and the logout keep their room. */}
+      {/* Drawn as far as the row has room, then cut; the area's name always reads it whole. */}
       <span
         data-testid="self-name"
-        className="min-w-0 truncate text-sm text-ink max-md:sr-only md:max-w-[9rem] lg:max-w-[14rem]"
+        className="min-w-0 max-w-[9rem] truncate text-sm text-ink lg:max-w-[14rem]"
         title={label.hint === undefined ? label.text : `${label.text} — ${label.hint}`}
       >
         {label.text}
