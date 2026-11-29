@@ -3291,7 +3291,8 @@ interface NotificationsSeenRequest {
   completion, which ends with one member row and one keyed `add` row (it may also file a new request meanwhile — A-22
   lets an approved sub ask again); a sub that already was a member (configuration or table) keeps signing in through
   that membership throughout, and the completion adds only the keyed `approve_signup` row. If an admin adds the sub
-  through `POST /api/members` in between, the completion finds that row and writes `approve_signup`; if an admin
+  through `POST /api/members` in between, that add writes the half itself (A-24: the member, its `add` row with the
+  note and the keyed `approve_signup` row, in one transaction), and the same decision afterwards answers `409`; if an admin
   removes a table member in between, the completion carries out the recorded approval and adds the member again with
   a keyed `add` row. Either way the decider and time on the keyed row are the recorded decision's.
 
