@@ -215,3 +215,87 @@ func TestSignupSweep_dropsExpiredAndRejectedApplicantProfiles(t *testing.T) {
 		}
 	}
 }
+
+type addedMembers map[string]bool
+
+func (addedMembers) AdminSubs(context.Context) ([]string, error) { return nil, nil }
+func (a addedMembers) AddedAfterRejection(_ context.Context, sub, _ string) (bool, error) {
+	return a[sub], nil
+}
+
+func newSweepService(t *testing.T, members SignupMembers, now *time.Time) *Service {
+	t.Helper()
+	s, err := New(context.Background(), Config{
+		Issuer: "https://auth.example.test", ClientID: "zip-viewer", Audience: "https://library.example.test/api",
+		RedirectURL: "https://library.example.test/api/auth/oidc/callback",
+		AllowedSubs: []string{"sub-a"}, SessionTTL: 12 * time.Hour,
+		DBPath: filepath.Join(t.TempDir(), "auth.db"), Scopes: []string{"openid", "email", "profile"},
+		AvatarDir: filepath.Join(t.TempDir(), "avatars"), SignupRequests: true, SignupMembers: members,
+		Now: func() time.Time { return *now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func storeProfile(t *testing.T, s *Service, sub string) {
+	t.Helper()
+	if err := s.profiles.put(context.Background(), sub, userinfoClaims{Sub: sub, Email: sub + "@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.profiles.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.profiles.avatarPath(sub), []byte("jpeg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Independent check of 6642182, defect 2: a rejected sub later added as a
+// member and removed again keeps the profile it got as a member (E-80 §2.7).
+func TestSignupSweep_keepsTheProfileOfAMemberAddedAfterRejection(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0)
+	s := newSweepService(t, addedMembers{"sub-added-later": true}, &now)
+	for _, sub := range []string{"sub-added-later", "sub-rejected"} {
+		if _, _, err := s.signups.Submit(ctx, sub, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.signups.Reject(ctx, sub, "sub-a"); err != nil {
+			t.Fatal(err)
+		}
+		storeProfile(t, s, sub)
+	}
+	s.sweepDaily(ctx)
+	for sub, want := range map[string]bool{"sub-added-later": true, "sub-rejected": false} {
+		if _, has, _ := s.profiles.get(ctx, sub); has != want {
+			t.Errorf("%s profile kept = %t, want %t", sub, has, want)
+		}
+	}
+}
+
+// Independent check of 6642182, defect 1: an avatar whose row is gone (its
+// delete failed after the row went) is removed by the next sweep; a file in
+// use and a download in progress are not.
+func TestSignupSweep_removesAvatarsWithoutAProfileRow(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0)
+	s := newSweepService(t, noMembers{}, &now)
+	storeProfile(t, s, "sub-kept")
+	storeProfile(t, s, "sub-withdrawn")
+	if _, err := s.profiles.db.ExecContext(ctx, `DELETE FROM user_profiles WHERE user_sub = 'sub-withdrawn'`); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(s.profiles.dir, ".avatar-123")
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.sweepDaily(ctx)
+	for path, want := range map[string]bool{s.profiles.avatarPath("sub-kept"): true, s.profiles.avatarPath("sub-withdrawn"): false, tmp: true} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s kept = %t, want %t", filepath.Base(path), err == nil, want)
+		}
+	}
+}

@@ -256,6 +256,47 @@ func (p *profiles) drop(ctx context.Context, sub string) error {
 	return nil
 }
 
+// dropOrphanAvatars removes avatar files no profile row names. A download in
+// progress writes a temporary name without the .jpg suffix and is left alone.
+func (p *profiles) dropOrphanAvatars(ctx context.Context) error {
+	p.claim.Lock()
+	defer p.claim.Unlock()
+	entries, err := os.ReadDir(p.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT user_sub FROM user_profiles`)
+	if err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	for rows.Next() {
+		var sub string
+		if err := rows.Scan(&sub); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		named[filepath.Base(p.avatarPath(sub))] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	var first error
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".jpg") || named[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(p.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
 func (p *profiles) dropAvatar(ctx context.Context, sub string) error {
 	if err := os.Remove(p.avatarPath(sub)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

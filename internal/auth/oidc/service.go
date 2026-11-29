@@ -258,20 +258,36 @@ func (s *Service) sweepDaily(ctx context.Context) {
 }
 
 // dropApplicantProfiles deletes the stored profile of applicants who are not
-// members: the expired subs given, and every rejected one (E-81 S3, SG-16).
+// members: the expired subs given, and every rejected one (E-81 S3, SG-16)
+// except a sub added as a member after its rejection, whose profile is a
+// member's and stays after removal (E-80 §2.7). It then removes avatars left
+// without a row by a delete that failed half way.
 func (s *Service) dropApplicantProfiles(ctx context.Context, expired []string) {
 	all, err := s.signups.List(ctx)
 	if err != nil {
 		s.log.Warn("listing signup requests for the profile sweep", "err", err)
 	}
 	for _, q := range all {
-		if q.State == signup.Rejected {
+		if q.State != signup.Rejected {
+			continue
+		}
+		added, err := s.cfg.SignupMembers.AddedAfterRejection(ctx, q.Sub, q.Key())
+		if err != nil {
+			s.log.Warn("reading the member audit for the profile sweep; the next sweep retries", "err", err)
+			continue
+		}
+		if !added {
 			expired = append(expired, q.Sub)
 		}
 	}
 	for _, sub := range expired {
 		if !s.Allowed(ctx, sub) {
 			s.DropProfile(ctx, sub)
+		}
+	}
+	if s.profiles != nil {
+		if err := s.profiles.dropOrphanAvatars(ctx); err != nil {
+			s.log.Warn("removing avatars without a profile; the next sweep retries", "err", err)
 		}
 	}
 }

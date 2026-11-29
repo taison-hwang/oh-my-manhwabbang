@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"shelf/internal/auth/signup"
 	"shelf/internal/principal"
 	"shelf/internal/userdata"
 )
@@ -168,6 +169,9 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 	if s.oidc.BootstrapMember(body.Sub) {
 		return conflict("this user is already listed in the configuration").withDetail("reason", "already_member")
 	}
+	if err := s.endPendingSignup(r, me, body.Sub); err != nil {
+		return err
+	}
 	switch err := s.members.AddMember(r.Context(), me, body.Sub, body.Note); {
 	case errors.Is(err, userdata.ErrMemberExists):
 		return conflict("this user is already a member").withDetail("reason", "already_member")
@@ -176,6 +180,28 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.log.Info("member added", "actor", me, "target", body.Sub)
 	writeJSON(w, http.StatusCreated, memberDTO{Sub: body.Sub, Note: body.Note, Role: "member", Source: "app"})
+	return nil
+}
+
+// endPendingSignup approves sub's pending request, if any, before a direct
+// add makes sub a member, so a later removal leads to a new request rather
+// than back to the old one (spec §4.2). auth.db goes first: should the add
+// then fail, the retried add finds nothing pending and completes.
+func (s *Server) endPendingSignup(r *http.Request, me, sub string) error {
+	st := s.oidc.Signups()
+	if st == nil {
+		return nil
+	}
+	if member, _, err := s.members.MemberRole(r.Context(), sub); err != nil || member {
+		return err
+	}
+	q, ok, err := st.Get(r.Context(), sub)
+	if err != nil || !ok || q.State != signup.Pending {
+		return err
+	}
+	if _, err := st.Approve(r.Context(), sub, me); err != nil && !errors.Is(err, signup.ErrAlreadyDecided) {
+		return internalErr(err)
+	}
 	return nil
 }
 

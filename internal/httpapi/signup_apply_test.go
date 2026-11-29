@@ -628,3 +628,34 @@ func auditCount(t *testing.T, e *env, action, target string) int {
 	}
 	return n
 }
+
+// §4.2 / SG-8 (independent check of 6642182, defect 3): a pending applicant
+// added directly is in at once; once removed, the old pending request does
+// not come back and a new one notifies the admins again.
+func TestSignupApply_pendingAddedDirectlyThenRemovedAsksAfresh(t *testing.T) {
+	e, f := newSignupEnv(t)
+	f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
+	before, _ := requestOf(t, e, subApplicant)
+	admin := freshAdmin(t, e, f, subAdmin)
+	if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`"}`); w.Code != http.StatusCreated {
+		t.Fatalf("add = %d %s", w.Code, w.Body.String())
+	}
+	b := newBrowser()
+	if w := f.visit(e, b, subApplicant, ""); w.Code != http.StatusFound || !hasSession(b) {
+		t.Fatalf("an added applicant = %d, want in", w.Code)
+	}
+	if w := admin.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d", w.Code)
+	}
+	w := f.visit(e, newBrowser(), subApplicant, "")
+	wantPage(t, w, http.StatusForbidden, txtAsk, `href="/api/auth/oidc/start?apply=1">`+txtApply+`</a>`)
+	w = f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
+	wantPage(t, w, http.StatusForbidden, txtWaiting)
+	after, _ := requestOf(t, e, subApplicant)
+	if after.State != signup.Pending || after.ID == before.ID {
+		t.Errorf("request after re-applying = %+v, want a new pending one (old %d)", after, before.ID)
+	}
+	if n := countReceived(t, e, subAdmin, subApplicant); n != 2 {
+		t.Errorf("admin arrivals = %d, want 2", n)
+	}
+}

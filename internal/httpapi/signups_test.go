@@ -898,9 +898,14 @@ func (m *signupModel) decide(by, to, fail string) int {
 	return http.StatusOK
 }
 
-func (m *signupModel) add() int {
+// add is a direct add by by. A pending request ends approved by by first
+// (spec §4.2, A-24), with no user.db half: the add row is the direct add's.
+func (m *signupModel) add(by string) int {
 	if m.member {
 		return http.StatusConflict
+	}
+	if m.state == "pending" {
+		m.state, m.decider = "approved", by
 	}
 	m.member = true
 	return http.StatusCreated
@@ -964,7 +969,7 @@ func TestSignups_transitionTable(t *testing.T) {
 						f.advance(time.Minute)
 						switch then {
 						case "manual add":
-							step("manual add", a.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`), m.add())
+							step("manual add", a.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`), m.add(subAdmin))
 						case "remove":
 							step("remove", a.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""), m.remove())
 						case "same admin retries":
