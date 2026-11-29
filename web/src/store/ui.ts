@@ -99,6 +99,11 @@ export interface UiState {
    */
   revealSeries: string | null
   /**
+   * The signup request a notification was selected for (ui-spec §8.8): 설정 › 회원 highlights it.
+   * `by` is the admin who selected it, so another account's session never reads it. Not persisted.
+   */
+  signupFocus: { sub: string; by: string } | null
+  /**
    * Open overlays, oldest first. A stack rather than a single slot so the `Esc`
    * ladder of ui-spec §8.1 ("close palette / shortcuts / settings if any is
    * open, **else** close the viewer") has an unambiguous top.
@@ -137,6 +142,7 @@ export interface UiState {
   toggleDrawer: () => void
   /** Arms (or, with `null`, disarms) the E-34 §2 reveal. */
   setRevealSeries: (seriesId: string | null) => void
+  setSignupFocus: (focus: { sub: string; by: string } | null) => void
   openOverlay: (overlay: Overlay) => void
   closeOverlay: (overlay: Overlay) => void
   toggleOverlay: (overlay: Overlay) => void
@@ -174,6 +180,7 @@ export const useUiStore = create<UiState>()(
       paletteQuery: '',
       drawerOpen: false,
       revealSeries: null,
+      signupFocus: null,
       overlays: [],
       libraryViewKnown: false,
 
@@ -221,6 +228,9 @@ export const useUiStore = create<UiState>()(
         set((s) => ({ drawerOpen: !s.drawerOpen }))
       },
 
+      setSignupFocus: (signupFocus) => {
+        set({ signupFocus })
+      },
       setRevealSeries: (revealSeries) => {
         set({ revealSeries })
       },

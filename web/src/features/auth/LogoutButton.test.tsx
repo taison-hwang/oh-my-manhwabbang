@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { authStatus } from '../../api/fixtures'
@@ -395,6 +396,37 @@ describe('LogoutButton', () => {
       expect(name.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(screen.getAllByRole('button')).toHaveLength(1)
       noSub(area)
+    })
+
+    it('draws no notification icon with signup requests off (A-25 field absent)', () => {
+      signedIn({ sub: SUB, is_admin: true, name: '홍길동' })
+      expect(screen.queryByRole('button', { name: /^알림/ })).toBeNull()
+    })
+
+    it('puts the notification icon right before the account with signup requests on', () => {
+      const client = new QueryClient()
+      client.setQueryData(queryKeys.auth.status, {
+        ...authStatus,
+        authenticated: true,
+        mode: 'oidc',
+        user: { sub: SUB, is_admin: true, name: '홍길동', unread_notifications: 2 },
+      })
+      // The icon's own reads are NotificationBell.test's; here it only has to be placed.
+      vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ notifications: [], unread: 2 })))
+      afterCleanup.push(() => {
+        vi.unstubAllGlobals()
+      })
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <HeaderAccount />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      const bell = screen.getByRole('button', { name: '알림 2개 읽지 않음' })
+      const area = screen.getByTestId('header-account')
+      expect(bell.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(area.contains(bell)).toBe(false)
     })
 
     it('names the session by its name, else its email, and never by its id', () => {

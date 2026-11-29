@@ -12,6 +12,10 @@ import type {
   AuthStatus,
   MemberEntry,
   MembersResponse,
+  NotificationsResponse,
+  NotificationsSeenRequest,
+  SignupEntry,
+  SignupsResponse,
   BookCover,
   BookCoverResult,
   BookDetail,
@@ -47,6 +51,12 @@ import type {
 import {
   memberUrl,
   membersUrl,
+  notificationsSeenUrl,
+  notificationsUrl,
+  notificationUrl,
+  signupDecisionUrl,
+  signupsUrl,
+  signupUrl,
   authLoginUrl,
   authLogoutUrl,
   authStatusUrl,
@@ -520,6 +530,30 @@ export function removeMember(sub: string): Promise<void> {
 
 export function setMemberAdmin(sub: string, admin: boolean): Promise<MemberEntry> {
   return requestJson<MemberEntry>(memberUrl(sub), { method: 'PATCH', body: { admin } })
+}
+
+export function getSignups(options?: RequestOptions): Promise<SignupsResponse> {
+  return requestJson<SignupsResponse>(signupsUrl(), options)
+}
+
+export function decideSignup(sub: string, decision: 'approve' | 'reject'): Promise<SignupEntry> {
+  return requestJson<SignupEntry>(signupDecisionUrl(sub, decision), { method: 'POST' })
+}
+
+export function clearSignupRejection(sub: string): Promise<void> {
+  return requestVoid(signupUrl(sub), { method: 'DELETE' })
+}
+
+export function getNotifications(options?: RequestOptions): Promise<NotificationsResponse> {
+  return requestJson<NotificationsResponse>(notificationsUrl(), options)
+}
+
+export function markNotificationsSeen(upTo: number): Promise<void> {
+  return requestVoid(notificationsSeenUrl(), { method: 'POST', body: { up_to: upTo } satisfies NotificationsSeenRequest })
+}
+
+export function hideNotification(id: number): Promise<void> {
+  return requestVoid(notificationUrl(id), { method: 'DELETE' })
 }
 
 export function purgeCache(

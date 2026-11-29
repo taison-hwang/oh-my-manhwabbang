@@ -12,6 +12,7 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { listSeries } from './client'
@@ -44,6 +45,7 @@ import {
   settings,
 } from './fixtures'
 import {
+  NOTIFICATIONS_POLL_MS,
   MAX_IMAGE_ATTEMPTS,
   queryKeys,
   SCAN_POLL_MS,
@@ -86,6 +88,7 @@ import { useSettingsWriter } from './settingsWriter'
 import type { ScanStatus, SeriesDetail, SettingsUpdate } from './types'
 import { bookCoverUrl, resetBasePath } from './urls'
 import { createCoverMock, failUnhandled, type CoverMock } from '../test/msw'
+import { NotificationBell } from '../features/signups/NotificationBell'
 
 const server = setupServer()
 
@@ -1768,6 +1771,51 @@ describe('installSessionWatch + useSessionView', () => {
     await tell({ kind: 'logout' })
     expect(screen.getByTestId('logging-out')).toBeInTheDocument()
     expect(client.getQueryData(['someone-elses', 'reading']), 'everything drawn from the session is gone').toBeUndefined()
+  })
+
+  it('SG-19: a logout elsewhere drops the notification icon and its list, and stops reading them', async () => {
+    left = 0
+    resetSessionWatchForTests(() => {
+      left += 1
+    })
+    const withSignups = { ...ALICE, unread_notifications: 1 }
+    serve(() => oidcAs(withSignups as typeof ALICE))
+    let notificationReads = 0
+    server.use(
+      http.get(`${ORIGIN}/api/notifications`, () => {
+        notificationReads++
+        return HttpResponse.json({
+          notifications: [{ id: 1, kind: 'signup_received', sub: 'sub-applicant', created_at: 1, seen: false, request_status: 'pending' }],
+          unread: 1,
+        })
+      }),
+    )
+    function WithBell() {
+      useAuthStatus()
+      const view = useSessionView()
+      if (view !== 'current') return <p data-testid={view} />
+      return <NotificationBell />
+    }
+    const client = makeClient()
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <WithBell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('button', { name: '알림 1개 읽지 않음' })
+    await waitFor(() => {
+      expect(notificationReads).toBe(1)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'], shouldAdvanceTime: true })
+    await tell({ kind: 'logout' })
+    expect(screen.queryByRole('button', { name: /^알림/ })).toBeNull()
+    expect(client.getQueryData(queryKeys.notifications)).toBeUndefined()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(NOTIFICATIONS_POLL_MS * 3)
+    })
+    expect(notificationReads, 'no notification read while the session is unsettled').toBe(1)
   })
 
   it('while the server keeps naming the account before, it never draws again — no count or time limit (3rd verdict #1)', async () => {

@@ -9,6 +9,7 @@ import { Avatar } from '../../components/ds/Avatar'
 import { Button } from '../../components/ds/Button'
 import { cn } from '../../lib/cn'
 import { settleWrites, type Settled } from '../viewer/settleMutations'
+import { NotificationBell } from '../signups/NotificationBell'
 import { selfLabel } from './authFlow'
 
 type Phase = 'idle' | 'saving' | 'stalled'
@@ -154,13 +155,17 @@ export function HeaderAccount({ beforeSubmit }: { beforeSubmit?: () => Promise<S
   const wait = beforeSubmit ?? (() => settleWrites(client))
   if (status?.mode !== 'oidc' || status.user === undefined) return null
   // Keyed by sub, so nothing of the account before carries over — not its picture.
+  // The notification icon goes right before the account (ui-spec §4.2 item 7, §8.8); it draws nothing unless signup requests are on.
   return (
-    <SelfAccount
-      key={status.user.sub}
-      user={status.user}
-      collected={status.profiles_collected === true}
-      wait={wait}
-    />
+    <>
+      <NotificationBell />
+      <SelfAccount
+        key={status.user.sub}
+        user={status.user}
+        collected={status.profiles_collected === true}
+        wait={wait}
+      />
+    </>
   )
 }
 

@@ -445,3 +445,32 @@ describe('MembersPanel display profile (E-80)', () => {
     })
   })
 })
+
+describe('MembersPanel with signup requests (ui-spec §8.8)', () => {
+  it('names the signup audit actions as the spec does', async () => {
+    server.use(
+      http.get(`${ORIGIN}/api/members`, () =>
+        HttpResponse.json(
+          list({
+            audit: [
+              { at: 1_700_000_000, actor: 'boss-0001-config', action: 'approve_signup', target: 'a-0001', detail: 'signup:1:1' },
+              { at: 1_700_000_000, actor: 'boss-0001-config', action: 'reject_signup', target: 'b-0001', detail: 'signup:2:1' },
+              { at: 1_700_000_000, actor: 'boss-0001-config', action: 'clear_signup_rejection', target: 'b-0001', detail: 'signup:2:1' },
+            ],
+          }),
+        ),
+      ),
+    )
+    mount({ sub: 'boss-0001-config', is_admin: true })
+    expect(await screen.findByText(/→ 가입 승인 a-0001/)).toBeInTheDocument()
+    expect(screen.getByText(/→ 가입 거절 b-0001/)).toBeInTheDocument()
+    expect(screen.getByText(/→ 거절 해제 b-0001/)).toBeInTheDocument()
+  })
+
+  it('has no 가입 신청 part, and asks /api/signups nothing, with signup requests off', async () => {
+    server.use(http.get(`${ORIGIN}/api/members`, () => HttpResponse.json(list())))
+    mount({ sub: 'boss-0001-config', is_admin: true })
+    expect(await screen.findByText('동생')).toBeInTheDocument()
+    expect(screen.queryByTestId('signups-panel')).toBeNull()
+  })
+})

@@ -15,6 +15,7 @@ import { Input } from '../../components/ds/Input'
 import { formatDate } from '../../lib/format'
 import { SubId } from '../auth/AccountPanel'
 import { displayName, shortSub } from '../auth/authFlow'
+import { SignupsPanel } from '../signups/SignupsPanel'
 
 /**
  * 회원 — the allow list of `auth.mode: oidc`, managed in the app (ruling E-79). Shown to
@@ -161,6 +162,9 @@ const ACTION_TEXT: Readonly<Record<MemberAuditEntry['action'], string>> = {
   remove: '제거',
   grant_admin: '관리자 지정',
   revoke_admin: '관리자 해제',
+  approve_signup: '가입 승인',
+  reject_signup: '가입 거절',
+  clear_signup_rejection: '거절 해제',
 }
 
 export function MembersPanel() {
@@ -216,6 +220,9 @@ export function MembersPanel() {
         이 서재에 들어올 수 있는 사용자입니다. 추가·제거는 바로 적용되며 서버를 다시 켤 필요가
         없습니다.
       </p>
+
+      {/* Self-hides unless signup requests are on (A-25). */}
+      <SignupsPanel />
 
       <p id={guideId} data-testid="member-guide" className="text-xs text-ink-muted">
         사용자 ID는 로그인 계정마다 정해진 값입니다. 추가할 사람이 이 서재에 로그인하면 &lsquo;이

@@ -35,6 +35,12 @@ import { flushSync } from 'react-dom'
 
 import {
   cancelScan,
+  clearSignupRejection,
+  decideSignup,
+  getNotifications,
+  getSignups,
+  hideNotification,
+  markNotificationsSeen,
   createRoot,
   deleteBookCover,
   deleteProgress,
@@ -83,6 +89,9 @@ import type {
   CachePurgeResult,
   MemberEntry,
   MembersResponse,
+  NotificationsResponse,
+  SignupEntry,
+  SignupsResponse,
   CacheUsage,
   ContinueResponse,
   Health,
@@ -193,6 +202,8 @@ export const queryKeys = {
   settings: SETTINGS_QUERY_KEY,
   cache: { usage: ['cache', 'usage'] as const },
   members: ['members'] as const,
+  signups: ['signups'] as const,
+  notifications: ['notifications'] as const,
   scan: {
     all: ['scan'] as const,
     status: ['scan', 'status'] as const,
@@ -819,6 +830,79 @@ export function useSetMemberAdmin(): UseMutationResult<
   { sub: string; admin: boolean }
 > {
   return useMembersMutation(({ sub, admin }) => setMemberAdmin(sub, admin))
+}
+
+// ---------------------------------------------------------------------------
+// Signup requests and notifications (A-23, A-24, A-25; ui-spec §8.8)
+// ---------------------------------------------------------------------------
+
+/** ui-spec §8.8: a visible tab re-reads its notifications every 60 s; a hidden one does not. */
+export const NOTIFICATIONS_POLL_MS = 60_000
+
+/** A-25: the server sends `unread_notifications` exactly when signup requests are on. */
+export function signupRequestsOn(status: AuthStatus | undefined): boolean {
+  return status?.mode === 'oidc' && status.user?.unread_notifications !== undefined
+}
+
+export function useNotifications(options: EnabledOption = {}): UseQueryResult<NotificationsResponse> {
+  return useQuery({
+    queryKey: queryKeys.notifications,
+    queryFn: ({ signal }) => getNotifications({ signal }),
+    enabled: options.enabled ?? true,
+    retry: retryQuery,
+    staleTime: 0,
+    refetchInterval: NOTIFICATIONS_POLL_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  })
+}
+
+export function useMarkNotificationsSeen(): UseMutationResult<void, Error, number> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: markNotificationsSeen,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
+  })
+}
+
+export function useHideNotification(): UseMutationResult<void, Error, number> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: hideNotification,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
+  })
+}
+
+export function useSignups(options: EnabledOption = {}): UseQueryResult<SignupsResponse> {
+  return useQuery({
+    queryKey: queryKeys.signups,
+    queryFn: ({ signal }) => getSignups({ signal }),
+    enabled: options.enabled ?? true,
+    retry: retryQuery,
+    staleTime: 0,
+  })
+}
+
+/** A decision changes the request list, the members table and its audit, and every admin's notification. */
+function useSignupMutation<V, R>(mutationFn: (variables: V) => Promise<R>): UseMutationResult<R, Error, V> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.signups }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.members }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
+      ]),
+  })
+}
+
+export function useDecideSignup(): UseMutationResult<SignupEntry, Error, { sub: string; decision: 'approve' | 'reject' }> {
+  return useSignupMutation(({ sub, decision }) => decideSignup(sub, decision))
+}
+
+export function useClearSignupRejection(): UseMutationResult<void, Error, string> {
+  return useSignupMutation(clearSignupRejection)
 }
 
 export function usePurgeCache(): UseMutationResult<CachePurgeResult, Error, PurgeKind> {

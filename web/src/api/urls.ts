@@ -327,6 +327,32 @@ export function memberUrl(sub: string): string {
   return apiUrl(`/members/${encodeURIComponent(sub)}`)
 }
 
+/** Amendments A-23·A-24: signup requests, `auth.oidc.signup_requests` on only. */
+export function signupsUrl(): string {
+  return apiUrl('/signups')
+}
+
+export function signupUrl(sub: string): string {
+  return apiUrl(`/signups/${encodeURIComponent(sub)}`)
+}
+
+export function signupDecisionUrl(sub: string, decision: 'approve' | 'reject'): string {
+  return apiUrl(`/signups/${encodeURIComponent(sub)}/${decision}`)
+}
+
+/** The caller's own notifications (A-23). */
+export function notificationsUrl(): string {
+  return apiUrl('/notifications')
+}
+
+export function notificationsSeenUrl(): string {
+  return apiUrl('/notifications/seen')
+}
+
+export function notificationUrl(id: number): string {
+  return apiUrl(`/notifications/${String(id)}`)
+}
+
 export function cachePurgeUrl(kind: PurgeKind): string {
   return apiUrl('/cache', { kind })
 }
