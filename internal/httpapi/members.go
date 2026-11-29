@@ -22,6 +22,7 @@ type MemberStore interface {
 	RecordSignupApproval(ctx context.Context, decider, sub, key string, at int64, configMember bool) error
 	RecordSignupRejection(ctx context.Context, decider, sub, key string, at int64) error
 	HasAudit(ctx context.Context, action, target, detail string) (bool, error)
+	RecordSignupClear(ctx context.Context, actor, sub, key string) error
 	RemoveMember(ctx context.Context, actor, sub string) error
 	SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error
 }

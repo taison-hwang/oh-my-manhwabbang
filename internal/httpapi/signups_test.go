@@ -37,6 +37,11 @@ func newSignupEnv(t *testing.T, opts ...envOption) (*env, *oidcFixture) {
 	f.signups = &on
 	f.allow = append(f.allow, subAdmin2)
 	f.admin = append(f.admin, subAdmin2)
+	f.scopes = []string{"openid", "email", "profile"}
+	f.pictureHosts = []string{"127.0.0.1"}
+	f.prov.Update(func(s *oidctest.Settings) {
+		s.RegisteredScopes = []string{"openid", "offline_access", "email", "profile"}
+	})
 	return newEnv(t, append([]envOption{withStatic(), withOIDC(f)}, opts...)...), f
 }
 
@@ -687,7 +692,7 @@ func TestNotifications_ownRowsOnlyAndTheyOutliveARestart(t *testing.T) {
 
 	// The second request expires; B's notification of it reads gone.
 	f.advance(signup.PendingTTL)
-	if err := e.srv.oidc.Signups().Sweep(t.Context()); err != nil {
+	if _, err := e.srv.oidc.Signups().Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	b = signedIn(t, e, f, subAdmin2)
@@ -997,7 +1002,7 @@ func checkSignupState(t *testing.T, e *env, m *signupModel) {
 	if got := memberRows(t, e, subApplicant) == 1; got != m.member {
 		t.Fatalf("member %v, want %v", got, m.member)
 	}
-	key := signupKey(q)
+	key := q.Key()
 	keyed := map[string][]userdata.AuditEntry{}
 	for _, action := range []string{"add", "approve_signup", "reject_signup"} {
 		for _, row := range auditActions(t, e, action) {

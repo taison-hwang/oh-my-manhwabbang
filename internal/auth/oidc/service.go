@@ -55,6 +55,14 @@ type MemberSource interface {
 	MemberRole(ctx context.Context, sub string) (member, admin bool, err error)
 }
 
+// SignupMembers is what the applicant's callback reads from user.db (ruling
+// E-81): the table's admins, who are told of a request, and whether an add
+// after a rejection lifted it (spec §4.2). userdata implements it.
+type SignupMembers interface {
+	AdminSubs(ctx context.Context) ([]string, error)
+	AddedAfterRejection(ctx context.Context, sub, key string) (bool, error)
+}
+
 // Config is what the service needs from `auth:` and `server:`.
 type Config struct {
 	Issuer                string
@@ -76,8 +84,13 @@ type Config struct {
 	// the directory the re-encoded avatars are kept in.
 	PictureHosts []string
 	AvatarDir    string
-	// SignupRequests creates and sweeps E-81's signup tables in auth.db.
+	// SignupRequests creates and sweeps E-81's signup tables in auth.db;
+	// SignupMembers must then be set.
 	SignupRequests bool
+	SignupMembers  SignupMembers
+	// LoginMethods is auth.oidc.login_methods (E-81 S5): the ids a start may
+	// name, "email" included.
+	LoginMethods []string
 
 	Hook       LoginHook
 	HTTPClient Doer
@@ -174,6 +187,13 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 			slots: make(chan struct{}, pictureWorkers), inflight: map[string]bool{},
 			fetcher: &pictureFetcher{hosts: cfg.PictureHosts, relaxedOrigin: relaxedOriginFor(cfg.Issuer)}}
 	}
+	if cfg.SignupRequests && cfg.SignupMembers == nil {
+		if s.profiles != nil {
+			s.profiles.close()
+		}
+		_ = st.close()
+		return nil, errors.New("oidc: signup requests need a user database that lists its admins (E-81)")
+	}
 	if cfg.SignupRequests {
 		if s.signups, err = signup.Open(ctx, st.db, cfg.Now); err != nil {
 			if s.profiles != nil {
@@ -229,11 +249,35 @@ func (s *Service) sweepDaily(ctx context.Context) {
 		s.log.Warn("sweeping auth.db", "err", err)
 	}
 	if s.signups != nil {
-		if err := s.signups.Sweep(ctx); err != nil {
+		expired, err := s.signups.Sweep(ctx)
+		if err != nil {
 			s.log.Warn("sweeping signup requests and notifications", "err", err)
+		}
+		s.dropApplicantProfiles(ctx, expired)
+	}
+}
+
+// dropApplicantProfiles deletes the stored profile of applicants who are not
+// members: the expired subs given, and every rejected one (E-81 S3, SG-16).
+func (s *Service) dropApplicantProfiles(ctx context.Context, expired []string) {
+	all, err := s.signups.List(ctx)
+	if err != nil {
+		s.log.Warn("listing signup requests for the profile sweep", "err", err)
+	}
+	for _, q := range all {
+		if q.State == signup.Rejected {
+			expired = append(expired, q.Sub)
+		}
+	}
+	for _, sub := range expired {
+		if !s.Allowed(ctx, sub) {
+			s.DropProfile(ctx, sub)
 		}
 	}
 }
+
+// LoginMethods is auth.oidc.login_methods in order.
+func (s *Service) LoginMethods() []string { return s.cfg.LoginMethods }
 
 // Signups is E-81's request and notification store; nil when
 // auth.oidc.signup_requests is off.
@@ -381,10 +425,42 @@ type Redirect struct {
 	Cookies  []*http.Cookie
 }
 
-// Start begins a login (ruling E-74 §2.5). returnPath is sanitized here.
-func (s *Service) Start(r *http.Request, clientIP, returnPath string, reauth bool) (Redirect, error) {
+// Intent is what an applicant asked for on this site's own page (ruling
+// E-81 S1, D17); the callback acts on it only once uni-auth has verified who
+// came back.
+type Intent int
+
+const (
+	IntentNone Intent = iota
+	IntentApply
+	IntentWithdraw
+)
+
+// StartRequest is a start's parsed query. Method is matched against
+// LoginMethods here; Intent must already be checked to come from this site.
+type StartRequest struct {
+	Return string
+	Reauth bool
+	Method string
+	Intent Intent
+}
+
+// emailMethod is the login_methods id that sends no idp_hint (spec D19).
+const emailMethod = "email"
+
+// Start begins a login (ruling E-74 §2.5). The return path is sanitized here.
+func (s *Service) Start(r *http.Request, clientIP string, req StartRequest) (Redirect, error) {
 	ctx := r.Context()
-	e := &pending{returnTo: s.SafeReturn(returnPath), reauth: reauth}
+	reauth := req.Reauth
+	e := &pending{returnTo: s.SafeReturn(req.Return), reauth: reauth}
+	if !reauth {
+		if req.Method != emailMethod && slices.Contains(s.cfg.LoginMethods, req.Method) {
+			e.hint = req.Method
+		}
+		if s.signups != nil {
+			e.intent = req.Intent
+		}
+	}
 	row, hasRow, err := s.lookup(ctx, r)
 	if err != nil {
 		return Redirect{}, err
@@ -430,6 +506,9 @@ func (s *Service) authorize(m *metadata, e *pending) (Redirect, error) {
 		q.Set("prompt", "login")
 	case e.promptNone:
 		q.Set("prompt", "none")
+	}
+	if e.hint != "" {
+		q.Set("idp_hint", e.hint)
 	}
 	if !s.pending.put(state, e) {
 		return Redirect{}, &RateLimitError{RetryAfter: pendingTTL / 10}
@@ -490,6 +569,11 @@ const (
 	OutcomeLoginFailed                 // the provider refused or answered nonsense
 	OutcomeUnavailable                 // the provider could not be reached
 	OutcomeRetryLater                  // the legacy owner's data copy failed; no session was made
+	// The applicant's pages of ruling E-81; no session was made.
+	OutcomeSignupAsk      // no open request: offer to file one
+	OutcomeSignupWaiting  // the request is pending
+	OutcomeSignupRejected // the request was rejected
+	OutcomeSignupFull     // MaxPending requests are pending; nothing was filed
 )
 
 // Result is the callback's outcome.
@@ -541,7 +625,7 @@ func (s *Service) Callback(r *http.Request) Result {
 			if err != nil {
 				return fail(OutcomeUnavailable, "", err)
 			}
-			next := &pending{returnTo: e.returnTo, fellBack: true}
+			next := &pending{returnTo: e.returnTo, fellBack: true, hint: e.hint, intent: e.intent}
 			red, err := s.authorize(m, next)
 			if err != nil {
 				return fail(OutcomeLoginFailed, "", err)
@@ -579,6 +663,13 @@ func (s *Service) Callback(r *http.Request) Result {
 	}
 	sub := idc.Sub
 	if !s.Allowed(ctx, sub) {
+		if s.signups != nil && !e.reauth {
+			o, err := s.applicant(ctx, m, e.intent, sub, accessToken)
+			if err != nil {
+				return fail(OutcomeLoginFailed, "", err)
+			}
+			return fail(o, sub, nil)
+		}
 		s.log.Warn("login refused: not an allowed user", "sub", sub)
 		return fail(OutcomeNotAllowed, sub, nil)
 	}

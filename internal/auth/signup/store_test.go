@@ -337,7 +337,7 @@ func TestNotifications_statusOfTheRequestTheyAnnounce(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE signup_requests SET requested_at = ? WHERE sub = 'expired'`, c.now().Add(-PendingTTL-time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Sweep(ctx); err != nil {
+	if _, err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	ns, unread := notes(t, s, "admin-b")
@@ -444,15 +444,19 @@ func TestSweep_expiresPendingAfterThirtyDaysOnly(t *testing.T) {
 	}
 	c.add(29 * 24 * time.Hour)
 	ok2(s.Submit(ctx, "young", []string{"admin"}))
-	if err := s.Sweep(ctx); err != nil {
+	if _, err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := ok2(s.Get(ctx, "old")); !ok {
 		t.Fatal("a 29-day-old pending request was swept")
 	}
 	c.add(24 * time.Hour)
-	if err := s.Sweep(ctx); err != nil {
+	expired, err := s.Sweep(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(expired, []string{"old"}) {
+		t.Fatalf("Sweep reported %q as expired, want [old]", expired)
 	}
 	if _, ok := ok2(s.Get(ctx, "old")); ok {
 		t.Fatal("a 30-day-old pending request survived the sweep")
@@ -489,7 +493,7 @@ func TestSweep_keepsNinetyDaysAndTwoHundredPerRecipient(t *testing.T) {
 		ok2(s.Submit(ctx, sub, []string{"admin"}))
 		ok1(s.Approve(ctx, sub, "admin")) // keeps the pending set under its limit
 	}
-	if err := s.Sweep(ctx); err != nil {
+	if _, err := s.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM notifications WHERE subject_sub = 'hidden-old'`); n != 0 {
@@ -550,5 +554,39 @@ func TestSeen_doesNotTouchAnotherRecipient(t *testing.T) {
 	ns, unread := notes(t, s, "admin-b")
 	if len(ns) != 1 || ns[0].Seen || unread != 1 {
 		t.Fatalf("admin-b after admin-a read: %+v (unread %d)", ns, unread)
+	}
+}
+
+// S4 / spec §4.2: a lifted rejection leaves no request, keeps the admins'
+// record of the decision, and lets the sub ask again.
+func TestLift_onlyARejectionAndThenTheSubMayAskAgain(t *testing.T) {
+	s, _, _ := newStore(t)
+	if err := s.Lift(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("lifting nothing: err = %v, want ErrNotFound", err)
+	}
+	ok2(s.Submit(ctx, "applicant", []string{"admin"}))
+	if err := s.Lift(ctx, "applicant"); !errors.Is(err, ErrNotRejected) {
+		t.Fatalf("lifting a pending request: err = %v, want ErrNotRejected", err)
+	}
+	ok1(s.Reject(ctx, "applicant", "admin"))
+	if err := s.Lift(ctx, "applicant"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ok2(s.Get(ctx, "applicant")); ok {
+		t.Fatal("the lifted request is still there")
+	}
+	ns, _ := notes(t, s, "admin")
+	if len(ns) != 1 || ns[0].Status != StatusDecided || ns[0].Action != Rejected || ns[0].DecidedBy != "admin" {
+		t.Fatalf("admin notification after the lift: %+v", ns)
+	}
+	if r, created := ok2(s.Submit(ctx, "applicant", []string{"admin"})); !created || r.State != Pending {
+		t.Fatalf("submit after lift = %+v %t", r, created)
+	}
+}
+
+func TestKey_namesOneRequest(t *testing.T) {
+	r := Request{ID: 7, RequestedAt: time.Unix(1_800_000_000, 0)}
+	if got := r.Key(); got != "signup:7:1800000000" {
+		t.Fatalf("Key = %q", got)
 	}
 }

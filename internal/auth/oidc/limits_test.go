@@ -33,7 +33,7 @@ func TestPending_concurrentStartsKeepTheCap(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			r := httptest.NewRequest(http.MethodGet, "https://library.example.test/api/auth/oidc/start", nil)
-			_, err := s.Start(r, "127.0.0.1", "/", false)
+			_, err := s.Start(r, "127.0.0.1", StartRequest{Return: "/"})
 			var rl *RateLimitError
 			switch {
 			case err == nil:

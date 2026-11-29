@@ -268,3 +268,84 @@ func TestMembers_signupRejectionIsAuditedAndAddsNoMember(t *testing.T) {
 		t.Fatalf("no actor = %v, want ErrInvalidArgument", err)
 	}
 }
+
+func TestMembers_tableAdminsAreTheAdminRows(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	for _, sub := range []string{"plain", "boss"} {
+		if err := db.AddMember(ctx, "root", sub, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SetMemberAdmin(ctx, "root", "boss", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.AdminSubs(ctx)
+	if err != nil || !reflect.DeepEqual(got, []string{"boss"}) {
+		t.Fatalf("AdminSubs = %q, %v; want [boss]", got, err)
+	}
+}
+
+// Spec §4.2: an `add` of the sub after its rejection's audit row lifts the
+// rejection; an add before it, or a rejection never written, does not.
+func TestMembers_addedAfterRejection(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	const key = "signup:1:100"
+	ask := func() bool {
+		t.Helper()
+		ok, err := db.AddedAfterRejection(ctx, "app", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if err := db.AddMember(ctx, "root", "app", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ask() {
+		t.Fatal("an add with no rejection row lifted it")
+	}
+	if err := db.RemoveMember(ctx, "root", "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordSignupRejection(ctx, "root", "app", key, 100); err != nil {
+		t.Fatal(err)
+	}
+	if ask() {
+		t.Fatal("an add before the rejection lifted it")
+	}
+	if err := db.AddMember(ctx, "root", "other", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ask() {
+		t.Fatal("another sub's add lifted it")
+	}
+	if err := db.AddMember(ctx, "root", "app", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !ask() {
+		t.Fatal("an add after the rejection did not lift it")
+	}
+}
+
+func TestMembers_clearingARejectionIsAuditedOnce(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := db.RecordSignupClear(ctx, "root", "app", "signup:1:100"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.ListAudit(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Action != "clear_signup_rejection" || rows[0].Target != "app" ||
+		rows[0].Detail != "signup:1:100" || rows[0].Actor != "root" {
+		t.Fatalf("audit = %+v, want one clear_signup_rejection", rows)
+	}
+	if err := db.RecordSignupClear(ctx, "", "app", "k"); !errors.Is(err, userdata.ErrInvalidArgument) {
+		t.Fatalf("no actor = %v", err)
+	}
+}

@@ -904,6 +904,11 @@ export interface SignupEntry {
   /** Present once the request is decided. */
   decided_at?: number
   decided_by?: string
+  /** A pending request's stored profile (A-24); absent what uni-auth did not give. */
+  email?: string
+  email_verified?: boolean
+  name?: string
+  avatar_url?: string
 }
 
 export interface SignupsResponse {

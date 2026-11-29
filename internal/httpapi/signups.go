@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"shelf/internal/auth/signup"
@@ -18,6 +19,12 @@ type SignupEntry struct {
 	RequestedAt int64  `json:"requested_at"`
 	DecidedAt   int64  `json:"decided_at,omitempty"`
 	DecidedBy   string `json:"decided_by,omitempty"`
+	// A pending request's stored profile (A-24); absent what uni-auth did
+	// not give.
+	Email         string `json:"email,omitempty"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	Name          string `json:"name,omitempty"`
+	AvatarURL     string `json:"avatar_url,omitempty"`
 }
 
 type SignupsResponse struct {
@@ -108,11 +115,27 @@ func (s *Server) handleListSignups(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return internalErr(err)
 	}
+	profiles, err := s.oidc.Profiles(r.Context())
+	if err != nil {
+		s.log.Warn("reading the applicants' profiles; requests listed without them", "err", err)
+	}
 	out := SignupsResponse{Signups: []SignupEntry{}}
 	for _, q := range all {
-		if q.State == signup.Pending {
-			out.Signups = append(out.Signups, toSignupEntry(q))
+		if q.State != signup.Pending {
+			continue
 		}
+		e := toSignupEntry(q)
+		if pr, ok := profiles[q.Sub]; ok {
+			e.Email, e.Name = pr.Email, pr.Name
+			if pr.Email != "" {
+				verified := pr.EmailVerified
+				e.EmailVerified = &verified
+			}
+			if pr.HasAvatar {
+				e.AvatarURL = s.base + "/api/signups/" + url.PathEscape(q.Sub) + "/avatar"
+			}
+		}
+		out.Signups = append(out.Signups, e)
 	}
 	decided := 0
 	for _, q := range all {
@@ -123,12 +146,6 @@ func (s *Server) handleListSignups(w http.ResponseWriter, r *http.Request) error
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
-}
-
-// signupKey names one request in user.db's audit trail. The request id alone
-// could repeat after auth.db is deleted; the request time makes that moot.
-func signupKey(q signup.Request) string {
-	return "signup:" + strconv.FormatInt(q.ID, 10) + ":" + strconv.FormatInt(q.RequestedAt.Unix(), 10)
 }
 
 // decideSignup is approve and reject. auth.db and user.db are two files, so
@@ -180,13 +197,16 @@ func (s *Server) decideSignup(w http.ResponseWriter, r *http.Request, to signup.
 			"decider", q.DecidedBy, "caller", me, "target", sub, "decision", string(to), "err", err)
 		return internalErr(err)
 	}
+	if to == signup.Rejected {
+		s.oidc.DropProfile(r.Context(), sub)
+	}
 	s.log.Info("signup decided", "decider", q.DecidedBy, "caller", me, "target", sub, "decision", string(to))
 	writeJSON(w, http.StatusOK, toSignupEntry(q))
 	return nil
 }
 
 func (s *Server) signupRecorded(r *http.Request, q signup.Request) (bool, error) {
-	key := signupKey(q)
+	key := q.Key()
 	if q.State == signup.Rejected {
 		return s.members.HasAudit(r.Context(), "reject_signup", q.Sub, key)
 	}
@@ -200,9 +220,9 @@ func (s *Server) signupRecorded(r *http.Request, q signup.Request) (bool, error)
 
 func (s *Server) recordSignup(r *http.Request, q signup.Request) error {
 	if q.State == signup.Rejected {
-		return s.members.RecordSignupRejection(r.Context(), q.DecidedBy, q.Sub, signupKey(q), q.DecidedAt.Unix())
+		return s.members.RecordSignupRejection(r.Context(), q.DecidedBy, q.Sub, q.Key(), q.DecidedAt.Unix())
 	}
-	return s.members.RecordSignupApproval(r.Context(), q.DecidedBy, q.Sub, signupKey(q), q.DecidedAt.Unix(),
+	return s.members.RecordSignupApproval(r.Context(), q.DecidedBy, q.Sub, q.Key(), q.DecidedAt.Unix(),
 		s.oidc.BootstrapMember(q.Sub))
 }
 
@@ -212,6 +232,59 @@ func (s *Server) handleApproveSignup(w http.ResponseWriter, r *http.Request) err
 
 func (s *Server) handleRejectSignup(w http.ResponseWriter, r *http.Request) error {
 	return s.decideSignup(w, r, signup.Rejected)
+}
+
+// handleClearSignupRejection is `DELETE /api/signups/{sub}` (A-24): user.db's
+// audit row first, keyed so a retry after the auth.db delete failed writes no
+// second one, then the delete.
+func (s *Server) handleClearSignupRejection(w http.ResponseWriter, r *http.Request) error {
+	me, err := caller(r)
+	if err != nil {
+		return err
+	}
+	sub, err := signupSub(r)
+	if err != nil {
+		return err
+	}
+	st := s.oidc.Signups()
+	s.memberMu.Lock()
+	defer s.memberMu.Unlock()
+	q, ok, err := st.Get(r.Context(), sub)
+	switch {
+	case err != nil:
+		return internalErr(err)
+	case !ok:
+		return signupError(signup.ErrNotFound)
+	case q.State != signup.Rejected:
+		return conflict("this signup request is not rejected").withDetail("reason", "not_rejected")
+	}
+	if err := s.members.RecordSignupClear(r.Context(), me, sub, q.Key()); err != nil {
+		return internalErr(err)
+	}
+	if err := st.Lift(r.Context(), sub); err != nil && !errors.Is(err, signup.ErrNotFound) {
+		s.log.Error("rejection clear audited but not yet deleted; clearing again completes it", "caller", me, "target", sub, "err", err)
+		return internalErr(err)
+	}
+	s.log.Info("signup rejection cleared", "caller", me, "target", sub)
+	noContent(w)
+	return nil
+}
+
+// handleSignupAvatar is `GET /api/signups/{sub}/avatar` (A-24): a pending
+// applicant's re-encoded picture.
+func (s *Server) handleSignupAvatar(w http.ResponseWriter, r *http.Request) error {
+	sub, err := signupSub(r)
+	if err != nil {
+		return err
+	}
+	q, ok, err := s.oidc.Signups().Get(r.Context(), sub)
+	if err != nil {
+		return internalErr(err)
+	}
+	if !ok || q.State != signup.Pending {
+		return notFound("no avatar")
+	}
+	return s.serveAvatar(w, r, sub)
 }
 
 func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) error {

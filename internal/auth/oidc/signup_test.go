@@ -20,7 +20,7 @@ func openSignupServiceAt(t *testing.T, dbPath string, signup bool, scopes []stri
 		Issuer: "https://auth.example.test", ClientID: "zip-viewer", Audience: "https://library.example.test/api",
 		RedirectURL: "https://library.example.test/api/auth/oidc/callback",
 		AllowedSubs: []string{"sub-a"}, SessionTTL: 12 * time.Hour, DBPath: dbPath,
-		Scopes: scopes, AvatarDir: filepath.Join(t.TempDir(), "avatars"), SignupRequests: signup,
+		Scopes: scopes, AvatarDir: filepath.Join(t.TempDir(), "avatars"), SignupRequests: signup, SignupMembers: noMembers{},
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
@@ -145,4 +145,11 @@ func TestSignupSwitch_startupSweepExpiresPendingRequests(t *testing.T) {
 	if _, ok, err := s.Signups().Get(ctx, "applicant"); err != nil || ok {
 		t.Fatalf("a 31-day-old pending request survived the service's sweep (ok=%v, %v)", ok, err)
 	}
+}
+
+type noMembers struct{}
+
+func (noMembers) AdminSubs(context.Context) ([]string, error) { return nil, nil }
+func (noMembers) AddedAfterRejection(context.Context, string, string) (bool, error) {
+	return false, nil
 }

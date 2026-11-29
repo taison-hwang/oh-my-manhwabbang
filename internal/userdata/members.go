@@ -165,6 +165,62 @@ func (db *DB) RecordSignupRejection(ctx context.Context, decider, sub, key strin
 	})
 }
 
+// RecordSignupClear audits an admin lifting a signup rejection (spec §4.2),
+// once per request key: a retry after the auth.db half failed adds no row.
+func (db *DB) RecordSignupClear(ctx context.Context, actor, sub, key string) error {
+	if !ValidMemberSub(sub) || actor == "" || key == "" {
+		return fmt.Errorf("userdata: clear sub, actor or key rejected: %w", ErrInvalidArgument)
+	}
+	now := db.now().Unix()
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM member_audit WHERE action = 'clear_signup_rejection'
+			AND target = ? AND detail = ? LIMIT 1`, sub, key).Scan(&one)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading the member audit: %w", err)
+		}
+		return audit(ctx, tx, now, actor, "clear_signup_rejection", sub, key)
+	})
+}
+
+// AdminSubs is every member marked admin.
+func (db *DB) AdminSubs(ctx context.Context) ([]string, error) {
+	rows, err := db.sqldb.QueryContext(ctx, `SELECT sub FROM members WHERE admin = 1 ORDER BY sub`)
+	if err != nil {
+		return nil, fmt.Errorf("listing admins: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sub string
+		if err := rows.Scan(&sub); err != nil {
+			return nil, fmt.Errorf("listing admins: %w", err)
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// AddedAfterRejection reports whether sub was added as a member after the
+// `reject_signup` row of the request key: that add lifts the rejection
+// (spec §4.2). Audit ids order the rows even within one second.
+func (db *DB) AddedAfterRejection(ctx context.Context, sub, key string) (bool, error) {
+	var one int
+	switch err := db.sqldb.QueryRowContext(ctx, `SELECT 1 FROM member_audit WHERE action = 'add' AND target = ?
+		AND id > (SELECT max(id) FROM member_audit WHERE action = 'reject_signup' AND target = ? AND detail = ?) LIMIT 1`,
+		sub, sub, key).Scan(&one); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, fmt.Errorf("reading the member audit: %w", err)
+	}
+}
+
 // HasAudit reports whether the audit trail holds a row of action on target
 // with exactly detail.
 func (db *DB) HasAudit(ctx context.Context, action, target, detail string) (bool, error) {

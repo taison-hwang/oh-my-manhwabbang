@@ -29,6 +29,8 @@ type pending struct {
 	sessionHash string // reauth only: the session the login must come back to
 	promptNone  bool
 	fellBack    bool
+	hint        string // idp_hint, a configured login method
+	intent      Intent
 	expires     time.Time
 }
 

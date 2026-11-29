@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -197,14 +198,20 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// handleOIDCStart is `GET /api/auth/oidc/start?return=&reauth=1` (ruling E-74 §2.5).
+// handleOIDCStart is `GET /api/auth/oidc/start?return=&reauth=1&method=&apply=1|withdraw=1`
+// (ruling E-74 §2.5, amendment A-24).
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) error {
 	if s.oidc == nil {
 		return notFound("uni-auth login is not enabled")
 	}
 	q := r.URL.Query()
 	ret := q.Get("return")
-	red, err := s.oidc.Start(r, auth.ClientIP(r, s.trustProxy), ret, q.Get("reauth") == "1")
+	req := oidc.StartRequest{Return: ret, Reauth: q.Get("reauth") == "1"}
+	if m := q["method"]; len(m) == 1 {
+		req.Method = m[0]
+	}
+	req.Intent = startIntent(r, q)
+	red, err := s.oidc.Start(r, auth.ClientIP(r, s.trustProxy), req)
 	var rl *oidc.RateLimitError
 	switch {
 	case errors.As(err, &rl):
@@ -226,6 +233,24 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.redirect(w, r, red)
 	return nil
+}
+
+// startIntent reads apply=1 or withdraw=1, honoured only on a navigation from
+// this site's own page: a link elsewhere must not file or withdraw a request
+// in the user's name (A-24). A GET carries no Origin, so Sec-Fetch-Site is
+// the only witness, and a browser that omits it simply signs in.
+func startIntent(r *http.Request, q url.Values) oidc.Intent {
+	if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		return oidc.IntentNone
+	}
+	apply, withdraw := q.Get("apply") == "1", q.Get("withdraw") == "1"
+	switch {
+	case apply && !withdraw:
+		return oidc.IntentApply
+	case withdraw && !apply:
+		return oidc.IntentWithdraw
+	}
+	return oidc.IntentNone
 }
 
 // handleOIDCCallback is `GET /api/auth/oidc/callback` (ruling E-74 §2.6).
@@ -253,6 +278,14 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) erro
 		s.writeOIDCPage(w, r, http.StatusServiceUnavailable, oidcPage{Kind: pageRetryLater})
 	case oidc.OutcomeLoginFailed:
 		s.writeOIDCPage(w, r, http.StatusBadGateway, oidcPage{Kind: pageLoginFailed})
+	case oidc.OutcomeSignupAsk:
+		s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageSignupAsk, Sub: res.Sub})
+	case oidc.OutcomeSignupWaiting:
+		s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageSignupWaiting, Sub: res.Sub})
+	case oidc.OutcomeSignupRejected:
+		s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageSignupRejected})
+	case oidc.OutcomeSignupFull:
+		s.writeOIDCPage(w, r, http.StatusServiceUnavailable, oidcPage{Kind: pageSignupFull})
 	default:
 		s.writeOIDCPage(w, r, http.StatusBadRequest, oidcPage{Kind: pageRestart})
 	}

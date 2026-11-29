@@ -189,6 +189,11 @@ const (
 	pageRateLimited
 	pageLoggedOut
 	pageRetryLater
+	// The applicant's pages of ruling E-81 (ui-spec §8.8).
+	pageSignupAsk
+	pageSignupWaiting
+	pageSignupRejected
+	pageSignupFull
 )
 
 type oidcPage struct {
@@ -205,7 +210,20 @@ type oidcPageData struct {
 	LoginURL         string
 	LoginLabel       string
 	EndSessionAction string
+	// Links follow the login button: E-81's method buttons, the signup entry
+	// and the applicant's choices. With none the page is the one before E-81.
+	Links []pageLink
 }
+
+type pageLink struct {
+	URL, Label string
+	Note       string // a sentence shown above the link
+	Quiet      bool
+}
+
+// methodLabels are the button texts of ui-spec §8.8; any other configured id
+// reads "<id>로 계속".
+var methodLabels = map[string]string{"google": "Google로 계속", "kakao": "카카오로 계속", "email": "이메일로 로그인"}
 
 var oidcPageTemplate = template.Must(template.Must(template.New("oidc").Parse(pageStyle)).Parse(`<!doctype html>
 <html lang="ko">
@@ -221,18 +239,57 @@ var oidcPageTemplate = template.Must(template.Must(template.New("oidc").Parse(pa
 <h1>석교만화방</h1>
 <p{{if .Error}} class="error" role="alert"{{end}}>{{.Message}}</p>
 {{if .Sub}}<p>사용자 ID: <code class="sub">{{.Sub}}</code></p>{{end}}
-{{if .LoginURL}}<a class="button" href="{{.LoginURL}}">{{.LoginLabel}}</a>{{end}}
+{{if .LoginURL}}<a class="button" href="{{.LoginURL}}">{{.LoginLabel}}</a>{{end}}{{range .Links}}{{if .Note}}<p>{{.Note}}</p>{{end}}<a class="button"{{if .Quiet}} style="background: transparent; color: inherit; border-color: #A5967E; font-weight: 400;"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}
 {{if .EndSessionAction}}<form method="post" action="{{.EndSessionAction}}"><button type="submit" class="quiet">모든 서비스에서 로그아웃</button></form>{{end}}
 </main>
 </body>
 </html>
 `))
 
-func (s *Server) writeOIDCPage(w http.ResponseWriter, r *http.Request, status int, pg oidcPage) {
-	login := s.base + "/api/auth/oidc/start"
-	if pg.Return != "" {
-		login += "?return=" + url.QueryEscape(pg.Return)
+// startURL is the start endpoint with ret as its return path, if any, and
+// the further query pairs given.
+func (s *Server) startURL(ret string, pairs ...string) string {
+	q := ""
+	if ret != "" {
+		q = "return=" + url.QueryEscape(ret)
 	}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if q != "" {
+			q += "&"
+		}
+		q += pairs[i] + "=" + url.QueryEscape(pairs[i+1])
+	}
+	if q == "" {
+		return s.base + "/api/auth/oidc/start"
+	}
+	return s.base + "/api/auth/oidc/start?" + q
+}
+
+// signInLinks turns the single login button into ui-spec §8.8's method
+// buttons and adds the signup entry, as the two switches say.
+func (s *Server) signInLinks(d *oidcPageData, ret string) {
+	if methods := s.oidc.LoginMethods(); len(methods) > 0 {
+		for _, m := range methods {
+			label, ok := methodLabels[m]
+			if !ok {
+				label = m + "로 계속"
+			}
+			d.Links = append(d.Links, pageLink{URL: s.startURL(ret, "method", m), Label: label})
+		}
+		d.Links = append(d.Links, pageLink{URL: d.LoginURL, Label: "다른 방법으로 로그인", Quiet: true})
+		d.LoginURL = ""
+	}
+	if s.oidc.Signups() != nil {
+		start := s.startURL(ret)
+		d.Links = append(d.Links,
+			pageLink{URL: start, Label: "처음이신가요? 가입하고 이용 신청하기", Quiet: true},
+			pageLink{URL: start, Label: "다시 시작", Quiet: true,
+				Note: "가입이나 로그인이 15분 안에 끝나지 않았거나 uni-auth 화면에서 멈췄다면 여기서 다시 시작하세요."})
+	}
+}
+
+func (s *Server) writeOIDCPage(w http.ResponseWriter, r *http.Request, status int, pg oidcPage) {
+	login := s.startURL(pg.Return)
 	d := oidcPageData{LoginURL: login, LoginLabel: "다시 시도"}
 	switch pg.Kind {
 	case pageLogin:
@@ -257,6 +314,23 @@ func (s *Server) writeOIDCPage(w http.ResponseWriter, r *http.Request, status in
 		if pg.EndSession {
 			d.EndSessionAction = s.base + "/api/auth/oidc/end-session"
 		}
+	case pageSignupAsk:
+		d.Message, d.Sub = "이 서재 이용을 신청하시겠습니까? 관리자가 승인하면 들어올 수 있습니다.", pg.Sub
+		d.LoginURL, d.LoginLabel = s.startURL("", "apply", "1"), "이용 신청"
+		d.Links = []pageLink{{URL: s.base + "/", Label: "로그인 화면으로", Quiet: true}}
+	case pageSignupWaiting:
+		d.Message, d.Sub = "이용 신청을 보냈습니다. 관리자가 승인하면 이 서재에 들어올 수 있습니다.", pg.Sub
+		d.LoginURL, d.LoginLabel = s.startURL(""), "상태 다시 확인"
+		d.Links = []pageLink{{URL: s.startURL("", "withdraw", "1"), Label: "신청 취소", Quiet: true}}
+	case pageSignupRejected:
+		d.Message, d.Error, d.LoginURL = "관리자가 이 서재 이용 신청을 받아들이지 않았습니다.", true, ""
+	case pageSignupFull:
+		d.Message, d.Error = "지금은 신청을 받을 수 없습니다. 나중에 다시 시도하세요.", true
+		d.LoginURL = s.startURL("")
+	}
+	switch pg.Kind {
+	case pageLogin, pageLoggedOut, pageRestart:
+		s.signInLinks(&d, pg.Return)
 	}
 	var buf bytes.Buffer
 	if err := oidcPageTemplate.Execute(&buf, d); err != nil {

@@ -191,6 +191,9 @@ type profiles struct {
 
 	mu       sync.Mutex
 	inflight map[string]bool
+	// claim keeps drop from running between a download claiming the row
+	// and renaming its file into place.
+	claim sync.Mutex
 }
 
 func (p *profiles) close() {
@@ -236,6 +239,20 @@ func (p *profiles) put(ctx context.Context, sub string, c userinfoClaims) error 
 		return nil
 	}
 	p.download(sub, c.Picture)
+	return nil
+}
+
+// drop deletes sub's row and its avatar; a download finishing later finds no
+// row to claim and leaves no file.
+func (p *profiles) drop(ctx context.Context, sub string) error {
+	p.claim.Lock()
+	defer p.claim.Unlock()
+	if _, err := p.db.ExecContext(ctx, `DELETE FROM user_profiles WHERE user_sub = ?`, sub); err != nil {
+		return err
+	}
+	if err := os.Remove(p.avatarPath(sub)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 
@@ -335,6 +352,8 @@ func (p *profiles) store(sub, raw string) error {
 	}
 	// The row is claimed only if the picture is still the one downloaded; a
 	// login in between that changed it leaves this file unused.
+	p.claim.Lock()
+	defer p.claim.Unlock()
 	res, err := p.db.ExecContext(p.ctx, `UPDATE user_profiles SET avatar_source = ? WHERE user_sub = ? AND picture_url = ?`,
 		raw, sub, raw)
 	if err != nil {

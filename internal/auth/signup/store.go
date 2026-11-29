@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -83,6 +84,7 @@ var (
 	ErrRejected       = errors.New("signup: this account's request was rejected")
 	ErrAlreadyDecided = errors.New("signup: the request is no longer pending")
 	ErrNotFound       = errors.New("signup: no such request or notification")
+	ErrNotRejected    = errors.New("signup: the request is not rejected")
 )
 
 // Request is one sub's request. DecidedAt and DecidedBy are set once it is
@@ -124,9 +126,15 @@ func Open(ctx context.Context, db *sql.DB, now func() time.Time) (*Store, error)
 	return &Store{db: db, now: now}, nil
 }
 
+// Key names the request in user.db's audit trail. The id alone could repeat
+// after auth.db is deleted; the request time makes that moot.
+func (r Request) Key() string {
+	return "signup:" + strconv.FormatInt(r.ID, 10) + ":" + strconv.FormatInt(r.RequestedAt.Unix(), 10)
+}
+
 // mayResubmit is the one place that decides whether a sub with a decided
-// request may ask again (spec S4, awaiting the user's answer): a rejection
-// stands, and an approved sub — a member removed since — may.
+// request may ask again (spec S4): a rejection stands until Lift, and an
+// approved sub — a member removed since — may.
 func mayResubmit(s State) error {
 	if s == Rejected {
 		return ErrRejected
@@ -210,14 +218,7 @@ func (s *Store) Submit(ctx context.Context, sub string, admins []string) (r Requ
 			if err := mayResubmit(old.State); err != nil {
 				return err
 			}
-			// The admins' notifications of the old request read its decision
-			// from its row; keep a copy on them before the row goes.
-			if _, err := tx.ExecContext(ctx, `UPDATE notifications SET ended = ?, ended_by = ?, ended_at = ?
-				WHERE request_id = ? AND kind = ?`, string(old.State), old.DecidedBy, unixOrZero(old.DecidedAt),
-				old.ID, string(SignupReceived)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM signup_requests WHERE id = ?`, old.ID); err != nil {
+			if err := dropDecided(ctx, tx, old); err != nil {
 				return err
 			}
 		}
@@ -254,6 +255,34 @@ func (s *Store) Submit(ctx context.Context, sub string, admins []string) (r Requ
 		return Request{}, false, err
 	}
 	return r, created, nil
+}
+
+// dropDecided deletes a decided request. The admins' notifications of it read
+// its decision from its row, so they keep a copy first.
+func dropDecided(ctx context.Context, tx *sql.Tx, old Request) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE notifications SET ended = ?, ended_by = ?, ended_at = ?
+		WHERE request_id = ? AND kind = ?`, string(old.State), old.DecidedBy, unixOrZero(old.DecidedAt),
+		old.ID, string(SignupReceived)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM signup_requests WHERE id = ?`, old.ID)
+	return err
+}
+
+// Lift deletes sub's rejected request, so sub may ask again (spec §4.2).
+func (s *Store) Lift(ctx context.Context, sub string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		cur, ok, err := getRequest(ctx, tx, sub)
+		switch {
+		case err != nil:
+			return err
+		case !ok:
+			return ErrNotFound
+		case cur.State != Rejected:
+			return ErrNotRejected
+		}
+		return dropDecided(ctx, tx, cur)
+	})
 }
 
 func notify(ctx context.Context, tx *sql.Tx, to string, kind Kind, requestID int64, subject string, at time.Time) error {
@@ -403,25 +432,42 @@ func own(ctx context.Context, tx *sql.Tx, recipient string, id int64) error {
 	return err
 }
 
-// Sweep deletes pending requests past PendingTTL, notifications past
+// Sweep deletes pending requests past PendingTTL, reporting their subs, notifications past
 // NotificationTTL and each recipient's notifications beyond the newest
 // MaxNotificationsPerUser. Decided requests stay: they are the record.
-func (s *Store) Sweep(ctx context.Context) error {
+func (s *Store) Sweep(ctx context.Context) (expired []string, err error) {
 	now := s.now()
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM signup_requests WHERE state = 'pending' AND requested_at <= ?`,
-			now.Add(-PendingTTL).Unix()); err != nil {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		expired = nil
+		rows, err := tx.QueryContext(ctx, `DELETE FROM signup_requests WHERE state = 'pending' AND requested_at <= ?
+			RETURNING sub`, now.Add(-PendingTTL).Unix())
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sub string
+			if err := rows.Scan(&sub); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			expired = append(expired, sub)
+		}
+		if err := rows.Close(); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE created_at <= ?`,
 			now.Add(-NotificationTTL).Unix()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id IN (
+		_, err = tx.ExecContext(ctx, `DELETE FROM notifications WHERE id IN (
 			SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY recipient_sub ORDER BY created_at DESC, id DESC) AS rn
 			FROM notifications) WHERE rn > ?)`, MaxNotificationsPerUser)
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return expired, nil
 }
 
 func unixOrZero(t time.Time) int64 {

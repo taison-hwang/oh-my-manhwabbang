@@ -275,7 +275,11 @@ func (s *Server) withOIDC(next http.Handler) http.Handler {
 		switch {
 		case st == oidc.StatusNotAllowed:
 			if wantsLoginPage(r) {
-				s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: pageNotAllowed, Sub: sess.Sub})
+				kind := pageNotAllowed
+				if s.oidc.Signups() != nil {
+					kind = pageSignupAsk
+				}
+				s.writeOIDCPage(w, r, http.StatusForbidden, oidcPage{Kind: kind, Sub: sess.Sub})
 				return
 			}
 			writeError(w, r, s.log, forbidden("not_allowed", "this account is not allowed on this server"))

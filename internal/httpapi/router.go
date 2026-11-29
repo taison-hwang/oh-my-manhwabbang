@@ -236,6 +236,7 @@ func buildOIDC(cfg *config.Config, user UserData, log *slog.Logger, now func() t
 	}
 	o := cfg.Auth.OIDC
 	members, _ := user.(oidc.MemberSource)
+	signupMembers, _ := user.(oidc.SignupMembers)
 	return oidc.New(context.Background(), oidc.Config{
 		Issuer:                o.Issuer,
 		ClientID:              o.ClientID,
@@ -253,6 +254,8 @@ func buildOIDC(cfg *config.Config, user UserData, log *slog.Logger, now func() t
 		PictureHosts:          o.PictureHosts,
 		AvatarDir:             filepath.Join(cfg.Storage.CacheDir, "avatars"),
 		SignupRequests:        o.SignupRequests,
+		SignupMembers:         signupMembers,
+		LoginMethods:          o.LoginMethods,
 		Hook:                  hook,
 		Now:                   now,
 		Logger:                log,
@@ -470,6 +473,10 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/api/signups/{sub}/approve", s.methods(map[string]handlerFunc{
 		http.MethodPost: s.signupsOn(s.adminReauth(s.handleApproveSignup)),
 	}))
+	mux.Handle("/api/signups/{sub}", s.methods(map[string]handlerFunc{
+		http.MethodDelete: s.signupsOn(s.adminReauth(s.handleClearSignupRejection)),
+	}))
+	mux.Handle("/api/signups/{sub}/avatar", s.get(s.signupsOn(s.adminOnly(s.handleSignupAvatar))))
 	mux.Handle("/api/signups/{sub}/reject", s.methods(map[string]handlerFunc{
 		http.MethodPost: s.signupsOn(s.adminReauth(s.handleRejectSignup)),
 	}))

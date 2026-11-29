@@ -42,6 +42,8 @@ type oidcFixture struct {
 	pictureHosts []string
 	// signups writes auth.oidc.signup_requests when set (amendment A-22).
 	signups *bool
+	// loginMethods writes auth.oidc.login_methods when non-empty (A-24).
+	loginMethods []string
 
 	mu    sync.Mutex
 	clock time.Time
@@ -107,6 +109,9 @@ func (f *oidcFixture) yaml(base string) string {
 	}
 	if f.signups != nil {
 		fmt.Fprintf(&b, "    signup_requests: %v\n", *f.signups)
+	}
+	if len(f.loginMethods) > 0 {
+		list("login_methods", f.loginMethods)
 	}
 	return b.String()
 }
@@ -264,4 +269,11 @@ func (u hookedUser) HasAudit(ctx context.Context, action, target, detail string)
 }
 func (u hookedUser) SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error {
 	return u.real.SetMemberAdmin(ctx, actor, sub, admin)
+}
+func (u hookedUser) RecordSignupClear(ctx context.Context, actor, sub, key string) error {
+	return u.real.RecordSignupClear(ctx, actor, sub, key)
+}
+func (u hookedUser) AdminSubs(ctx context.Context) ([]string, error) { return u.real.AdminSubs(ctx) }
+func (u hookedUser) AddedAfterRejection(ctx context.Context, sub, key string) (bool, error) {
+	return u.real.AddedAfterRejection(ctx, sub, key)
 }

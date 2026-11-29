@@ -21,7 +21,7 @@
 // no session, and `prompt=login` always shows the page.
 //
 // GET /_fake/events returns every authorization and end-session request in
-// order, so a test can assert which `prompt` the server sent.
+// order, so a test can assert which `prompt` and `idp_hint` the server sent.
 //
 // Display profiles (ruling E-80): -profiles names a JSON file of
 // {"<sub>": {"email", "email_verified", "name", "picture", "login_provider"}},
@@ -91,6 +91,8 @@ type Event struct {
 	Outcome string `json:"outcome"`
 	Sub     string `json:"sub,omitempty"`
 	Hint    bool   `json:"id_token_hint,omitempty"`
+	// IDPHint is the authorization request's idp_hint (A-24, E-81 D19).
+	IDPHint string `json:"idp_hint,omitempty"`
 }
 
 type provider struct {
@@ -297,20 +299,20 @@ func (p *provider) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := q.Get("prompt")
 	if _, ok := p.grantScope(q.Get("scope")); !ok {
-		p.record(Event{Endpoint: "authorize", Prompt: prompt, Outcome: "invalid_scope"})
+		p.record(Event{Endpoint: "authorize", Prompt: prompt, IDPHint: q.Get("idp_hint"), Outcome: "invalid_scope"})
 		p.redirectBack(w, r, q, url.Values{"error": {"invalid_scope"}})
 		return
 	}
 	sub := p.sessionSub(r)
 	switch {
 	case prompt == "login" || (prompt == "" && sub == ""):
-		p.record(Event{Endpoint: "authorize", Prompt: prompt, Outcome: "page"})
+		p.record(Event{Endpoint: "authorize", Prompt: prompt, IDPHint: q.Get("idp_hint"), Outcome: "page"})
 		p.signInPage(w, q)
 	case sub == "":
-		p.record(Event{Endpoint: "authorize", Prompt: prompt, Outcome: "login_required"})
+		p.record(Event{Endpoint: "authorize", Prompt: prompt, IDPHint: q.Get("idp_hint"), Outcome: "login_required"})
 		p.redirectBack(w, r, q, url.Values{"error": {"login_required"}})
 	default:
-		p.record(Event{Endpoint: "authorize", Prompt: prompt, Outcome: "code", Sub: sub})
+		p.record(Event{Endpoint: "authorize", Prompt: prompt, IDPHint: q.Get("idp_hint"), Outcome: "code", Sub: sub})
 		p.redirectBack(w, r, q, url.Values{"code": {p.issueCode(sub, q)}})
 	}
 }
@@ -327,7 +329,7 @@ func (p *provider) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Get("deny") != "" {
-		p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), Outcome: "access_denied"})
+		p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), IDPHint: q.Get("idp_hint"), Outcome: "access_denied"})
 		p.redirectBack(w, r, q, url.Values{"error": {"access_denied"}})
 		return
 	}
@@ -341,7 +343,7 @@ func (p *provider) approve(w http.ResponseWriter, r *http.Request) {
 	p.sessions[sid] = sub
 	p.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessCookie, Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), Outcome: "code", Sub: sub})
+	p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), IDPHint: q.Get("idp_hint"), Outcome: "code", Sub: sub})
 	p.redirectBack(w, r, q, url.Values{"code": {p.issueCode(sub, q)}})
 }
 

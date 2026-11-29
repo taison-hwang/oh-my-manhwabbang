@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>석교만화방</title>
+<style>
+ 
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; border-radius: 2px; }
+body {
+  margin: 0; min-height: 100vh; display: flex; align-items: center;
+  justify-content: center; padding: 24px;
+  font-family: "Gowun Batang", "Noto Serif KR", "Apple SD Gothic Neo", batang, serif;
+  background: #DED5C4; color: #221E1A;
+}
+main { width: 100%; max-width: 320px; }
+ 
+h1 { font-size: 22px; font-weight: 700; letter-spacing: 0; margin: 0 0 4px; }
+p { font-size: 13px; line-height: 1.5; margin: 0 0 20px; color: #564D42; }
+p.error { color: #7A281D; }
+label { display: block; font-size: 12px; margin-bottom: 6px; color: #564D42; }
+input, button {
+  width: 100%; font: inherit; font-size: 14px; padding: 10px 12px;
+  border: 1px solid #A5967E; background: #EFE9DC; color: #221E1A;
+}
+button, a.button {
+  margin-top: 12px; background: #A2382A; color: #F6F2E9; cursor: pointer;
+  border-color: #A2382A; font-weight: 700;
+}
+@media (prefers-color-scheme: dark) {
+  body { background: #221E1A; color: #DED5C4; }
+  p { color: #B7A78B; }
+  p.error { color: #D3A79D; }
+  label { color: #B7A78B; }
+  input { background: #302A24; color: #DED5C4; border-color: #6E6355; }
+  button { background: #A2382A; color: #F6F2E9; border-color: #A2382A; }
+}
+</style>
+<style>
+a.button { display: block; text-align: center; text-decoration: none; background: #A2382A;
+  color: #F6F2E9; border: 1px solid #A2382A; font-weight: 700; padding: 10px 12px; font-size: 14px; }
+button.quiet { background: transparent; color: inherit; border-color: #A5967E; font-weight: 400; }
+code { font-size: 12px; word-break: break-all; }
+code.sub { user-select: all; -webkit-user-select: all; cursor: text; }
+</style>
+</head>
+<body>
+<main>
+<h1>석교만화방</h1>
+<p class="error" role="alert">로그인이 만료되었거나 다른 창에서 시작되었습니다. 처음부터 다시 로그인하세요.</p>
+
+<a class="button" href="/api/auth/oidc/start">다시 로그인</a>
+
+</main>
+</body>
+</html>
