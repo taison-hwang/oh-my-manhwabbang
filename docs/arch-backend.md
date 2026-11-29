@@ -1009,7 +1009,8 @@ CREATE TABLE IF NOT EXISTS user_view_state (user_sub TEXT NOT NULL, /* view_stat
   Rules (spec `docs/service-plan/signup-approval.md` §3): one request per `sub`; at most 50 pending; a
   pending request older than 30 days is deleted by the daily sweep; a withdrawn request is deleted at once and
   its admin notifications are marked `withdrawn`; approved and rejected rows are the decision record and are
-  kept. When a sub whose request was decided asks again (a removed member), the old row is replaced and its
+  kept. A rejected sub cannot ask again until an admin lifts the rejection or adds the sub as a member (E-81 S4,
+  A-24). When a sub whose request was decided asks again (a removed member, a lifted rejection), the old row is replaced and its
   decision (action, decider, time) is first copied onto that request's admin notifications, so they keep
   reading as decided. A notification is deleted 90 days after it was made, and only the newest 200 per recipient are kept.
   Hiding and reading touch only the recipient's own rows. The app reaches none of this over HTTP yet.
@@ -3210,9 +3211,9 @@ GET /api/members/{sub}/avatar -> 200 image/jpeg | 401 | 403 admin_only | 404   (
 **AMENDMENT A-23 (ruling E-81) — signup request and notification endpoints.** `auth.mode: oidc` with
 `auth.oidc.signup_requests: true` only (A-22 holds the storage). With the key off or absent every route below answers
 `404 not_found` with `detail.reason: "signup_disabled"`; in `password` and no-auth modes they answer the `404
-not_found` that `/api/members` answers there. No route here answers without a session (E-74 §2.18 is unchanged), and
-none of them carries a profile field (E-81 S3 decides that later). Nothing yet creates a request over HTTP: the
-applicant's side (the callback branch, apply, withdraw) is a later amendment.
+not_found` that `/api/members` answers there. No route here answers without a session (E-74 §2.18 is unchanged).
+A-24 adds the applicant's side (the callback branch, apply, withdraw), the profile fields of `SignupEntry`, the
+applicant's picture and the lifting of a rejection.
 
 ```
 GET    /api/signups                  -> 200 SignupsResponse                                  (effective admin)
@@ -3228,6 +3229,8 @@ interface SignupEntry {
   state: "pending" | "approved" | "rejected";
   requested_at: number;
   decided_at?: number; decided_by?: string;   // present once decided
+  email?: string; email_verified?: boolean; name?: string;   // A-24: a pending request's stored profile
+  avatar_url?: string;                        // A-24: `/api/signups/{sub}/avatar`, only when a picture is stored
 }
 interface SignupsResponse {
   signups: SignupEntry[];   // every pending request, then the newest 100 decided ones
@@ -3287,6 +3290,43 @@ interface NotificationsSeenRequest {
   removes a table member in between, the completion carries out the recorded approval and adds the member again with
   a keyed `add` row. Either way the decider and time on the keyed row are the recorded decision's.
 
+**AMENDMENT A-24 (ruling E-81, S1–S5 confirmed 2026-11-29) — sign-in methods and the applicant's side.**
+`auth.mode: oidc` only. Behaviour is the spec `docs/service-plan/signup-approval.md` (D1–D20, §4.1, §4.2, S1–S5).
+
+```
+GET    /api/auth/oidc/start?return=<path>[&reauth=1][&method=<id>][&apply=1|&withdraw=1]  -> 302 to uni-auth | 429
+GET    /api/auth/oidc/callback?code&state      -> 302 | server-rendered page (adds: request, waiting, rejected, full)
+GET    /api/signups/{sub}/avatar               -> 200 image/jpeg | 404                      (effective admin)
+DELETE /api/signups/{sub}                      -> 204 | 404 | 409 not_rejected               (admin + reauth)
+```
+`SignupEntry` gains the applicant's stored profile (A-23 block above): on a pending request only, under E-80's rules.
+* **Configuration.** `auth.oidc.login_methods` (list of ids, default empty; each id `^[a-z0-9][a-z0-9_-]{0,31}$`,
+  no repeats — anything else is a startup error). `auth.oidc.signup_requests: true` needs both `email` and `profile`
+  in `auth.oidc.scopes`; without them the server does not start (E-81 S3).
+* **`method`.** An id in `login_methods`, matched exactly; the reserved id `email` adds nothing, any other id is sent
+  to uni-auth as `idp_hint=<the configured id>`. An id not in the list, an empty value or a repeated parameter is
+  ignored and the login starts without a hint, as is any `method` with `reauth=1`. `login_hint` is never sent (the
+  sign-in page has no email field), and neither is `prompt=create`, `prompt=registration` or any other signup
+  parameter. A hint and an intent survive the `prompt=none` fallback to the interactive retry.
+* **`apply=1` / `withdraw=1`** are the applicant's intent, honoured only on a navigation whose `Sec-Fetch-Site` is
+  `same-origin` and only with signup requests on; otherwise they are dropped and the start is an ordinary login.
+  Nothing changes at start: a request is filed or withdrawn only by the verified callback that comes back.
+* **The callback for a sub outside the allow list**, with signup requests on, answers a server-rendered page and
+  makes no session. No request (or an approved request of a sub no longer allowed, or a lifted rejection) → the
+  request page, or, with `apply`, a filed request (each effective admin notified once) and the waiting page — the
+  full page when 50 are pending. A pending request → the waiting page, or, with `withdraw`, the request deleted and
+  the request page. A rejected request → the rejected page, unless a `member_audit` `add` of the sub is newer than
+  the rejection, which lifts it. Only a callback that files or finds a pending request calls userinfo and stores the
+  profile; withdrawing, rejecting, lifting and expiry delete the applicant's profile row and picture. With signup
+  requests off the 403 page is unchanged; with them on a member removed mid-session gets the request page instead
+  of the 403 page. The pages carry no profile.
+* **`DELETE /api/signups/{sub}`** lifts a rejection, with the same checks as approve. It writes `member_audit`
+  `clear_signup_rejection` with the request key first and then deletes the request, so a retry after a failure in
+  between finishes the delete without a second audit row. A request that is not rejected is `409 not_rejected`.
+* The sign-in, logged-out and sign-in-again pages draw the method buttons and the 다른 방법으로 로그인 link, and
+  with signup requests on the signup entry and the restart note (ui-spec §8.8). With no methods and signup requests
+  off they are byte-for-byte as before. What answers without a session (E-74 §2.18) is unchanged.
+
 ### 7.13 Endpoint summary against prd 6.3
 
 | prd 6.3 | This spec | Status |
@@ -3308,6 +3348,7 @@ interface NotificationsSeenRequest {
 | — | `GET`/`POST /api/members`, `PATCH`/`DELETE /api/members/{sub}` | **added by amendment A-21** (ruling E-79) — oidc-mode member management, approved 2026-11-12 |
 | — | `GET /api/auth/avatar`, `GET /api/members/{sub}/avatar` | **added by ruling E-80** — display profile pictures, approved 2026-11-27; only with `auth.oidc.scopes` collecting a profile |
 | — | `GET /api/signups`, `POST /api/signups/{sub}/approve`, `POST /api/signups/{sub}/reject`, `GET /api/notifications`, `POST /api/notifications/seen`, `DELETE /api/notifications/{id}` | **added by amendment A-23** (ruling E-81) — admin approval of signup requests and the own-notification list, approved 2026-11-27; only with `auth.oidc.signup_requests` on |
+| — | `GET /api/signups/{sub}/avatar`, `DELETE /api/signups/{sub}` | **added by amendment A-24** (ruling E-81) — the applicant's picture and lifting a rejection; only with `auth.oidc.signup_requests` on |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
 
 ---
