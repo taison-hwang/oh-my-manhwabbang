@@ -1,13 +1,13 @@
 # 작업 계획
 
-갱신: 2026-11-29T16:35:15+09:00 (Orchestrator t15g, 시작 계약 12: SG-1 [완료] 받아들임(611aef0, 병합 전), 사용자 결정 S1~S5 전달, 구현을 SGI-1~SGI-6으로 나누고 SGI-1을 worker-2에 배정. 시작 계약 11은 MB-4 재배정 r2 최종 확인 중(worker-3), 그 뒤 SZ-1 → OPS-4, MB-5는 uni-auth 답 대기)
+갱신: 2026-11-30T00:17:33+09:00 (계약 12 SGI-3 r2 재배정, 기존 worktree 유지)
 
 ## 계약 12 재개 결정 (2026-11-29)
 
 사용자 최신 원문: **“1~4 추천안, 5번 함께 구현”**. S1 로그인 후 이용 신청 버튼을 눌러야 신청; S2 대기 안내·상태 재확인, 승인 시 서재 진입과 결과 알림, 거절 안내; S3 프로필 수집을 켠 설치에서 신청 활성화, 제공된 이메일·인증 여부·이름·사진·전체 ID·신청 시각을 관리자에게 표시하고 누락은 대체 표시; S4 거절 뒤 관리자 해제 또는 직접 추가 전 재신청 불가, 사유 비공개, 제외 회원은 재신청 가능; S5 Google·카카오 등 방식별 직접 선택을 이번 정식 로그인에 포함한다. 계정 가입·비밀번호·코드·약관은 uni-auth, 서비스 접근 승인·알림은 books 담당이다. 기획·E-81·UI 명세 확정, SGI-3 이후 구현, 독립·실제 경로 검증 및 운영 반영까지 승인됐다. uni-auth 33031d2 운영 및 books scope 설정 완료는 사용자 제공 사실이며 문서로 확인한다. 다른 서비스 권한·관리 API 확대, 원격 push, 비용, 파괴적 삭제는 승인되지 않았다. 프로젝트 간 Commander 연락은 이번에 명시적으로 허용됐다. CF-1 보류, svc-login-z 브랜치 보존. 기존 계약의 완료 조건을 유지하며 2번의 신청 시점은 위 S1로 구체화한다.
 
 - SG-1-CONFIRM: main ccf3575 병합·검사 PASS. 확정 기획·E-81·UI 명세 및 경계 정합. 배정 원문 `~/.claude/herdr/handoff/zip-viewer/orchestrator-drafts/assign-SG-1-confirm-2026-11-29.txt`.
-- SGI-3: 일반·독립 검증, worker-2 `.worktrees/sgi-3`, 서버 신청·대기·프로필·거절 처리 및 정식 로그인 방식 선택. 수용 기준은 확정 명세 SG-1~10·15~17·23~24의 서버 부분과 실제 임시 서버 경로, 배정문 handoff/orchestrator-drafts/assign-SGI-3-2026-11-29.txt.
+- SGI-3: 일반·독립 검증, worker-2(t15r) `.worktrees/sgi-3`. 확정 명세 SG-1~10·15~17·23~24 서버 부분. r2는 c25b471을 이어 회원·감사 원자성과 두 저장 실패의 실제 서버 500→201→409 및 저장 보존을 확인한다. 배정문 `handoff/orchestrator-drafts/assign-SGI-3-r2-2026-11-30.txt`.
 - 후속: SGI-4 관리자·알림 화면, SGI-5 실제 합성 경로·보존·릴리스 검증, 운영 반영. 확정 명세와 실제 의존성을 기준으로 세부 배정하며 SGI-1·2 중복 구현 금지.
 
 ## 시작 계약 12 (가입 신청·관리자 승인·알림, 2026-11-27)
@@ -31,7 +31,7 @@
   - SG-B(구현, 의존 묶음 — worker-2에 순서대로). 작업 ID는 스펙의 기준 번호 SG-n과 섞이지 않게 SGI-n으로 쓴다. 스펙 §10의 분할을 사용자 결정 S1~S5와 MB-4 병합에 맞춰 다시 잘랐다. MB-4가 바꾸는 파일(`web/src/features/auth/**`, `web/src/api/queries.ts`·`types.ts`, `web/src/router.tsx`, `web/e2e/14-oidc.spec.ts`, `scripts/e2e/e2e-oidc.sh`, `docs/ui-spec.md`, `internal/httpapi/members.go`)에 닿는 작업은 MB-4 병합 뒤에 시작한다.
     - SGI-1(진행, 11-27 21:25 배정): 일반, 독립 검증. 설정 키 `auth.oidc.signup_requests`(기본 꺼짐), auth.db 신청·알림 저장, 전이·상한(50건)·만료(30일)·보존(90일·200건), 본인 격리, 되돌리기 실행 확인, arch 개정. 바꿀 곳: `internal/config`, `internal/auth/oidc`, 기동 연결 지점, `docs/arch-backend.md`. 수용 기준 1~12는 handoff `assign/worker-2/SGI-1.txt`. 의존: SG-1(그 위에 쌓음). S1~S5와 무관.
     - SGI-2(대기): 관리자 신청 API(목록, 승인 = 회원 추가, 거절)와 알림 API, `/api/auth/status`의 안 읽은 개수, `types.ts` 계약. 수용 기준: 스펙 SG-9·SG-10·SG-11·SG-12(서버 쪽)·SG-18(API 404). 의존: SGI-1, MB-4 병합. S3(신청자 정보 필드)·S4(거절 기록 지우기)에 걸린 끝점은 답 뒤.
-    - SGI-3(대기): 콜백 분기, 서버 화면(로그인의 가입 진입, 신청·대기·거절·상한), `apply`·`withdraw`, 신청자 프로필 수집·삭제, 기동 검사. 수용 기준: 스펙 SG-1~SG-8·SG-15~SG-17. 의존: SGI-2, 사용자 결정 S1~S4.
+    - SGI-3(진행, r2): 콜백 분기, 서버 화면(로그인의 가입 진입, 신청·대기·거절·상한), `apply`·`withdraw`, 신청자 프로필 수집·삭제, 기동 검사. 수용 기준: 스펙 SG-1~SG-8·SG-15~SG-17. 의존: SGI-2, 사용자 결정 S1~S5 및 SG-1-CONFIRM.
     - SGI-4(대기): 화면 — 알림 아이콘·목록·이동, 설정 › 회원의 가입 신청 칸, 세션 감시에 알림 포함. 수용 기준: 스펙 SG-12~SG-14·SG-19. 의존: SGI-2, MB-4 병합.
     - SGI-5(대기): 합성 oidc 라운드의 새 시나리오(스펙 SG-21)와 기존 시나리오 통과, 되돌리기(스펙 SG-20), 크기 측정·예산 조정(스펙 SG-22, E-78). 의존: SGI-3·SGI-4.
     - SGI-6(대기): 확정 반영 문서 — intent.md(스펙 부록 A), prd·ui-spec·member-management가 E-81을 가리키게, E-74·E-79·E-80 본문의 개정 표시. 의존: 사용자 결정, ui-spec은 MB-4 병합 뒤.

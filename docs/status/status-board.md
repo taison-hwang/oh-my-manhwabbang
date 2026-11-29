@@ -1,11 +1,11 @@
 # 상태판
 
-갱신: 2026-11-30T00:11:14+09:00 (SGI-3 독립 검증 3회 ISSUES, 재계획 및 진행 중 판정 대기.)
+갱신: 2026-11-30T00:17:33+09:00 (t15z 모델 하한 확인, SGI-3 r2 재배정)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
-| SGI-3 | SG-B | worker-2(t15r) | 진행 | SG-1-CONFIRM·SGI-1·2 | HEAD 6642182 실서버·뮤테이션 확인 보고, c53a057 독립 검증 3회째 ISSUES, c25b471 판정 중; 재계획 필요; 배정문 handoff/orchestrator-drafts/assign-SGI-3-2026-11-29.txt |
+| SGI-3 | SG-B | worker-2(t15r) | 진행(r2) | SG-1-CONFIRM·SGI-1·2 | c53a057 검사 PASS·독립 ISSUES 3회. c25b471 검사는 실행 중, 이전 배정 검증은 3/3 한도로 미실행. r2에서 저장 실패 두 경로의 실제 서버 확인과 새 독립 판정. handoff/orchestrator-drafts/assign-SGI-3-r2-2026-11-30.txt |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | SG-1 | SG-A | worker-2(t15r) | 병합됨 main 195a990(11-27 22:42 ff, [병합완료] 23:10, 검사 PASS 195a990). 611aef0을 8e96f56 위로 rebase(range-diff 패치 동일, 문서 4파일 +358). **초안 그대로** 들어갔다: 사용자 결정 S1~S5는 답 전이라 스펙의 갈림길과 E-81 §3은 '사용자 확정 전'으로 남는다. 확정 반영('arch A-25까지' 오기 정정 포함)은 답이 온 뒤 문서 작업으로 따로. 스펙 확정 D1~D17·수용 기준 22, uni-auth 선행 필수 없음 | 없음(확정 반영만 사용자 결정 S1~S5) | handoff requests/sg-1-user-decisions-2026-11-27.md, requests/uni-auth-signup-2026-11-27.md, decisions.tsv 11-27 21:25·22:4x |
@@ -16,14 +16,20 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SGI-3 이후 | SGI-3 | worker-2 전체 게이트 재실행·독립 검증 | 11-29 19:59 | 완료 보고 및 관문 PASS | 11-30 00:15 (공용 대기열·메모리 여유 포함) | 세션 화면에서 진행 확인 |
+| SGI-3 이후 | worker-2(t15r) SGI-3 r2 · 실제 경로 확인 및 관문 | 11-30 00:17 | 같은 패치의 전체 검사·독립 검증 PASS 및 완료 보고 | 11-30 02:17 (기존 전체 검사 약 30분, 독립 검증 제한 60분, r2 검증 준비 포함) | t15r 화면·검사와 판정 기록 대조 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
 
-각 작업 완료·병합완료 수용 또는 중지·오류 시 그 턴에 Commander로 작업 ID, 실제 상태, 결과·이유, 검증 근거, 후속 여부를 `herdr-report`로 보내고 송신 결과를 확인한다. reports.tsv·검사·판정을 대조한다(사용자 2026-11-30 00:10 재강조). SG-1-CONFIRM ccf3575 병합 PASS는 11-29 18:15 송신. SGI-3은 종료 전이며 11-30 현 상태를 송신했다.
+각 작업 완료·병합완료 수용 또는 중지·오류 시 그 턴에 Commander로 작업 ID, 실제 상태, 결과·이유, 검증 근거, 후속 여부를 `herdr-report`로 보내고 송신 결과를 확인한다. reports.tsv·검사·판정을 대조한다(사용자 2026-11-30 00:10 재강조). SG-1-CONFIRM ccf3575 병합 PASS는 11-29 18:15 송신. SGI-3 첫 배정 중지와 r2 시작은 11-30 Commander t15f에 송신했다.
 
-모델 품질 지침(사용자 2026-11-30 00:13): 사용량·토큰·모델 한도 때문에 Orchestrator를 저성능 모델/도구 기본값으로 자동 하향하지 않는다. 설정된 품질·effort를 유지하고, 같은 품질 수단이 막히면 한도 오류/정지 상태와 대안을 Commander에 보고한다. t15y는 Fable 한도 오류 뒤 codex 기본값으로 복구된 예외 세션이며 선호 승인으로 해석하지 않는다. harness.env는 사용자 설정이므로 임의 변경하지 않는다. 다음 안전한 경계에서 지정 품질 세션으로 유지·복구한다. 현재 설정 claude/fable/high, 실제 세션 t15y codex(모델·effort 조회 불가, 도구 기본값으로 생성됐다는 이력). SGI-3 검증은 계속한다.
+## Orchestrator 모델 하한
+
+Orchestrator 모델 하한은 Claude Opus·Codex Sol이다(사용자 2026-11-30). 토큰·사용량·도구 한도에도 하한 미달 모델이나 검증되지 않은 Codex 기본값으로 자동 전환하지 않는다. 지정 모델과 effort를 유지하고 복구 뒤 실제 화면을 확인한다. 하한 미달이면 작업을 멈추고 Commander에 오류를 보고한다. 같은 품질로 진행할 수 없으면 한도를 보고한다. 복구에 사용된 도구 기본값은 사용자 선호의 근거에서 제외한다.
+
+`t15y`는 실제 화면 GPT-6-Luna medium으로 기준 미달이었고 Commander가 종료했다. `t15z`는 시작 인자 `gpt-6.2-sol/high`와 실제 화면 `GPT-6.2-Sol high`를 모두 확인했다. `harness.env`의 설정은 `claude/fable/high`이고 세션 실측과 구분한다.
+
+Commander가 사용자 추가 지시에 따라 `taison-guideline` 원본의 myharness 세션(`w7:p1`)에 실행기·자동 복구·도구 대체 경로 보완과 회귀 검사 및 결과 회신을 요청했다. 적용은 회신 대기다. 회신 전 zip-viewer 사본의 동기화와 모델 변경을 보류한다.
 
 ## 미확정 사항
 
