@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-30T02:48:00+09:00 (SGI-3 병합, SGI-4 배정)
+갱신: 2026-11-30T06:56:00+09:00 (SGI-4 병합, SGI-5 배정)
 
 ## 계약 12 재개 결정 (2026-11-29)
 
@@ -8,8 +8,9 @@
 
 - SG-1-CONFIRM: main ccf3575 병합·검사 PASS. 확정 기획·E-81·UI 명세 및 경계 정합. 배정 원문 `~/.claude/herdr/handoff/zip-viewer/orchestrator-drafts/assign-SG-1-confirm-2026-11-29.txt`.
 - SGI-3: 병합됨 main dd084ba(11-30 02:44, 검사 PASS, 판정 PASS 2a1c116).
-- SGI-4: 일반·독립 검증, worker-2(t15r) `.worktrees/sgi-4`(main dd084ba). SPA 관리자 가입 신청 화면·본인 알림. 배정문 `handoff/orchestrator-drafts/assign-SGI-4-final-2026-11-30.txt`.
-- SGI-4D: 경량(문서만), SGI-4 병합 뒤 worker-2. ui-spec §8.8의 거절 해제된 신청 알림 표시를 arch A-23·서버 동작(처리됨 — 거절)에 맞춘다(decisions.tsv 11-30 03:2x).
+- SGI-4: 병합됨 main 2a32cba(11-30 06:52, 검사 PASS, 판정 PASS cb252cb).
+- SGI-4D: SGI-5에 흡수(decisions.tsv 11-30 06:5x).
+- SGI-5: 일반·독립 검증, worker-2(t15r) `.worktrees/sgi-5`(main 2a32cba). SG-F·SG-G(SG-17·20·21·22)+ui-spec 문구. 배정문 `handoff/orchestrator-drafts/assign-SGI-5-2026-11-30.txt`. 다음: 8절 완료 조건 대조, 운영 반영(조건 7)은 사용자 승인.
 - 후속: SGI-4 관리자·알림 화면, SGI-5 실제 합성 경로·보존·릴리스 검증, 운영 반영. 확정 명세와 실제 의존성을 기준으로 세부 배정하며 SGI-1·2 중복 구현 금지.
 
 ## 시작 계약 12 (가입 신청·관리자 승인·알림, 2026-11-27)
