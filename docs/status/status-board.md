@@ -1,11 +1,11 @@
 # 상태판
 
-갱신: 2026-11-30T01:03:30+09:00 (SGI-3 789d396 재제출 지시)
+갱신: 2026-11-30T01:39:00+09:00 (SGI-3 r2 1회째 ISSUES 문서 한 문장)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
-| SGI-3 | SG-B | worker-2(t15r) | 진행(r2) · 독립 검증 도구 한도로 대기 | SG-1-CONFIRM·SGI-1·2 | 첫 배정: c53a057까지 독립 ISSUES 3회 소진, c25b471 검사 PASS·검증은 횟수 초과(끝 코드 5, 판정 아님). r2(00:16, assign/worker-2/SGI-3.txt): 789d396(c25b471+테스트·진행 기록) 1회째 ERROR — codex 한도 97%로 대체 claude fable/high, fable 한도(01시 재설정). 횟수 미산입·오류 1/2. 789d396 전체 검사 PASS(00:52, 1752초). 독립 판정 PASS 없음 → 병합 보류 |
+| SGI-3 | SG-B | worker-2(t15r) | 진행(r2) · 독립 검증 도구 한도로 대기 | SG-1-CONFIRM·SGI-1·2 | 첫 배정: c53a057까지 독립 ISSUES 3회 소진, c25b471 검사 PASS·검증은 횟수 초과(끝 코드 5, 판정 아님). r2(00:16, assign/worker-2/SGI-3.txt): 789d396(c25b471+테스트·진행 기록) 1회째 ERROR — codex 한도 97%로 대체 claude fable/high, fable 한도(01시 재설정). 횟수 미산입·오류 1/2. 789d396 전체 검사 PASS(00:52, 1752초). r2 1회째(01:37) ISSUES — 코드 결함 없음, arch-backend.md A-23 한 문장이 동작·A-24와 어긋남, 작성 세션 수정 중(r2 1/3). 병합 보류 |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | SG-1 | SG-A | worker-2(t15r) | 병합됨 main 195a990(11-27 22:42 ff, [병합완료] 23:10, 검사 PASS 195a990). 611aef0을 8e96f56 위로 rebase(range-diff 패치 동일, 문서 4파일 +358). **초안 그대로** 들어갔다: 사용자 결정 S1~S5는 답 전이라 스펙의 갈림길과 E-81 §3은 '사용자 확정 전'으로 남는다. 확정 반영('arch A-25까지' 오기 정정 포함)은 답이 온 뒤 문서 작업으로 따로. 스펙 확정 D1~D17·수용 기준 22, uni-auth 선행 필수 없음 | 없음(확정 반영만 사용자 결정 S1~S5) | handoff requests/sg-1-user-decisions-2026-11-27.md, requests/uni-auth-signup-2026-11-27.md, decisions.tsv 11-27 21:25·22:4x |
@@ -16,7 +16,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SGI-3 | worker-2(t15r) 789d396 재제출의 독립 검증(같은 설정, 01:03 지시) | 11-30 01:03 | 판정 PASS → [완료](검사 PASS 789d396 기존) | 11-30 02:40 (검증 제한 60분, 지난 SGI-3 판정 40~57분) | t15r 화면·verdicts 대조. 다시 ERROR(2/2)면 중지·Commander [차단] |
+| SGI-3 | worker-2(t15r) arch A-23 문장 수정 뒤 재제출의 검사·독립 검증 | 11-30 01:37 | 판정 PASS·검사 PASS → [완료] | 11-30 03:10 (수정 짧음 + 검사·검증 최대 33분, 지난 판정 34~57분) | t15r 화면·verdicts 대조. r2 3회째도 ISSUES면 재계획 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
