@@ -29,7 +29,7 @@ Orchestrator 모델 하한은 Claude Opus·Codex Sol이다(사용자 2026-11-30)
 
 `t15y`는 실제 화면 GPT-6-Luna medium으로 기준 미달이었고 Commander가 종료했다. `t15z`는 `gpt-6.2-sol/high`로 시작했으나 실행 중 `gpt-6-luna`로 바뀌어 자진 차단했고 Commander가 종료했다(같은 Codex 재시작은 반복 위험). 11-30 00:24 Commander가 `harness.env`의 `HERDR_ORCHESTRATOR_MODEL` 한 줄만 fable→opus로 바꿨고(TOOL=claude·EFFORT=high 유지), 지금 Orchestrator `t160`은 프로세스 인자 `claude --model opus --effort high`(Opus 5.5)로 확인했다. Opus도 한도 오류면 하위로 바꾸지 않고 Commander에 한도·중지·대안을 보고한다. 독립 검증 도구(사용자 설정 codex gpt-6.2-astra, 대체 claude fable)도 한도 때문에 바꾸지 않는다.
 
-Commander가 사용자 추가 지시에 따라 `taison-guideline` 원본의 myharness 세션(`w7:p1`)에 실행기·자동 복구·도구 대체 경로 보완과 회귀 검사 및 결과 회신을 요청했다. 적용은 회신 대기다. 회신 전 zip-viewer 사본의 동기화와 모델 변경을 보류한다.
+원본 반영 완료·사본 미동기화(Commander 11-30 01:00 전달): `taison-guideline` 원본 main 172ccdf에 모델 하한(Opus·Sol), Codex 기본 gpt-6.2-sol/high, 자동 복구 모델·effort 보존, 하한 미달·시작 실패 중지 보고가 들어갔다(smoke 691/691·집중 5/5 — 전달받은 보고). 시작 argv만으로 실제 UI 모델은 입증되지 않으므로 사본 적용 뒤 화면 확인이 필요하다. zip-viewer `.agents` 사본 동기화와 운영 세션 재시작은 하지 않았고, 현재 작업 중에는 임의로 하지 않는다. HX-2 원인 설명은 11-27(알림 비활성 값 소실의 수정)과 11-30(원인 미확인, HERDR_TESTING=1 전파로 격리)이 달라 관계 미확인(decisions.tsv).
 
 ## 미확정 사항
 
