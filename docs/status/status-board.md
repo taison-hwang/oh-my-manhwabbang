@@ -1,12 +1,12 @@
 # 상태판
 
-갱신: 2026-11-30T04:52:00+09:00 (SGI-4 검증 ERROR·재제출)
+갱신: 2026-11-30T05:42:00+09:00 (SGI-4 1회째 ISSUES)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
 | SGI-3 | SG-B | worker-2(t15r) | 병합됨 main dd084ba([병합완료] 02:44, 검사 PASS dd084ba, 판정 PASS 2a1c116 — range-diff 10커밋 같음). worktree·브랜치 정리, 스위치 꺼짐·운영 미반영 | SG-1-CONFIRM·SGI-1·2 | 경과: 첫 배정 ISSUES 3회 소진 → r2(00:16) 789d396 ERROR(한도, 미산입) → 1회째 ISSUES(arch A-23 문장) → 2a1c116 PASS. verify/SGI-3-2a1c116f68da-2.md |
-| SGI-4 | SG-B | worker-2(t15r) | 진행 · 재검증 중 | SGI-3 dd084ba | 9914d8e 검사 PASS(04:22). 독립 검증 1회째 ERROR(대기열 대기로 3600초 초과, 미산입·오류 1/2) → 04:48 같은 커밋 재제출. SPA 관리자 가입 신청 화면·본인 알림. 계약 A-25(c2a2ec5). handoff/orchestrator-drafts/assign-SGI-4-final-2026-11-30.txt |
+| SGI-4 | SG-B | worker-2(t15r) | 진행 · 1회째 ISSUES 수정 중 | SGI-3 dd084ba | 9914d8e 검사 PASS. 검증 ERROR(시간 초과, 미산입) 뒤 1회째 ISSUES(05:40): 휴대폰 폭 알림 목록 왼쪽 잘림, 알림 선택이 남아 나중 설정에 강조·사라짐 안내 재표시. 작성 세션 수정 중(1/3). verify/SGI-4-9914d8eaca82-1-1795981721.md |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | SG-1 | SG-A | worker-2(t15r) | 병합됨 main 195a990(11-27 22:42 ff, [병합완료] 23:10, 검사 PASS 195a990). 611aef0을 8e96f56 위로 rebase(range-diff 패치 동일, 문서 4파일 +358). **초안 그대로** 들어갔다: 사용자 결정 S1~S5는 답 전이라 스펙의 갈림길과 E-81 §3은 '사용자 확정 전'으로 남는다. 확정 반영('arch A-25까지' 오기 정정 포함)은 답이 온 뒤 문서 작업으로 따로. 스펙 확정 D1~D17·수용 기준 22, uni-auth 선행 필수 없음 | 없음(확정 반영만 사용자 결정 S1~S5) | handoff requests/sg-1-user-decisions-2026-11-27.md, requests/uni-auth-signup-2026-11-27.md, decisions.tsv 11-27 21:25·22:4x |
