@@ -15,6 +15,11 @@
 #   6. restart the fake with email/profile registered and profiles with pictures,
 #      and the server with auth.oidc.scopes and picture_hosts on a fresh data
 #      directory, then Playwright again for the `@profile` cases only
+#   7. signup approval (SG-21, SG-23, SG-11): the server with signup_requests and
+#      login_methods on a fresh data directory, the `@signup` cases (people sign
+#      up at the fake), a restart on the same data, the `@signup-restart` case;
+#      then server.log is searched for the applicants' emails, names and picture
+#      address (SG-17)
 #
 # Everything lives under $SHELF_E2E_STATE (default /tmp/shelf-e2e-oidc-<pid>);
 # the server listens on $SHELF_E2E_OIDC_PORT (default 8792), never 9909/9910.
@@ -37,7 +42,7 @@ while [ $# -gt 0 ]; do
     --keep) keep=1 ;;
     --no-build) do_build=0 ;;
     --no-playwright) do_playwright=0 ;;
-    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "e2e-oidc.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -174,7 +179,7 @@ auth:
     audience: "$BASE/api"
     redirect_url: "$BASE/api/auth/oidc/callback"
     allowed_subs: [$ALLOWED]
-    admin_subs: ["$SUB_ALICE"]
+    admin_subs: [$ADMINS]
 $PROFILE_KEYS
 EOF
   TMPDIR="$STATE/tmp" "$BIN" --config "$CONFIG" >"$LOG" 2>&1 &
@@ -199,6 +204,7 @@ EOF
 }
 DATA="$STATE/data" CACHE="$STATE/cache"
 ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\""
+ADMINS="\"$SUB_ALICE\""
 PROFILE_KEYS=""
 start_server
 
@@ -262,7 +268,7 @@ step "5 · Playwright (web/e2e/14-oidc.spec.ts), display profiles off"
 if [ "$do_playwright" -eq 0 ]; then
   echo "  skip  --no-playwright"
 else
-  playwright --grep-invert @profile
+  playwright --grep-invert '@profile|@signup'
 fi
 
 # ---------------------------------------------------------------------------
@@ -302,10 +308,59 @@ PY
 fi
 
 # ---------------------------------------------------------------------------
+step "7 · signup approval (SG-21, SG-23, SG-11), then server.log (SG-17)"
+# ---------------------------------------------------------------------------
+# The applicants sign up at the fake during the run; these are the profiles
+# they give it, so the search below knows what must not be in the log.
+APPLICANTS='{"first":{"name":"신청자 하나","email":"first-applicant@example.test"},"second":{"name":"신청자 둘","email":"second-applicant@example.test"},"third":{"name":"신청자 셋","email":"third-applicant@example.test"}}'
+if [ "$do_playwright" -eq 0 ]; then
+  echo "  skip  --no-playwright"
+else
+  stop_pid "$server_pid"; server_pid=""
+  stop_pid "$fake_pid"; fake_pid=""
+  start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB" -registered-scopes openid,offline_access,email,profile
+  ok "fake uni-auth with sign-up at $ISSUER"
+  LOG="$STATE/server-signup.log"
+  DATA="$STATE/data-signup" CACHE="$STATE/cache-signup"
+  mkdir -p "$DATA" "$CACHE"
+  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\""
+  ADMINS="\"$SUB_ALICE\", \"$SUB_BOB\""
+  PROFILE_KEYS='    scopes: ["openid", "email", "profile"]
+    picture_hosts: ["127.0.0.1"]
+    signup_requests: true
+    login_methods: ["google", "kakao", "email"]'
+  start_server
+  export SHELF_E2E_SIGNUP_FACTS="$STATE/signup-facts.json" SHELF_E2E_SIGNUP_APPLICANTS="$APPLICANTS"
+  playwright --grep @signup --grep-invert @signup-restart
+  stop_pid "$server_pid"; server_pid=""
+  LOG="$STATE/server-signup-restarted.log"
+  start_server
+  playwright --grep @signup-restart
+
+  # SG-17: no applicant email, name or picture address in any server log of the round.
+  leaks=$(python3 -I - "$APPLICANTS" "$STATE"/server*.log <<'PY'
+import json, sys
+needles = [v for a in json.loads(sys.argv[1]).values() for v in (a["name"], a["email"])] + ["/_fake/picture/"]
+for path in sys.argv[2:]:
+    for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+        for needle in needles:
+            if needle in line:
+                print(f"{path.rsplit('/', 1)[-1]}:{n}: {needle}")
+PY
+)
+  if [ -z "$leaks" ]; then
+    ok "SG-17: no applicant email, name or picture address in $(ls "$STATE"/server*.log | xargs -n1 basename | tr '\n' ' ')"
+  else
+    bad "SG-17: server.log carries applicant profile values:
+$leaks"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 step "summary"
 # ---------------------------------------------------------------------------
 stop_pid "$server_pid"; server_pid=""
-if cat "$STATE/server.log" "$STATE/server-profile.log" 2>/dev/null | grep -Eq 'id_token=|code_verifier=|[?&]code=[A-Za-z0-9_-]{10}'; then
+if cat "$STATE"/server*.log 2>/dev/null | grep -Eq 'id_token=|code_verifier=|[?&]code=[A-Za-z0-9_-]{10}'; then
   bad "server.log carries a token, a code or a verifier (E-74 §2.6)"
 else
   ok "server.log carries no code, verifier or token"

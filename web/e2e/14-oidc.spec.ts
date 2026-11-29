@@ -28,6 +28,7 @@ import {
   wakeChrome,
   waitForProgressWrite,
 } from './shelf'
+import { signupApprovalCases } from './signup'
 
 function env(name: string): string {
   const value = process.env[name]
@@ -2989,3 +2990,6 @@ test.describe('E-74 oidc mode', () => {
     }, label)
   }
 })
+
+// Step 7 of e2e-oidc.sh only: a server with signup requests and login methods on.
+signupApprovalCases()
