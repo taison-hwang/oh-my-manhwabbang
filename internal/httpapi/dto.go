@@ -535,6 +535,9 @@ type AuthUser struct {
 	Name          string `json:"name,omitempty"`
 	AvatarURL     string `json:"avatar_url,omitempty"`
 	LoginProvider string `json:"login_provider,omitempty"`
+	// UnreadNotifications: amendment A-25. Present exactly when signup requests
+	// are on, so its presence tells the app to draw the notification icon.
+	UnreadNotifications *int `json:"unread_notifications,omitempty"`
 }
 
 // --- request bodies --------------------------------------------------------

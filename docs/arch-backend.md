@@ -3115,6 +3115,7 @@ interface AuthUser {            // AMENDMENT A-20 (ruling E-74): AuthStatus.user
   name?: string;
   avatar_url?: string;          // same-origin path, only when a re-encoded picture is stored
   login_provider?: string;      // this login's provider as userinfo named it, else absent (E-80 §2.9)
+  unread_notifications?: number; // AMENDMENT A-25: present exactly when signup requests are on (A-25 block)
 }
 ```
 * `GET /api/auth/status` gains `mode: "none" | "password" | "oidc"`, `end_session_available: boolean` (oidc mode
@@ -3340,6 +3341,13 @@ DELETE /api/signups/{sub}                      -> 204 | 404 | 409 not_rejected  
 * The sign-in, logged-out and sign-in-again pages draw the method buttons and the 다른 방법으로 로그인 link, and
   with signup requests on the signup entry and the restart note (ui-spec §8.8). With no methods and signup requests
   off they are byte-for-byte as before. What answers without a session (E-74 §2.18) is unchanged.
+
+**AMENDMENT A-25 (ruling E-81, spec §9 "응답 필드") — the notification icon's first count.**
+With `auth.oidc.signup_requests` on, `GET /api/auth/status` with a session carries `user.unread_notifications`: the
+`unread` of the caller's `GET /api/notifications` (A-23 block), 0 included. It is absent with signup requests off, in
+password and no-auth mode and without a session, so those bodies are unchanged; its presence is how the app knows
+to draw the notification icon and the 가입 신청 part of 설정 › 회원 (ui-spec §8.8). A failure counting sends 0 and
+logs it. No new endpoint, error code or schema; `GET /api/members` is unchanged.
 
 ### 7.13 Endpoint summary against prd 6.3
 

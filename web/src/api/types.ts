@@ -859,6 +859,8 @@ export interface AuthUser {
   name?: string
   avatar_url?: string
   login_provider?: string
+  /** Amendment A-25: present exactly when signup requests are on — the icon's first count. */
+  unread_notifications?: number
 }
 
 /** One row of `GET /api/members` (ruling E-79). */
@@ -880,10 +882,13 @@ export interface MemberEntry {
   profile_updated_at?: number
 }
 
+/** E-79, and amendments A-23·A-24 for signup requests. */
+export type MemberAuditAction = 'add' | 'remove' | 'grant_admin' | 'revoke_admin' | 'approve_signup' | 'reject_signup' | 'clear_signup_rejection'
+
 export interface MemberAuditEntry {
   at: number
   actor: string
-  action: 'add' | 'remove' | 'grant_admin' | 'revoke_admin'
+  action: MemberAuditAction
   target: string
   detail?: string
 }

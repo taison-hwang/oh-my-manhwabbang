@@ -25,6 +25,13 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) error 
 			st.Authenticated = true
 			st.User = &AuthUser{Sub: p.Sub, IsAdmin: p.Admin}
 			st.ProfilesCollected = s.oidc.ProfileEnabled()
+			if signups := s.oidc.Signups(); signups != nil {
+				_, unread, err := signups.Notifications(r.Context(), p.Sub)
+				if err != nil {
+					s.log.Warn("counting the caller's notifications; status sent with 0", "err", err)
+				}
+				st.User.UnreadNotifications = &unread
+			}
 			pr, ok, err := s.oidc.Profile(r.Context(), p.Sub)
 			if err != nil {
 				s.log.Warn("reading the display profile; status sent without it", "err", err)
