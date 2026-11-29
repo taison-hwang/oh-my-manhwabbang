@@ -2350,6 +2350,69 @@ each row adds:
 Order, 제거 · 관리자 지정/해제, re-authentication, the audit list and the add form are unchanged; every action is
 keyed by the row's `sub`, so two members with one email stay two rows.
 
+### 8.8 Sign-in methods, signup requests and notifications (`auth.mode: oidc` only — E-81)
+
+The rules and their reasons are the spec's ([가입 신청·관리자 승인·알림](service-plan/signup-approval.md) D1–D20,
+S1–S5, §4.1, §4.2); this section is what the screen shows. Two switches drive it: the sign-in method list
+(`auth.oidc.login_methods`) and signup requests (`auth.oidc.signup_requests`, which needs profile collection — S3).
+With both off an oidc server draws exactly what §8.7 draws and its sign-in page is byte-for-byte the page before
+E-81. Password and no-auth servers draw none of this, and the pixel baselines (no-auth scenes) do not move.
+
+**Who does what.** Signing up, email checks, passwords, codes, terms and second factors are uni-auth's screens;
+this app never shows a password or code field. The app shows sign-in buttons, the request, its waiting and result
+pages, and the notifications.
+
+**Server-rendered pages** (no script, no profile; the `sub` is the only account value they may show):
+
+| Page | Shown when | Draws |
+|---|---|---|
+| Sign-in (also logged out and sign-in-again) | no session | with a method list: one button per method in list order (`Google로 계속`, `카카오로 계속`, `이메일로 로그인`, `<id>로 계속`), then a quiet `다른 방법으로 로그인` link; without one: `uni-auth로 로그인` as before. With signup requests on: `처음이신가요? 가입하고 이용 신청하기`, and the restart note `가입이나 로그인이 15분 안에 끝나지 않았거나 uni-auth 화면에서 멈췄다면 여기서 다시 시작하세요` with its link |
+| Request | signed in at uni-auth, not a member, no request (or a cleared rejection, or a removed member) | `이 서재 이용을 신청하시겠습니까?`, the `이용 신청` button, and a way back to sign-in |
+| Waiting | a pending request | that the request waits for an admin, `상태 다시 확인`, `신청 취소` |
+| Rejected | a rejected request | only `관리자가 이 서재 이용 신청을 받아들이지 않았습니다` — no reason, no request button |
+| Full | 50 pending requests | `지금은 신청을 받을 수 없습니다` |
+
+The request, waiting, rejected and full pages carry no method buttons. A server-rendered page does not change by
+itself: an approval, a rejection or a cleared rejection shows on the next visit or `상태 다시 확인` (§8.7, spec §6).
+
+**The notification icon** — in the library's and the viewer's top bar, right before the account area (§4.2 item 7:
+icon → account → logout), for every signed-in member of a server with signup requests on; nowhere in the sidebar,
+rail or drawer. Its badge counts notifications neither hidden nor seen; a 가입 신청 도착 whose request is no longer
+pending does not count. The badge is absent at 0, a number at 1–9 and `9+` from 10. The icon's name reads the count
+(`알림`, `알림 {n}개 읽지 않음`). It re-reads when the app opens, when the tab comes back into view and every 60 s while
+visible; a hidden tab does not.
+
+**The notification list** opens from the icon, newest first. Opening it marks everything shown as seen (the badge
+goes to 0). Each row shows its kind, the request's `sub` (whole) and when it was made:
+
+| Kind | Row text | Request state shown (가입 신청 도착 only) |
+|---|---|---|
+| 가입 신청 도착 (admins) | `가입 신청이 도착했습니다` | pending: `대기 중`; decided: `처리됨 — 승인` or `처리됨 — 거절`, the deciding admin's `sub` and the time; withdrawn: `신청자가 취소함`; gone (expired or cleared): `이 신청은 더 이상 없습니다` |
+| 승인됨 (applicant) | `이 서재 이용 신청이 승인되었습니다` | — |
+| 거절됨 (applicant) | `이 서재 이용 신청이 거절되었습니다` | — (a rejected applicant has no session; the rejected page tells them) |
+
+- **Selecting a row** goes where the work is: an admin's 가입 신청 도착 opens 설정 › 회원 at its 가입 신청 part with that
+  request highlighted (decided: read-only; gone: `이 신청은 더 이상 없습니다`); an applicant's 승인됨 goes to the
+  library's first screen. Settings stay a screen state, not a route.
+- **Each row has its own hide button** (`숨기기`, named with the row). Hiding takes the row out of this person's list
+  only — the request, other people's rows and their counts do not change — and it stays hidden after a reload or a
+  server restart. There is no way to bring a hidden row back. An empty list reads `알림이 없습니다`.
+- On a signal that the session may have changed or ended, the icon and the list are dropped with the rest of the
+  session's values (§8.7 one session per tab).
+
+**설정 › 회원 › 가입 신청** (admins, signup requests on): pending requests first, then recently decided ones.
+
+- A pending row shows the applicant as the spec's §4.1 table says: picture (the §8.7 default when there is none or
+  it fails), display name (`name` → `email` → `이름 없음`), the email whole with ` (확인되지 않은 주소)` when not
+  verified or `이메일 없음`, the whole `sub` with 복사, and the request time. With no profile at all the row reads
+  `uni-auth가 이메일·이름을 주지 않았습니다` and the `sub` carries it. Names and emails are text, never markup.
+- `승인` and `거절` act on that row's `sub` after the same re-authentication as 회원 추가 (§8.7). A request another
+  admin has already decided is refused and the row turns read-only `처리됨`.
+- A decided row carries no profile: `sub`, `승인됨` or `거절됨`, the deciding admin and the time. A rejected row has
+  `거절 해제` (same re-authentication); after it the row leaves the list and that person sees the request page on
+  their next visit. Adding a rejected person through 회원 추가 lets them in at once.
+- The audit list names the new actions: `approve_signup` `가입 승인`, `reject_signup` `가입 거절`, `clear_signup_rejection` `거절 해제`; an `add` from a request reads `추가` as before.
+
 ---
 
 ## 9. Component inventory
