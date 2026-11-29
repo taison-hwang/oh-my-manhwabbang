@@ -675,14 +675,33 @@ func TestSignupApply_pendingAddedDirectlyThenRemovedAsksAfresh(t *testing.T) {
 // request and fails on user.db answers 500; once it succeeds on retry, the
 // request is decided and approving it again changes nothing.
 func TestSignupApply_directAddOfAnApplicantSurvivesAUserDBFailure(t *testing.T) {
-	for _, table := range []string{"members", "member_audit"} {
-		t.Run(table, func(t *testing.T) {
+	failures := map[string]func(t *testing.T, e *env) func(){
+		"members":      func(t *testing.T, e *env) func() { return failWrites(t, e.user.Path(), "members") },
+		"member_audit": func(t *testing.T, e *env) func() { return failWrites(t, e.user.Path(), "member_audit") },
+		"approve_signup row only": func(t *testing.T, e *env) func() {
+			db := rawDB(t, e.user.Path())
+			if _, err := db.Exec(`CREATE TRIGGER sgi3_fail_approve BEFORE INSERT ON member_audit WHEN NEW.action = 'approve_signup'
+				BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if _, err := db.Exec(`DROP TRIGGER sgi3_fail_approve`); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+	}
+	for name, fail := range failures {
+		t.Run(name, func(t *testing.T) {
 			e, f := newSignupEnv(t)
 			f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
 			admin := freshAdmin(t, e, f, subAdmin)
-			heal := failWrites(t, e.user.Path(), table)
+			heal := fail(t, e)
 			if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`); w.Code != http.StatusInternalServerError {
 				t.Fatalf("add with user.db failing = %d %s", w.Code, w.Body.String())
+			}
+			if n := memberRows(t, e, subApplicant) + auditCount(t, e, "add", subApplicant) + auditCount(t, e, "approve_signup", subApplicant); n != 0 {
+				t.Fatalf("a failed add left %d user.db rows", n)
 			}
 			heal()
 			if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`); w.Code != http.StatusCreated {
@@ -699,6 +718,9 @@ func TestSignupApply_directAddOfAnApplicantSurvivesAUserDBFailure(t *testing.T) 
 			}
 			if n := auditCount(t, e, "approve_signup", subApplicant); n != 1 {
 				t.Errorf("approve_signup rows = %d, want 1", n)
+			}
+			if n := auditCount(t, e, "add", subApplicant); n != 1 {
+				t.Errorf("add rows = %d, want 1", n)
 			}
 		})
 	}
