@@ -451,7 +451,12 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
                              #   downloaded from (https, port 443, public IPs only). Empty = no download.
     signup_requests: false   # AMENDMENT A-22 (ruling E-81). true creates auth.db's signup_requests and
                              #   notifications tables. Older binaries reject this key: remove it before
-                             #   downgrading (the tables can stay; they ignore them).
+                             #   downgrading (the tables can stay; they ignore them). A-24: true needs both
+                             #   email and profile in scopes, or startup fails.
+    login_methods: []        # AMENDMENT A-24 (ruling E-81 S5). The sign-in page's method buttons in order:
+                             #   "email" (no hint) or a uni-auth provider id sent as idp_hint ("google",
+                             #   "kakao", ...). Each ^[a-z0-9][a-z0-9_-]{0,31}$, no repeats. Empty = the
+                             #   single uni-auth button. Older binaries reject this key: remove it first.
                              # Startup fails (exit 2) on any rule of E-74 §2.19.
 
 log:
