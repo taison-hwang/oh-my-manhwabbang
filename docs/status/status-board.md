@@ -1,9 +1,10 @@
 # 상태판
 
-갱신: 2026-11-29T00:54:37+09:00 (**시작 계약 11 완료 선언(00:54) — OPS-5 병합됨(main 51bd9aa, 검사 PASS), 운영 :9910 pid 91129·revision 20db3e7. 최종 보고 handoff final-report-contract-11-2026-11-29.md. 끝난 행은 completed.md로 옮겼다. 지금 도는 작업 없음 — worker-1·2·3 쉼. 남은 것: 시작 계약 12(S1~S5 답 대기), 사용자 조작이 필요한 실계정 확인.** 앞 경과는 decisions.tsv와 이 파일의 git 이력(d8ff147 이전)에 있다.)
+갱신: 2026-11-29T16:35:15+09:00 (계약 12 재개. 사용자 S1~S5 결정 확정, SG-1-CONFIRM 배정. 계약 11 운영 반영 완료, 실계정 수신 미확인. CF-1 사용자 보류.)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
+| SG-1-CONFIRM | SG-A | worker-2(t15r) | 진행 | SG-1·SGI-1·2 병합됨 | 사용자 최신 결정에 따라 기획·E-81·UI 명세 확정; 배정 원문 handoff/orchestrator-drafts/assign-SG-1-confirm-2026-11-29.txt |
 | M-C2 | M-C | worker-2(t10s, 교체로 끔) | 병합됨 main 69ff55a(판정 dc58fc9 PASS 3회째, 검사 PASS 69ff55a). 운영 반영은 사용자 요청(11-19 09:05) | 없음 | decisions.tsv 09:05 |
 | CF-1 | 운영 환경 | (없음 — worker-2 t15r의 맥락은 남아 있다) | **사용자 보류(11-27 12:46 "다음에 합시다")**. 사용자가 다시 요청할 때까지 대시보드 조작·추가 조사·반복 검증을 하지 않는다. 바꾼 것 없음. 지금 확인된 영향: 콘솔의 CSP 차단 메시지(화면당 1건)와 books의 Web Analytics 수집 불가. 서비스 장애는 확인되지 않았다. 다시 할 때의 경로: betterax.net 도메인 > Rules > Configuration Rules, 조건 Hostname = books.betterax.net, 설정 Disable Real User Monitoring (RUM) — Web Analytics의 Add rule은 Pro 이상 전용 | 사용자 재요청 | handoff evidence/cf-1/(1a~3b, 6-after-1~4), decisions.tsv 11-27 |
 | SG-1 | SG-A | worker-2(t15r) | 병합됨 main 195a990(11-27 22:42 ff, [병합완료] 23:10, 검사 PASS 195a990). 611aef0을 8e96f56 위로 rebase(range-diff 패치 동일, 문서 4파일 +358). **초안 그대로** 들어갔다: 사용자 결정 S1~S5는 답 전이라 스펙의 갈림길과 E-81 §3은 '사용자 확정 전'으로 남는다. 확정 반영('arch A-25까지' 오기 정정 포함)은 답이 온 뒤 문서 작업으로 따로. 스펙 확정 D1~D17·수용 기준 22, uni-auth 선행 필수 없음 | 없음(확정 반영만 사용자 결정 S1~S5) | handoff requests/sg-1-user-decisions-2026-11-27.md, requests/uni-auth-signup-2026-11-27.md, decisions.tsv 11-27 21:25·22:4x |
@@ -14,7 +15,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SG-1 확정 반영, SGI-3 이후 | 사용자 결정 S1~S5(신청 시점, 대기자가 결과를 보는 곳, 신청자 정보, 거절 뒤 재신청, 로그인 방식 버튼) — 21:22 Commander에 전달, Commander가 사용자에게 전달 예정 | 11-27 21:22 | Commander 경로의 답 | 없음. 결정 없이 할 수 있는 일: SGI-1(서버 내부), MB-4 병합 뒤 SGI-2 가운데 답과 무관한 끝점 | 답이 오면 worker-2에 SG-1 확정 반영(문서 작업 — E-81 §3 확정, 스펙 §4, A-25 오기 정정, **uni-auth 보충 3 반영**: 가입 뒤 같은 redirect_uri로 code·state 복귀는 e2e로 고정됨, 이미 있는 이메일은 콜백 없이 uni-auth 안내 화면, 인가 묶음 15분은 가입 중간 동작으로 늘지 않고 만료 뒤 콜백도 없으며 uni-auth 코드 화면은 "코드를 확인해 주세요"만 보인다 — books 화면이 오래 걸린 가입의 다시 시작 경로와 안내를 직접 제공한다(uni-auth 화면의 문구·자동 복귀를 가정하지 않는다), prompt=create는 무시되고 prompt=registration은 계약이 아니므로 쓰지 않는다). 화면 구현은 SGI-3. 추천안과 다르면 SGI-1의 mayResubmit과 뒤 배정문을 고친다 |
+| SGI-3 이후 | SG-1-CONFIRM 명세 확정·병합 | 11-29 16:34 | 워커 완료·관문·병합 보고 | 11-29 20:00 (문서 정리 및 기존 약 27분 검사에 여유) | 세션 화면에서 진행 확인 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 미확정 사항
@@ -27,7 +28,7 @@
 - 운영(11-26 13:44 OPS-2): `127.0.0.1:9910` pid 1015802, 메인 체크아웃 dist/shelf cc2288f(코드 끝 0043f25 = L-2, 빌드 표시 dirty — 미커밋 harness.env), 11-26 13:18:43 기동. 되돌릴 바이너리 handoff evidence/ops-2/shelf.prev(c64d036), 그 앞 evidence/ops-1/shelf.prev(aee5e7d). 11-26 09:52에 사용자가 자기 터미널에서 scripts/build.sh를 한 번 돌렸다(셸 기록 시각이 빌드 표시와 같음, 재시작은 없었음). 미확인: 로그인 상태 화면의 Trusted Types, 공개 주소에서 받은 자산 본문(세션 필요). 사용자 조작 필요: 실계정으로 뷰어 쪽 넘김 → 라이브러리 → 사이드바 로그아웃 → 다시 로그인 → 마지막 쪽.
 - 운영(11-23 20:26 OPS-1): `127.0.0.1:9910` pid 2094928, 메인 체크아웃 dist/shelf c64d036(빌드 표시 dirty — 미커밋 harness.env), 11-23 19:59:45 기동. 되돌릴 바이너리 handoff evidence/ops-1/shelf.prev(aee5e7d). 발견(이미 있던 환경 문제, 사용자 결정): Cloudflare 엣지가 공개 HTML에 Web Analytics 비콘(static.cloudflareinsights.com)을 끼워 넣고 CSP `default-src 'self'`가 막아 콘솔에 CSP 위반 2건 — 앱 소스·로컬 응답에는 없음. 사용자 조작 필요: 실제 로그인 → 뷰어 → 로그아웃 → 다시 로그인. 미확인: 로그인 상태 화면의 Trusted Types 위반 여부(운영).
 - 보관한 제안(착수 승인 아님, 사용자 11-22 "다음에 구현"): 이미지 표시 보정 1차 범위 — [기록](../progress/2026-11-22T01-50-13+0900--image-display-correction-proposal.md). 착수하려면 E-77 판정과 브라우저 표시 보정만 허용하는 경계 승인이 먼저다.
-- `.worktrees/svc-login-z`(work/svc-login-z 933fc17, 11-22, "E-80 초안: oidc 자체 로그인 화면의 방식 버튼…사용자 확정 전", docs/decisions.md +98줄뿐): 11-27 21:59 uni-auth 회신으로 쓰는 세션이 없음을 확인했다. 브랜치는 보존하고 SG 기획의 참고자료로 쓴다(E-81 §6). 삭제·덮어쓰기는 승인되지 않았다. 이번에 방식 버튼을 넣을지는 사용자 결정 S5. 정산의 '남은 worktree 없음'에서 `.worktrees/l-1`과 함께 제외한다.
+- `.worktrees/svc-login-z`(work/svc-login-z 933fc17, 11-22, "E-80 초안: oidc 자체 로그인 화면의 방식 버튼…사용자 확정 전", docs/decisions.md +98줄뿐): 11-27 21:59 uni-auth 회신으로 쓰는 세션이 없음을 확인했다. 브랜치는 보존하고 SG 기획의 참고자료로 쓴다(E-81 §6). 삭제·덮어쓰기는 승인되지 않았다. 사용자 S5 결정으로 이번 정식 로그인에 방식 버튼을 넣는다. 정산의 '남은 worktree 없음'에서 `.worktrees/l-1`과 함께 제외한다.
 - 하네스(11-27 21:44): 원본 taison-guideline에 44abd20(종료 보고 감시·연동 프로젝트 경계)과 bb8e610(HX-2 — 감시자 시험이 알림 비활성 값을 잃어 `[demo] Orchestrator 자동 재기동` 알림이 실제로 나간 문제의 수정)이 들어갔다(두 커밋의 존재만 Orchestrator가 확인, 원인 설명과 smoke 490 통과는 전달받은 보고). zip-viewer의 `.agents` 사본은 826661e로 동기화하지 않았다. MB·SG 작업 중에는 동기화·세션 재시작을 하지 않는다(Commander). HX-2(11-27 21:33~21:36, worker-1 읽기 전용 조사)는 끝남 — 근거 decisions.tsv.
 - 하네스: 11-22 03:22 main에 65fc393(하네스 826661e 동기화, Orchestrator 역할 경계 hook role-guard, herdr-usage --audit)이 들어왔다. 완료 선언 때 `herdr-usage --audit --since <시작 계약 시각>`을 본다.
 - 운영 메모: 무거운 검사는 herdr-queue·heavy.lock 아래. 다른 프로젝트 세션이 메모리를 흔든다. 11-22 08:39 가용 8.4 GB·스왑 가득, harness.env `HERDR_HEAVY_MIN_MEM_GB=0`이라 대기열 메모리 가드는 꺼져 있다(값은 사용자 설정). 08:38 worker-2의 대기 명령이 Claude Code 메모리 보호로 강제 종료됨.
