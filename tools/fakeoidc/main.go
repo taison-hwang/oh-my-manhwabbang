@@ -20,6 +20,10 @@
 // again without the page, `prompt=none` answers `login_required` when there is
 // no session, and `prompt=login` always shows the page.
 //
+// The page also has uni-auth's sign-up: a name and an email make a new user
+// with a fresh UUID v4 sub, an unverified email and a picture, signed in at
+// once (POST /signup), as a person new to uni-auth would arrive at books.
+//
 // GET /_fake/events returns every authorization and end-session request in
 // order, so a test can assert which `prompt` and `idp_hint` the server sent.
 //
@@ -191,6 +195,7 @@ func (p *provider) routes() http.Handler {
 	mux.HandleFunc("GET /jwks", p.jwks)
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("POST /authorize", p.approve)
+	mux.HandleFunc("POST /signup", p.signup)
 	mux.HandleFunc("POST /token", p.token)
 	mux.HandleFunc("GET /logout", p.endSession)
 	mux.HandleFunc("GET /userinfo", p.userinfo)
@@ -334,17 +339,63 @@ func (p *provider) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub := q.Get("sub")
-	if !slices.ContainsFunc(p.users, func(u user) bool { return u.Sub == sub }) {
+	if !p.knows(sub) {
 		http.Error(w, "unknown user", http.StatusBadRequest)
 		return
 	}
+	p.signInAs(w, r, q, sub, "code")
+}
+
+// signup is the sign-in page's sign-up form: a new user, signed in.
+func (p *provider) signup(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid_request", http.StatusBadRequest)
+		return
+	}
+	q := r.PostForm
+	if err := p.checkAuthRequest(q); err != nil {
+		http.Error(w, "invalid_request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(q.Get("name"))
+	if name == "" {
+		http.Error(w, "a name is required", http.StatusBadRequest)
+		return
+	}
+	sub := newUUID()
+	p.mu.Lock()
+	p.users = append(p.users, user{Label: name, Sub: sub})
+	if p.profiles == nil {
+		p.profiles = map[string]profile{}
+	}
+	p.profiles[sub] = profile{Email: strings.TrimSpace(q.Get("email")), Name: name, Picture: "ok"}
+	p.mu.Unlock()
+	p.signInAs(w, r, q, sub, "signup")
+}
+
+func (p *provider) knows(sub string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.users, func(u user) bool { return u.Sub == sub })
+}
+
+// signInAs starts uni-auth's own session for sub and sends the code back.
+func (p *provider) signInAs(w http.ResponseWriter, r *http.Request, q url.Values, sub, outcome string) {
 	sid := randomToken()
 	p.mu.Lock()
 	p.sessions[sid] = sub
 	p.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessCookie, Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), IDPHint: q.Get("idp_hint"), Outcome: "code", Sub: sub})
+	p.record(Event{Endpoint: "authorize", Prompt: q.Get("prompt"), IDPHint: q.Get("idp_hint"), Outcome: outcome, Sub: sub})
 	p.redirectBack(w, r, q, url.Values{"code": {p.issueCode(sub, q)}})
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 func (p *provider) issueCode(sub string, q url.Values) string {
@@ -369,6 +420,13 @@ var signInTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">
 {{end}}{{range .Users}}<button type="submit" name="sub" value="{{.Sub}}">{{.Label}}로 로그인</button>
 {{end}}<button type="submit" name="deny" value="1">거부</button>
+</form>
+<h2>가입</h2>
+<form method="post" action="/signup">
+{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">
+{{end}}<label>이름 <input name="name" required></label>
+<label>이메일 <input name="email" type="email"></label>
+<button type="submit">가입하고 로그인</button>
 </form></body></html>
 `))
 
@@ -379,7 +437,10 @@ func (p *provider) signInPage(w http.ResponseWriter, q url.Values) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := signInTemplate.Execute(w, map[string]any{"Hidden": hidden, "Users": p.users}); err != nil {
+	p.mu.Lock()
+	users := slices.Clone(p.users)
+	p.mu.Unlock()
+	if err := signInTemplate.Execute(w, map[string]any{"Hidden": hidden, "Users": users}); err != nil {
 		log.Printf("sign-in page: %v", err)
 	}
 }
@@ -507,7 +568,9 @@ func (p *provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"sub": c.Sub}
+	p.mu.Lock()
 	prof := p.profiles[c.Sub]
+	p.mu.Unlock()
 	if slices.Contains(c.Scp, "email") && prof.Email != "" {
 		out["email"], out["email_verified"] = prof.Email, prof.EmailVerified
 	}
