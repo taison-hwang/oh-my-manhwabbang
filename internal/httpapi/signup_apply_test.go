@@ -591,6 +591,13 @@ func TestSignupApply_adminListCarriesTheProfile(t *testing.T) {
 	if w := reader.call(e, http.MethodGet, "/api/signups/"+subApplicant+"/avatar", ""); w.Code != http.StatusForbidden {
 		t.Errorf("member reading an applicant's picture = %d", w.Code)
 	}
+	fresh := freshAdmin(t, e, f, subAdmin)
+	if w := fresh.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""); w.Code != http.StatusOK {
+		t.Fatalf("approve = %d", w.Code)
+	}
+	if w := fresh.call(e, http.MethodGet, "/api/signups/"+subApplicant+"/avatar", ""); w.Code != http.StatusNotFound {
+		t.Errorf("a decided request's picture = %d, want 404 (members have their own route)", w.Code)
+	}
 }
 
 // SG-17: the applicant's email and name reach no log line on the whole path.
