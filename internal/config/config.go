@@ -309,6 +309,9 @@ type OIDC struct {
 	// SignupRequests turns on ruling E-81's signup requests and notifications
 	// in auth.db. Off by default; older binaries reject the key.
 	SignupRequests bool `yaml:"signup_requests"`
+	// LoginMethods are the sign-in page's method buttons in order (E-81 S5,
+	// spec D19): "email", or a uni-auth provider id sent as idp_hint.
+	LoginMethods []string `yaml:"login_methods"`
 }
 
 // ProfileEnabled reports whether the scopes ask uni-auth for a display

@@ -3,6 +3,7 @@ package config
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -81,10 +82,24 @@ func (c *Config) validateOIDC(add func(*Error)) {
 			add(s.errValue("auth.oidc.picture_hosts", h, "must be a lower-case host name with no scheme, port, path or trailing dot"))
 		}
 	}
+	if o.SignupRequests && !(slices.Contains(o.Scopes, "email") && slices.Contains(o.Scopes, "profile")) {
+		add(s.errValue("auth.oidc.signup_requests", true, "needs both email and profile in auth.oidc.scopes, so admins see who asks (E-81 S3)"))
+	}
+	for i, m := range o.LoginMethods {
+		if !loginMethodID.MatchString(m) {
+			add(s.errValue("auth.oidc.login_methods", m, "must match %s", loginMethodID))
+		} else if slices.Index(o.LoginMethods, m) != i {
+			add(s.errValue("auth.oidc.login_methods", m, "is listed twice"))
+		}
+	}
 	if a.SessionTTL <= 0 || a.SessionTTL > maxOIDCSessionTTL {
 		add(s.errValue("auth.session_ttl", a.SessionTTL, "must be a positive duration of at most %s in oidc mode", maxOIDCSessionTTL))
 	}
 }
+
+// loginMethodID is the shape of a login_methods entry; it lands verbatim in
+// a URL query and uni-auth's idp_hint.
+var loginMethodID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // IsLoopbackHost reports whether host names this machine only: localhost or
 // an address in 127.0.0.0/8 or ::1.
