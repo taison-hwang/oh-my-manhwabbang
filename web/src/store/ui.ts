@@ -47,6 +47,11 @@ function isOneOf<T extends string>(list: readonly T[], value: unknown): value is
 /** Overlays are state, not routes (ui-spec §3). */
 export type Overlay = 'palette' | 'settings' | 'shortcuts' | 'cover'
 
+/** A notification's selection lasts while 설정 stays open; reopening 설정 later starts clean. */
+function withOverlays(overlays: Overlay[]): { overlays: Overlay[]; signupFocus?: null } {
+  return overlays.includes('settings') ? { overlays } : { overlays, signupFocus: null }
+}
+
 /** The DS default direction for a sortable column's first click (ui-spec §4.5). */
 export function defaultOrderFor(key: SortKey): SortOrder {
   return key === 'name' ? 'asc' : 'desc'
@@ -236,11 +241,11 @@ export const useUiStore = create<UiState>()(
       },
 
       openOverlay: (overlay) => {
-        set((s) => ({ overlays: [...s.overlays.filter((o) => o !== overlay), overlay] }))
+        set((s) => withOverlays([...s.overlays.filter((o) => o !== overlay), overlay]))
       },
 
       closeOverlay: (overlay) => {
-        set((s) => ({ overlays: s.overlays.filter((o) => o !== overlay) }))
+        set((s) => withOverlays(s.overlays.filter((o) => o !== overlay)))
       },
 
       toggleOverlay: (overlay) => {
@@ -255,12 +260,12 @@ export const useUiStore = create<UiState>()(
       closeTopOverlay: () => {
         const { overlays } = get()
         const top = overlays.at(-1) ?? null
-        if (top !== null) set({ overlays: overlays.slice(0, -1) })
+        if (top !== null) set(withOverlays(overlays.slice(0, -1)))
         return top
       },
 
       closeForScreenChange: () => {
-        set({ overlays: [], drawerOpen: false })
+        set({ ...withOverlays([]), drawerOpen: false })
       },
 
       hydrateFromSettings: (settings) => {

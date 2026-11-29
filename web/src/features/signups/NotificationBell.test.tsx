@@ -252,6 +252,32 @@ describe('NotificationBell', () => {
     expect(screen.getByRole('list', { name: '알림 목록' })).toHaveTextContent('sub-keep')
   })
 
+  it.each([
+    { viewport: 360, iconRight: 212 },
+    { viewport: 390, iconRight: 256 },
+    { viewport: 1440, iconRight: 1300 },
+  ])('keeps the list whole on screen at $viewport px with the icon ending at $iconRight', async ({ viewport, iconRight }) => {
+    serve(() => [received(1, 'sub-one')])
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(viewport)
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(iconRight - 36, 8, 36, 36),
+    )
+    try {
+      mount({ unread: 1 })
+      fireEvent.click(await screen.findByRole('button', { name: '알림 1개 읽지 않음' }))
+      const list = (await screen.findByRole('list', { name: '알림 목록' })).closest<HTMLElement>('.fixed')
+      if (list === null) throw new Error('no list box')
+      const left = parseFloat(list.style.left)
+      const width = parseFloat(list.style.width)
+      expect(left).toBeGreaterThanOrEqual(8)
+      expect(left + width).toBeLessThanOrEqual(viewport - 8)
+      expect(width).toBeLessThanOrEqual(352)
+      expect(left + width).toBeLessThanOrEqual(Math.max(iconRight, width + 8))
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
   it('reads 알림이 없습니다 when there is nothing', async () => {
     serve(() => [])
     mount()

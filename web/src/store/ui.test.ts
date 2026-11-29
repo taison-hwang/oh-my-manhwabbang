@@ -350,3 +350,39 @@ describe('rehydrating shelf.ui', () => {
     expect(fresh.getState()).toMatchObject({ ...SAVED, query: '', overlays: [], drawerOpen: false })
   })
 })
+
+describe('signupFocus (ui-spec §8.8)', () => {
+  const FOCUS = { sub: 'sub-applicant', by: 'sub-admin' }
+  const open = (): void => {
+    useUiStore.setState({ signupFocus: FOCUS, overlays: ['settings'] })
+  }
+
+  it('is dropped whenever 설정 stops being open, however it closes', () => {
+    const closers: (() => void)[] = [
+      () => {
+        useUiStore.getState().closeOverlay('settings')
+      },
+      () => {
+        useUiStore.getState().toggleOverlay('settings')
+      },
+      () => {
+        useUiStore.getState().closeTopOverlay()
+      },
+      () => {
+        useUiStore.getState().closeForScreenChange()
+      },
+    ]
+    for (const close of closers) {
+      open()
+      close()
+      expect(useUiStore.getState().signupFocus).toBeNull()
+    }
+  })
+
+  it('stays while 설정 is still open under another overlay', () => {
+    open()
+    useUiStore.getState().openOverlay('shortcuts')
+    useUiStore.getState().closeTopOverlay()
+    expect(useUiStore.getState().signupFocus).toEqual(FOCUS)
+  })
+})

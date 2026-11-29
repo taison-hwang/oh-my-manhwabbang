@@ -43,6 +43,9 @@ function requestState(n: NotificationEntry): string | null {
   }
 }
 
+const LIST_MAX_PX = 352
+const EDGE_PX = 8
+
 function badgeText(count: number): string {
   return count >= 10 ? '9+' : String(count)
 }
@@ -77,11 +80,12 @@ function NotificationsButton({ me, first }: { me: string; first: number }) {
     if (!open) return undefined
     const follow = (): void => {
       const box = anchor.current?.getBoundingClientRect()
-      if (box !== undefined)
-        setPlace({
-          top: box.bottom + 4,
-          right: Math.max(8, window.innerWidth - box.right),
-        })
+      if (box === undefined) return
+      // Right-aligned under the icon, but on a phone the account area to its right
+      // leaves too little room, so the list slides back inside the viewport.
+      const width = Math.min(LIST_MAX_PX, window.innerWidth - 2 * EDGE_PX)
+      const left = Math.max(EDGE_PX, Math.min(box.right - width, window.innerWidth - EDGE_PX - width))
+      setPlace({ top: box.bottom + 4, left, width })
     }
     follow()
     window.addEventListener('resize', follow)
@@ -153,7 +157,7 @@ function NotificationsButton({ me, first }: { me: string; first: number }) {
           <div
             id={listId}
             style={place}
-            className="fixed z-overlay w-[min(22rem,calc(100vw-2rem))] rounded-md bg-surface p-2 text-sm text-ink shadow-md"
+            className="fixed z-overlay rounded-md bg-surface p-2 text-sm text-ink shadow-md"
           >
             {notifications.data !== undefined && rows.length === 0 ? (
               <p className="p-2 text-xs text-ink-dim">알림이 없습니다</p>
