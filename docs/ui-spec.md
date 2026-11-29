@@ -2355,7 +2355,7 @@ keyed by the row's `sub`, so two members with one email stay two rows.
 The rules and their reasons are the spec's ([가입 신청·관리자 승인·알림](service-plan/signup-approval.md) D1–D20,
 S1–S5, §4.1, §4.2); this section is what the screen shows. Two switches drive it: the sign-in method list
 (`auth.oidc.login_methods`) and signup requests (`auth.oidc.signup_requests`, which needs profile collection — S3).
-With both off an oidc server draws exactly what §8.7 draws and its sign-in page is byte-for-byte the page before
+The user decided that the sign-in page gets one direct button per method (S5); how those buttons behave below — the list from the configuration, the email button without a hint, unknown values ignored, the 다른 방법으로 로그인 link — is the project's design to meet S5, not a user choice (spec D19). With both off an oidc server draws exactly what §8.7 draws and its sign-in page is byte-for-byte the page before
 E-81. Password and no-auth servers draw none of this, and the pixel baselines (no-auth scenes) do not move.
 
 **Who does what.** Signing up, email checks, passwords, codes, terms and second factors are uni-auth's screens;
