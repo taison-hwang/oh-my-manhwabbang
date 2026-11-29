@@ -2387,7 +2387,7 @@ goes to 0). Each row shows its kind, the request's `sub` (whole) and when it was
 
 | Kind | Row text | Request state shown (가입 신청 도착 only) |
 |---|---|---|
-| 가입 신청 도착 (admins) | `가입 신청이 도착했습니다` | pending: `대기 중`; decided: `처리됨 — 승인` or `처리됨 — 거절`, the deciding admin's `sub` and the time; withdrawn: `신청자가 취소함`; gone (expired or cleared): `이 신청은 더 이상 없습니다` |
+| 가입 신청 도착 (admins) | `가입 신청이 도착했습니다` | pending: `대기 중`; decided: `처리됨 — 승인` or `처리됨 — 거절`, the deciding admin's `sub` and the time; withdrawn: `신청자가 취소함`; gone (expired): `이 신청은 더 이상 없습니다`. A rejection later cleared keeps the decision it ended with, so it reads `처리됨 — 거절` with that admin and time (arch A-23); selecting it shows `이 신청은 더 이상 없습니다`, because the request has left 가입 신청 |
 | 승인됨 (applicant) | `이 서재 이용 신청이 승인되었습니다` | — |
 | 거절됨 (applicant) | `이 서재 이용 신청이 거절되었습니다` | — (a rejected applicant has no session; the rejected page tells them) |
 
