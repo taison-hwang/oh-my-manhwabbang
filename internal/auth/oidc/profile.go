@@ -281,6 +281,10 @@ func (p *profiles) dropOrphanAvatars(ctx context.Context) error {
 		}
 		named[filepath.Base(p.avatarPath(sub))] = true
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}

@@ -169,7 +169,8 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 	if s.oidc.BootstrapMember(body.Sub) {
 		return conflict("this user is already listed in the configuration").withDetail("reason", "already_member")
 	}
-	if err := s.endPendingSignup(r, me, body.Sub); err != nil {
+	ended, err := s.endPendingSignup(r, me, body.Sub)
+	if err != nil {
 		return err
 	}
 	switch err := s.members.AddMember(r.Context(), me, body.Sub, body.Note); {
@@ -177,6 +178,15 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 		return conflict("this user is already a member").withDetail("reason", "already_member")
 	case err != nil:
 		return internalErr(err)
+	}
+	if ended != nil {
+		// The add row carries the note, not the request key, so the keyed
+		// approve_signup row is what tells a later approve the decision is
+		// complete (SG-9). Should it fail, that approve completes it.
+		if err := s.members.RecordSignupApproval(r.Context(), ended.DecidedBy, ended.Sub, ended.Key(), ended.DecidedAt.Unix(), true); err != nil {
+			s.log.Error("member added and request approved, but the approval's audit row was not written; approving the request completes it",
+				"actor", me, "target", body.Sub, "err", err)
+		}
 	}
 	s.log.Info("member added", "actor", me, "target", body.Sub)
 	writeJSON(w, http.StatusCreated, memberDTO{Sub: body.Sub, Note: body.Note, Role: "member", Source: "app"})
@@ -186,23 +196,28 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 // endPendingSignup approves sub's pending request, if any, before a direct
 // add makes sub a member, so a later removal leads to a new request rather
 // than back to the old one (spec §4.2). auth.db goes first: should the add
-// then fail, the retried add finds nothing pending and completes.
-func (s *Server) endPendingSignup(r *http.Request, me, sub string) error {
+// then fail, the retried add finds nothing pending and completes. It returns
+// the request it approved.
+func (s *Server) endPendingSignup(r *http.Request, me, sub string) (*signup.Request, error) {
 	st := s.oidc.Signups()
 	if st == nil {
-		return nil
+		return nil, nil
 	}
 	if member, _, err := s.members.MemberRole(r.Context(), sub); err != nil || member {
-		return err
+		return nil, err
 	}
 	q, ok, err := st.Get(r.Context(), sub)
 	if err != nil || !ok || q.State != signup.Pending {
-		return err
+		return nil, err
 	}
-	if _, err := st.Approve(r.Context(), sub, me); err != nil && !errors.Is(err, signup.ErrAlreadyDecided) {
-		return internalErr(err)
+	q, err = st.Approve(r.Context(), sub, me)
+	if errors.Is(err, signup.ErrAlreadyDecided) {
+		return nil, nil
 	}
-	return nil
+	if err != nil {
+		return nil, internalErr(err)
+	}
+	return &q, nil
 }
 
 func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) error {

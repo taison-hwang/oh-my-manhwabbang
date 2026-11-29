@@ -3329,8 +3329,9 @@ DELETE /api/signups/{sub}                      -> 204 | 404 | 409 not_rejected  
   `clear_signup_rejection` with the request key first and then deletes the request, so a retry after a failure in
   between finishes the delete without a second audit row. A request that is not rejected is `409 not_rejected`.
 * **`POST /api/members` of a sub with a pending request** first marks the request approved by the adding admin
-  (the applicant is told, as on approve), then adds the member, so a later removal leads to the request page and a
-  new request rather than back to the old one (spec §4.2). A rejected sub added this way keeps its rejection row;
+  (the applicant is told, as on approve), then adds the member and writes `member_audit` `approve_signup` with the
+  request key, so approving that request again is `409 already_decided` (SG-9). A later removal leads to the
+  request page and a new request rather than back to the old one (spec §4.2). A rejected sub added this way keeps its rejection row;
   the `add` after it lifts the rejection and keeps the member's profile out of the applicant sweep. The daily
   sweep also removes avatar files no profile row names.
 * The sign-in, logged-out and sign-in-again pages draw the method buttons and the 다른 방법으로 로그인 link, and

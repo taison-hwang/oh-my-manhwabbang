@@ -637,8 +637,19 @@ func TestSignupApply_pendingAddedDirectlyThenRemovedAsksAfresh(t *testing.T) {
 	f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
 	before, _ := requestOf(t, e, subApplicant)
 	admin := freshAdmin(t, e, f, subAdmin)
-	if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`"}`); w.Code != http.StatusCreated {
+	if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`); w.Code != http.StatusCreated {
 		t.Fatalf("add = %d %s", w.Code, w.Body.String())
+	}
+	// SG-9: the request the add ended is decided; approving it again changes nothing.
+	rows := dumpRows(t, e)
+	for _, br := range []*browser{admin, freshAdmin(t, e, f, subAdmin2)} {
+		if w := br.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""); w.Code != http.StatusConflict ||
+			!strings.Contains(w.Body.String(), `"reason":"already_decided"`) {
+			t.Errorf("approving a request a direct add ended = %d %s, want 409 already_decided", w.Code, w.Body.String())
+		}
+	}
+	if after := dumpRows(t, e); after != rows {
+		t.Errorf("a refused approve changed the rows:\n%s\n---\n%s", rows, after)
 	}
 	b := newBrowser()
 	if w := f.visit(e, b, subApplicant, ""); w.Code != http.StatusFound || !hasSession(b) {
