@@ -9,6 +9,7 @@
 - SG-1-CONFIRM: main ccf3575 병합·검사 PASS. 확정 기획·E-81·UI 명세 및 경계 정합. 배정 원문 `~/.claude/herdr/handoff/zip-viewer/orchestrator-drafts/assign-SG-1-confirm-2026-11-29.txt`.
 - SGI-3: 병합됨 main dd084ba(11-30 02:44, 검사 PASS, 판정 PASS 2a1c116).
 - SGI-4: 일반·독립 검증, worker-2(t15r) `.worktrees/sgi-4`(main dd084ba). SPA 관리자 가입 신청 화면·본인 알림. 배정문 `handoff/orchestrator-drafts/assign-SGI-4-final-2026-11-30.txt`.
+- SGI-4D: 경량(문서만), SGI-4 병합 뒤 worker-2. ui-spec §8.8의 거절 해제된 신청 알림 표시를 arch A-23·서버 동작(처리됨 — 거절)에 맞춘다(decisions.tsv 11-30 03:2x).
 - 후속: SGI-4 관리자·알림 화면, SGI-5 실제 합성 경로·보존·릴리스 검증, 운영 반영. 확정 명세와 실제 의존성을 기준으로 세부 배정하며 SGI-1·2 중복 구현 금지.
 
 ## 시작 계약 12 (가입 신청·관리자 승인·알림, 2026-11-27)
