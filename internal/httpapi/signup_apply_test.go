@@ -670,3 +670,56 @@ func TestSignupApply_pendingAddedDirectlyThenRemovedAsksAfresh(t *testing.T) {
 		t.Errorf("admin arrivals = %d, want 2", n)
 	}
 }
+
+// SG-9 (independent check of c53a057): a direct add that ends a pending
+// request and fails on user.db answers 500; once it succeeds on retry, the
+// request is decided and approving it again changes nothing.
+func TestSignupApply_directAddOfAnApplicantSurvivesAUserDBFailure(t *testing.T) {
+	for _, table := range []string{"members", "member_audit"} {
+		t.Run(table, func(t *testing.T) {
+			e, f := newSignupEnv(t)
+			f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
+			admin := freshAdmin(t, e, f, subAdmin)
+			heal := failWrites(t, e.user.Path(), table)
+			if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`); w.Code != http.StatusInternalServerError {
+				t.Fatalf("add with user.db failing = %d %s", w.Code, w.Body.String())
+			}
+			heal()
+			if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`","note":"가족"}`); w.Code != http.StatusCreated {
+				t.Fatalf("retried add = %d %s", w.Code, w.Body.String())
+			}
+			rows := dumpRows(t, e)
+			for _, br := range []*browser{admin, freshAdmin(t, e, f, subAdmin2)} {
+				if w := br.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""); w.Code != http.StatusConflict {
+					t.Errorf("approving after the retried add = %d %s, want 409", w.Code, w.Body.String())
+				}
+			}
+			if after := dumpRows(t, e); after != rows {
+				t.Errorf("a refused approve changed the rows:\n%s\n---\n%s", rows, after)
+			}
+			if n := auditCount(t, e, "approve_signup", subApplicant); n != 1 {
+				t.Errorf("approve_signup rows = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// Re-adding a member removed after an approval writes no second record of
+// that old approval.
+func TestSignupApply_readdingAnApprovedMemberAddsNoApprovalRow(t *testing.T) {
+	e, f := newSignupEnv(t)
+	f.visit(e, newBrowser(), subApplicant, "?apply=1", sameOriginNav)
+	admin := freshAdmin(t, e, f, subAdmin)
+	if w := admin.call(e, http.MethodPost, "/api/signups/"+subApplicant+"/approve", ""); w.Code != http.StatusOK {
+		t.Fatalf("approve = %d", w.Code)
+	}
+	if w := admin.call(e, http.MethodDelete, "/api/members/"+subApplicant, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d", w.Code)
+	}
+	if w := admin.call(e, http.MethodPost, "/api/members", `{"sub":"`+subApplicant+`"}`); w.Code != http.StatusCreated {
+		t.Fatalf("re-add = %d %s", w.Code, w.Body.String())
+	}
+	if n := auditCount(t, e, "approve_signup", subApplicant); n != 0 {
+		t.Errorf("approve_signup rows = %d, want 0 (the approval's add row records it)", n)
+	}
+}

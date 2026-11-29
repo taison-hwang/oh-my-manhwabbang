@@ -349,3 +349,27 @@ func TestMembers_clearingARejectionIsAuditedOnce(t *testing.T) {
 		t.Fatalf("no actor = %v", err)
 	}
 }
+
+// A direct add that ends a signup request writes the member, the add row with
+// the note and the keyed approve_signup row in one transaction.
+func TestMembers_addForSignupIsOneTransaction(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	if err := db.AddMemberForSignup(ctx, "root", "app", "가족", "signup:1:100", "boss", 100); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListAudit(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[1].Action != "add" || rows[1].Detail != "가족" || rows[1].Actor != "root" ||
+		rows[0].Action != "approve_signup" || rows[0].Detail != "signup:1:100" || rows[0].Actor != "boss" || rows[0].At != 100 {
+		t.Fatalf("audit = %+v", rows)
+	}
+	if err := db.AddMemberForSignup(ctx, "root", "app", "", "signup:1:100", "boss", 100); !errors.Is(err, userdata.ErrMemberExists) {
+		t.Fatalf("second add = %v, want ErrMemberExists", err)
+	}
+	if rows, _ := db.ListAudit(ctx, 10); len(rows) != 2 {
+		t.Fatalf("a refused add wrote: %+v", rows)
+	}
+}

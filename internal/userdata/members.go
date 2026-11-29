@@ -126,6 +126,33 @@ func (db *DB) AddMember(ctx context.Context, actor, sub, note string) error {
 	})
 }
 
+// AddMemberForSignup is a direct add that ends a signup request (spec §4.2):
+// the member, its add row with the note, and the request's keyed
+// approve_signup row as auth.db recorded the decision, in one transaction,
+// so a later approve of the request finds it complete. ErrMemberExists when
+// sub is already a member.
+func (db *DB) AddMemberForSignup(ctx context.Context, actor, sub, note, key, decider string, at int64) error {
+	if !ValidMemberSub(sub) || utf8.RuneCountInString(note) > MaxNoteLen || actor == "" || key == "" || decider == "" {
+		return fmt.Errorf("userdata: member sub, note, actor or key rejected: %w", ErrInvalidArgument)
+	}
+	now := db.now().Unix()
+	return db.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO members (sub, note, admin, added_by, added_at) VALUES (?,?,0,?,?) ON CONFLICT(sub) DO NOTHING`,
+			sub, note, actor, now)
+		if err != nil {
+			return fmt.Errorf("adding member %q: %w", sub, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrMemberExists
+		}
+		if err := audit(ctx, tx, now, actor, "add", sub, note); err != nil {
+			return err
+		}
+		return audit(ctx, tx, at, decider, "approve_signup", sub, key)
+	})
+}
+
 // RecordSignupApproval is the user.db half of a signup approval (ruling
 // E-81), written as the decision auth.db recorded: decider and time come from
 // there, not from whoever completes it. sub becomes a plain member with an

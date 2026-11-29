@@ -24,6 +24,7 @@ type MemberStore interface {
 	RecordSignupRejection(ctx context.Context, decider, sub, key string, at int64) error
 	HasAudit(ctx context.Context, action, target, detail string) (bool, error)
 	RecordSignupClear(ctx context.Context, actor, sub, key string) error
+	AddMemberForSignup(ctx context.Context, actor, sub, note, key, decider string, at int64) error
 	RemoveMember(ctx context.Context, actor, sub string) error
 	SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error
 }
@@ -173,20 +174,16 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	switch err := s.members.AddMember(r.Context(), me, body.Sub, body.Note); {
+	if ended != nil {
+		err = s.members.AddMemberForSignup(r.Context(), me, body.Sub, body.Note, ended.Key(), ended.DecidedBy, ended.DecidedAt.Unix())
+	} else {
+		err = s.members.AddMember(r.Context(), me, body.Sub, body.Note)
+	}
+	switch {
 	case errors.Is(err, userdata.ErrMemberExists):
 		return conflict("this user is already a member").withDetail("reason", "already_member")
 	case err != nil:
 		return internalErr(err)
-	}
-	if ended != nil {
-		// The add row carries the note, not the request key, so the keyed
-		// approve_signup row is what tells a later approve the decision is
-		// complete (SG-9). Should it fail, that approve completes it.
-		if err := s.members.RecordSignupApproval(r.Context(), ended.DecidedBy, ended.Sub, ended.Key(), ended.DecidedAt.Unix(), true); err != nil {
-			s.log.Error("member added and request approved, but the approval's audit row was not written; approving the request completes it",
-				"actor", me, "target", body.Sub, "err", err)
-		}
 	}
 	s.log.Info("member added", "actor", me, "target", body.Sub)
 	writeJSON(w, http.StatusCreated, memberDTO{Sub: body.Sub, Note: body.Note, Role: "member", Source: "app"})
@@ -195,9 +192,9 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request) error {
 
 // endPendingSignup approves sub's pending request, if any, before a direct
 // add makes sub a member, so a later removal leads to a new request rather
-// than back to the old one (spec §4.2). auth.db goes first: should the add
-// then fail, the retried add finds nothing pending and completes. It returns
-// the request it approved.
+// than back to the old one (spec §4.2). auth.db goes first; it returns the
+// request whose user.db half the add must write, which is also an approved
+// request an earlier, failed add left without that half.
 func (s *Server) endPendingSignup(r *http.Request, me, sub string) (*signup.Request, error) {
 	st := s.oidc.Signups()
 	if st == nil {
@@ -207,17 +204,23 @@ func (s *Server) endPendingSignup(r *http.Request, me, sub string) (*signup.Requ
 		return nil, err
 	}
 	q, ok, err := st.Get(r.Context(), sub)
-	if err != nil || !ok || q.State != signup.Pending {
+	if err != nil || !ok {
 		return nil, err
 	}
-	q, err = st.Approve(r.Context(), sub, me)
-	if errors.Is(err, signup.ErrAlreadyDecided) {
-		return nil, nil
+	switch q.State {
+	case signup.Approved:
+		done, err := s.signupRecorded(r, q)
+		if err != nil || done {
+			return nil, err
+		}
+		return &q, nil
+	case signup.Pending:
+		if q, err = st.Approve(r.Context(), sub, me); err != nil {
+			return nil, internalErr(err)
+		}
+		return &q, nil
 	}
-	if err != nil {
-		return nil, internalErr(err)
-	}
-	return &q, nil
+	return nil, nil
 }
 
 func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) error {

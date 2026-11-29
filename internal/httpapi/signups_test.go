@@ -899,13 +899,17 @@ func (m *signupModel) decide(by, to, fail string) int {
 }
 
 // add is a direct add by by. A pending request ends approved by by first
-// (spec §4.2, A-24), and its keyed approve_signup row completes the decision.
+// (spec §4.2, A-24); with it, or with an approval whose user.db half was not
+// written, the add writes the keyed approve_signup row in its transaction.
 func (m *signupModel) add(by string) int {
 	if m.member {
 		return http.StatusConflict
 	}
-	if m.state == "pending" {
+	switch m.state {
+	case "pending":
 		m.state, m.decider, m.half = "approved", by, true
+	case "approved":
+		m.half = true
 	}
 	m.member = true
 	return http.StatusCreated

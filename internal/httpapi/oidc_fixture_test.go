@@ -277,3 +277,6 @@ func (u hookedUser) AdminSubs(ctx context.Context) ([]string, error) { return u.
 func (u hookedUser) AddedAfterRejection(ctx context.Context, sub, key string) (bool, error) {
 	return u.real.AddedAfterRejection(ctx, sub, key)
 }
+func (u hookedUser) AddMemberForSignup(ctx context.Context, actor, sub, note, key, decider string, at int64) error {
+	return u.real.AddMemberForSignup(ctx, actor, sub, note, key, decider, at)
+}
