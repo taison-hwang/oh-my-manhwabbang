@@ -353,11 +353,11 @@ storage:
 ```bash
 # create the container first so the named volumes inherit the image's ownership,
 # copy the config in, then start it
-docker create --name shelf -p 127.0.0.1:8080:8080 \
+docker create --name shelf-prd -p 127.0.0.1:8080:8080 \
   -v shelf-config:/config -v shelf-cache:/cache \
   -v /mnt/media/manga:/data:ro shelf:local
-docker cp shelf.yaml shelf:/config/shelf.yaml
-docker start shelf
+docker cp shelf.yaml shelf-prd:/config/shelf.yaml
+docker start shelf-prd
 ```
 
 Mount the media with `:ro` (the server never writes it). Named volumes work as

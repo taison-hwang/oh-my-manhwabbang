@@ -2,7 +2,7 @@
 # Create or start one local SHELF container with persistent named volumes.
 set -euo pipefail
 
-name="${SHELF_DOCKER_NAME:-shelf}"
+name="${SHELF_DOCKER_NAME:-shelf-prd}"
 image="${SHELF_DOCKER_IMAGE:-shelf:local}"
 docker="${DOCKER:-docker}"
 config=""
@@ -22,7 +22,7 @@ Required:
   --media DIR            host media directory, mounted read-only at /data
 
 Options:
-  --name NAME            container name [shelf]
+  --name NAME            container name [shelf-prd]
   --image IMAGE          local image [shelf:local]
   --port PORT            host loopback port [8080]
   --config-volume NAME   persistent config/data volume [shelf-config]
