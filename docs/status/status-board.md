@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-03T10:28:00+09:00 (uni-auth 서비스 기동 복구 보고 — 실제 로그인 미검증, books 보류 유지)
+갱신: 2026-12-03T10:46:00+09:00 (uni-auth 최종 복구 회신 — auth 중단 보류 사유 해소, books 확인은 사용자 기동 대기)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | uni-auth 복구 안내(uni-auth Commander → Commander). 12-03 04:59 관찰: auth.betterax.net discovery 502, uni-auth *-prd 컨테이너 7개 부재·8443 리스너 없음, PG 볼륨은 남음. 원인·작업 관련성 미확인, 복구 미완료(전달받은 보고) | 12-03 05:01 | Commander가 후속 검증 안내를 전함(10:26 갱신: 서비스 기동 수준 복구만 보고됨 — 아래) | 없음 | 그동안 books 실제 로그인·프로필 수신 판정, 자동 운영 시험, books 설정·회원·권한 변경을 하지 않는다. 인증 서버 502는 books 코드 실패로 적지 않는다. books 쪽 읽기 전용 확인(05:01): :9910·:9909 리스너 없음, shelf·books 이름 컨테이너 없음 — OPS-6 '기동 대기'와 같은 상태(사용자가 내려 둔 것). shelf.books.yaml의 OPS-6 변경(01:31)은 그대로 둔다(되돌림도 설정 변경). **10:26 후속(전달받은 보고, 미확인)**: 서비스 기동 확인 — uni-auth 워커 읽기 전용으로 상주 컨테이너 7개 healthy·공개 discovery 200, 운영 세션 fb가 f4c6581/final4b 복구·PG 사본·rollback 태그·migration 정상 보고(승인 범위·ID·실행 상세는 uni-auth 교차 확인 중). 실제 로그인 미검증 — login→token→userinfo R1 smoke 미실행·사용자 확인 대기라 정상 로그인 판정 아님. 공개 health/ready 404는 내부 전용 경로라 장애 아님. 보류는 풀지 않는다(후속 검증 안내 대기) |
+| OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
