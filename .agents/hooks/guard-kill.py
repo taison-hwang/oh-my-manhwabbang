@@ -6,7 +6,7 @@
   막는다: pkill, killall, pgrep·pidof·ps 결과를 kill에 넘기는 명령($(...), 파이프로 xargs kill)
   통과한다: PID로 죽이는 kill, pkill -P <PID>, 이 worktree 경로(저장소 최상위 경로 아래)를 패턴에 넣은 pkill·pgrep
           (메인 체크아웃 경로는 세션의 명령줄에도 들어 있어 통과시키지 않는다)
-역할이 없는 세션(HERDR_ROLE 없음)이나 입력을 읽지 못하면 조용히 넘어간다.
+역할이 없는 세션(HERDR_ROLE 없음)은 넘어간다. hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남기고 kill이 든 명령만 막는다.
 """
 import json
 import os
@@ -36,12 +36,11 @@ def narrowed(text, cwd, root):
     """패턴·파이프라인이 이 linked worktree 안의 경로(최상위 경로 자체는 제외)로 좁혀졌는가."""
     if root is None:
         return False
-    for form in {root, cwd, os.path.realpath(cwd)}:
-        if form and form.startswith(root) and (form + "/") in text:
-            return True
     if re.search(r"\$\{?PWD\}?/\S|\$\(pwd\)/\S", text):
         return os.path.realpath(cwd).startswith(root)
-    return (root + "/") in text
+    # macOS의 /var·/tmp는 /private/... 링크다. 사용자는 링크 쪽 경로를 쓰므로 둘 다 받는다
+    roots = {root, root[len("/private"):] if root.startswith("/private/") else root}
+    return any((r + "/") in text for r in roots)
 
 
 def mask(command):
@@ -94,6 +93,20 @@ def pkill_verdict(words, text, cwd, root):
     return "패턴이 다른 세션의 프로세스나 세션 자체의 명령줄(첫 임무 원문 포함)에도 맞을 수 있다"
 
 
+def kill_pids(args):
+    """kill의 인자에서 신호 자리를 뺀 PID 목록. 첫 인자의 -1은 신호(SIGHUP)다. 인자가 `-1` 하나뿐이면 PID로 본다."""
+    a = list(args)
+    if a == ["-1"]:
+        return a
+    if a and a[0] in ("-s", "-n"):
+        a = a[2:]
+    elif a and a[0].startswith("-") and a[0] != "--":
+        a = a[1:]
+    if a and a[0] == "--":
+        a = a[1:]
+    return a
+
+
 def verdict(command, cwd, depth=0):
     root = linked_worktree_root(cwd)
     plain = mask(command)
@@ -111,7 +124,7 @@ def verdict(command, cwd, depth=0):
             why = pkill_verdict(orig, " ".join(orig), cwd, root) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
             if why:
                 return f"{name}: {why}"
-        if name == "kill" and re.search(r"(^|\s)-?-?\s*-1(\s|$)", " ".join(words[1:])):
+        if name == "kill" and "-1" in kill_pids(words[1:]):
             return "kill -1(PID -1)은 이 사용자의 모든 프로세스를 죽인다"
     # pgrep·pidof·ps로 고른 PID를 kill에 넘기는 명령
     lookup = r"\b(pgrep|pidof|ps)\b"
@@ -127,18 +140,38 @@ def verdict(command, cwd, depth=0):
     return None
 
 
+def report_broken(source, exc, raw):
+    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
+    import traceback
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
+    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
+    try:
+        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def main():
     if not os.environ.get("HERDR_ROLE"):
         return 0
+    raw = sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("입력이 JSON 객체가 아니다")
         tool_input = data.get("tool_input") or {}
         command = tool_input.get("command") or tool_input.get("cmd") or ""
         if isinstance(command, list):
             command = " ".join(command)
         cwd = data.get("cwd") or os.getcwd()
         why = verdict(command, cwd) if command else None
-    except Exception:
+    except Exception as e:
+        # 고장 나면 지키던 동작(kill)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
+        report_broken("guard-kill", e, raw)
+        if re.search(r"\b(kill|pkill|killall)\b", raw):
+            sys.stderr.write("막음: guard-kill hook이 고장 나 이 kill 명령을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
+                             "하네스가 고쳐질 때까지 kill을 쓰지 말고, 꼭 필요하면 [차단]으로 올린다.\n")
+            return 2
         return 0
     if not why:
         return 0

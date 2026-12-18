@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# 하네스 고장을 공용 보고함에 남긴다. 프로젝트는 자기 하네스 사본(.agents)을 고치지 않는다. 하네스 원본(myharness)이
+# 보고함을 읽어 고치고, 프로젝트는 그 수정판을 harness sync로 받는다(jobtailor 2026-11-21: 사본만 고친 절차가 sync에 지워질 뻔했다,
+# kms-ingest 2026-11-30: 하네스 고장을 알릴 세션을 찾지 못해 작업을 멈췄다).
+#   herdr-harness-report <출처> "<요약>"   자세한 내용(오류 추적, 입력 앞부분)은 표준 입력으로 준다
+# 출처는 고장 난 hook·명령 이름이다. 같은 프로젝트·출처·요약은 한 파일에 다시 남은 시각만 더하고, 처음 남길 때만 사용자에게 알린다.
+# 보고함: HERDR_HARNESS_INBOX(기본 ~/.claude/herdr/harness-inbox). 끝 코드: 0 새 보고, 3 이미 있는 보고에 더함, 2 사용법
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+import herdr_lib as h  # noqa: E402
+
+h.shell_stdio()
+
+
+def _crc_table():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
+        t.append(c & 0xFFFFFFFF)
+    return t
+
+
+def cksum(data):
+    """POSIX cksum의 첫 칸. 옛 보고와 같은 파일 이름을 내야 같은 고장이 한 파일에 모인다"""
+    t, c = _crc_table(), 0
+    for b in data:
+        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ b]
+    n = len(data)
+    while n:
+        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ (n & 0xFF)]
+        n >>= 8
+    return (~c) & 0xFFFFFFFF
+
+
+def enc(s):
+    return s.encode("utf-8", "surrogateescape")
+
+
+def main(argv):
+    if len(argv) != 2 or not argv[0] or not argv[1]:
+        h.usage(__file__, 5, 5)
+    source, summary = argv[0], argv[1].replace("\n", " ")
+    project = h.project_of_bin() or "unknown"
+    inbox = os.environ.get("HERDR_HARNESS_INBOX") or os.path.join(h.HOME, ".claude", "herdr", "harness-inbox")
+    try:
+        os.makedirs(inbox, exist_ok=True)
+    except OSError as e:
+        sys.stderr.write("mkdir: %s: %s\n" % (inbox, e.strerror))
+        return 1
+    key = cksum(enc("%s\n%s\n%s" % (project, source, summary)))
+    f = os.path.join(inbox, "%s-%d.md" % (h.safe("%s-%s" % (project, source)), key))
+    try:
+        details = b"" if os.isatty(0) else sys.stdin.buffer.read(4000).rstrip(b"\n")
+    except (OSError, AttributeError, ValueError):  # 표준 입력이 닫혀 있으면 셸의 head처럼 빈 내용
+        details = b""
+    now = h.now_iso()
+    # 동시에 처음 남기는 두 hook이 같은 파일을 둘 다 새로 쓰지 않게 O_EXCL로 자리를 잡는다
+    try:
+        os.close(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+    except OSError:
+        try:
+            h.append(f, "- 다시 남: %s\n" % now)
+        except OSError as e:
+            sys.stderr.write("%s: %s\n" % (f, e.strerror))
+        print(f)
+        return 3
+    version = h.read(os.path.join(h.BIN, "..", "harness.version"), None)
+    if version is None:
+        version = h.git("rev-parse", "--short", "HEAD", cwd=h.BIN)
+    head = ("# 하네스 고장: %s\n\n- 프로젝트: %s\n- 위치: %s\n- 하네스 판: %s\n- 역할·도구: %s · %s\n- 처음 남긴 시각: %s\n"
+            "- 요약: %s\n- 처리: 접수 전\n\n## 자세한 내용\n\n```\n") % (
+        source, project, os.path.abspath(os.path.join(h.BIN, "..", "..")), "모름" if version is None else version,
+        os.environ.get("HERDR_ROLE") or "없음", os.environ.get("HERDR_TOOL") or "모름", now, summary)
+    with open(f, "wb") as out:
+        out.write(enc(head) + details + enc("\n```\n\n## 다시 남은 시각\n\n"))
+    try:
+        subprocess.run([os.path.join(h.BIN, "herdr-notify"), "[하네스 고장]", "%s %s: %s" % (project, source, summary[:200])],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+    return 0 if h.say(f) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,55 +1,203 @@
-#!/usr/bin/env bash
-# 세션을 정리(/clear)하고 다음 메시지를 보낸다(managing-session-context의 "정리 실행"). 실행기가 PATH에 넣는다.
-#   herdr-clear <역할>                       쉬기를 기다려 /clear 뒤 "재개"를 보낸다
-#   herdr-clear --send "<메시지>" <역할>     /clear 뒤 그 메시지(예: [배정] …)를 보낸다
-#   herdr-clear --if-idle <역할>             지금 쉬고 있을 때만 한다. 바쁘면 끝 코드 3(감시자가 쓴다)
-# /clear는 hc send로 보내면 <hc from>에 싸여 명령으로 듣지 않으므로 hc keys로 한 글자씩 친다.
-# Claude 세션에 esc를 두 번 보내지 않는다(되감기 창이 열린다). 입력창 정리는 이 명령에 맡긴다.
-# Orchestrator 정리가 끝나면 [CLEAR 요청] 표시(<handoff>/.orchestrator.clear-request)를 지운다.
-set -uo pipefail
-BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-next="재개" idle_only=0
-while [[ $# -gt 0 && "$1" == --* ]]; do
-  case "$1" in
-    --send) [[ $# -ge 2 ]] || exit 2; next="$2"; shift ;;
-    --if-idle) idle_only=1 ;;
-    *) exit 2 ;;
-  esac
-  shift
-done
-[[ $# -eq 1 && -n "$1" ]] || { sed -n '2,5p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
-role="$1"
-project="${HERDR_PROJECT:-}"
-if [[ -z "$project" ]]; then
-  common="$(git -C "$BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || { echo "프로젝트를 정하지 못했다" >&2; exit 2; }
-  project="$(basename "$(dirname "$common")")"
-fi
-dir="$HOME/.claude/herdr/handoff/$project"
-latest() { # 역할 → 그 역할의 살아 있는 세션 중 가장 최근에 띄운 것. hc ls는 시각을 주지 않아 hc get으로 본다
-  local a m best="" bm=-1
-  for a in $(hc ls --json --label "project=$project" --label "role=$1" 2>/dev/null | jq -r '.terminals[]?.address'); do
-    m="$(hc get "$a" --json 2>/dev/null | jq -r '.created_ms // 0' 2>/dev/null)"
-    [[ "${m:-0}" -gt "$bm" ]] && { best="$a"; bm="${m:-0}"; }
-  done
-  printf '%s' "$best"
-}
-t="$(latest "$role")"
-[[ -n "$t" ]] || { echo "${project}의 $role 세션을 찾지 못했다" >&2; exit 1; }
-# hc get은 status를 {"app": …, "state": "done"|"working"} 객체로, hc ls는 문자열로 준다
-status_of() { hc get "$t" --json 2>/dev/null | jq -r '.status | if type == "object" then .state else . end // empty'; }
-if [[ $idle_only -eq 1 ]]; then
-  [[ "$(status_of)" == "done" ]] || { echo "$role($t)이 일하는 중이라 정리하지 않았다" >&2; exit 3; }
-else
-  hc wait "$t" >/dev/null 2>&1
-fi
-hc keys "$t" / c l e a r enter >/dev/null || { echo "$t 에 /clear를 치지 못했다" >&2; exit 1; }
-sleep 2
-hc wait "$t" >/dev/null 2>&1
-if hc read "$t" 2>/dev/null | tail -n 30 | grep -aq 'is disabled'; then
-  echo "$role($t)이 /clear를 거부했다(작업 중). 끝나기를 기다렸다가 다시 한다" >&2
-  exit 3
-fi
-hc send "$t" "$next" >/dev/null || { echo "$t 에 '$next'를 보내지 못했다" >&2; exit 1; }
-[[ "$role" == orchestrator ]] && rm -f "$dir/.orchestrator.clear-request"
-rm -f "$dir/.$role.ctx" "$dir/.$role.compacts"
-echo "정리함: $role($t), 보냄: ${next:0:60}"
+#!/usr/bin/env python3
+"""세션을 정리(/clear)하고 다음 메시지를 보낸다(managing-session-context의 "정리 실행"). 실행기가 PATH에 넣는다.
+
+  herdr-clear <역할>                       쉬기를 기다려 /clear 뒤 "재개"를 보낸다
+  herdr-clear --send "<메시지>" <역할>     /clear 뒤 그 메시지(예: [배정] …)를 보낸다
+  herdr-clear --if-idle <역할>             지금 쉬고 있을 때만 한다. 바쁘면 끝 코드 3(감시자가 쓴다)
+
+끝 코드: 0 정리를 확인하고 메시지를 보냄, 1 세션이 없거나 hc가 실패, 2 사용법,
+3 정리하지 못함(세션이 쉬지 않음, /clear 거부, 정리된 기록 없음). 3이면 메시지를 보내지 않고 표시 파일도 그대로 둔다. 다시 실행한다.
+쉬기를 기다리는 시간은 HERDR_CLEAR_IDLE_WAIT(기본 600초), 친 뒤 정리 기록을 기다리는 시간은 모두 합쳐 HERDR_CLEAR_CONFIRM_WAIT(기본 30초)다.
+그 시간이 지난 뒤에 생긴 기록은 정리로 받지 않는다.
+Claude Code 세션(hc get의 앱이 claude-code)은 세션 장부에 그 터미널의 새 clear 줄이 생겨야 정리로 본다. 그 밖의 세션(Codex)은 화면의
+거부 문구만 보고 그 사실을 stderr로 알린다. hc가 앱을 알려 주지 않으면 장부에서 그 터미널의 마지막 줄에 적힌 도구로 가린다.
+
+/clear는 hc send로 보내면 <hc from>에 싸여 명령으로 듣지 않으므로 hc keys로 한 글자씩 친다.
+Claude 세션에 esc를 두 번 보내지 않는다(되감기 창이 열린다). 입력창 정리는 이 명령에 맡긴다.
+Orchestrator 정리가 끝나면 [CLEAR 요청] 표시(<handoff>/.orchestrator.clear-request)를 지운다.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+
+RESTING = ("done", "idle")  # hc 상태: idle(시작 뒤 턴 없음), working, done, blocked, error
+
+
+def hc(*args, timeout=None):
+    """hc 명령의 (끝 코드, 표준 출력). hc가 없으면 끝 코드 127, timeout 초 안에 끝나지 않으면 죽이고 124."""
+    try:
+        proc = subprocess.Popen(["hc", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return 127, ""
+    try:
+        out = proc.communicate(timeout=timeout)[0]
+    except subprocess.TimeoutExpired:
+        # subprocess.run의 timeout은 죽인 뒤에도 출력이 닫히기를 기다려, hc가 띄운 프로세스가 살아 있으면 그만큼 더 걸린다
+        proc.kill()
+        proc.wait()
+        return 124, ""
+    return proc.returncode, out.decode("utf-8", "replace")
+
+
+def hc_json(*args):
+    try:
+        data = json.loads(hc(*args)[1])
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def project_name():
+    name = os.environ.get("HERDR_PROJECT")
+    if name:
+        return name
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        done = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    return os.path.basename(os.path.dirname(os.fsdecode(done.stdout).rstrip("\n"))) if done.returncode == 0 else None
+
+
+def latest_terminal(project, role):
+    """그 역할의 살아 있는 세션 중 가장 최근에 띄운 것의 (주소, 뜬 시각 초). hc ls는 시각을 주지 않아 hc get으로 본다."""
+    best, born = None, -1
+    for term in hc_json("ls", "--json", "--label", f"project={project}", "--label", f"role={role}").get("terminals") or []:
+        address = term.get("address")
+        if not address:
+            continue
+        created = hc_json("get", address, "--json").get("created_ms") or 0
+        if created > born:
+            best, born = address, created
+    return best, born // 1000
+
+
+def status_of(terminal):
+    """(앱, 상태). hc get은 status를 {"app": "claude-code"|"codex"…, "state": …} 객체로 준다. 문자열이면 상태만 안다."""
+    status = hc_json("get", terminal, "--json").get("status")
+    return (status.get("app") or "", status.get("state") or "") if isinstance(status, dict) else ("", status or "")
+
+
+def ledger_rows(handoff, role, terminal):
+    """세션 장부(session-start.sh가 SessionStart hook에서 한 줄씩 남긴다)에서 그 역할·그 터미널의 (시각, 도구, source).
+    터미널 칸이 없는 줄(그 칸을 쓰기 전 판의 hook이 남김)은 같은 역할의 어느 터미널 것인지 알 수 없어 넣지 않는다."""
+    rows = []
+    try:
+        with open(os.path.join(handoff, "sessions.tsv"), encoding="utf-8", errors="replace") as ledger:
+            for line in ledger:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) > 8 and cols[2] == role and cols[8] == terminal and cols[0].isdigit():
+                    rows.append((int(cols[0]), cols[3], cols[6]))
+    except OSError:
+        pass
+    return rows
+
+
+def clear_count(handoff, role, terminal):
+    return sum(1 for _, _, source in ledger_rows(handoff, role, terminal) if source == "clear")
+
+
+def refused(terminal, timeout):
+    """화면 끝에 /clear 거부 문구가 있는가. timeout 초 안에 화면을 읽지 못하거나 읽기가 실패하면 None(거부 문구가 없다는 근거가 아니다)."""
+    code, screen = hc("read", terminal, timeout=timeout)
+    return None if code != 0 else "is disabled" in "\n".join(screen.splitlines()[-30:])
+
+
+def clear(role, message, idle_only, idle_wait, confirm_wait):
+    def fail(code, why):
+        print(why, file=sys.stderr)
+        return code
+
+    project = project_name()
+    if not project:
+        return fail(2, "프로젝트를 정하지 못했다")
+    handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    terminal, born = latest_terminal(project, role)
+    if not terminal:
+        return fail(1, f"{project}의 {role} 세션을 찾지 못했다")
+    who = f"{role}({terminal})"
+
+    # hc wait는 제한 시간(기본 180초)이 지나거나 메시지가 와도 돌아온다. 일하는 중에 친 /clear는 적용되지 않는다
+    if not idle_only:
+        deadline = time.time() + idle_wait
+        while status_of(terminal)[1] not in RESTING and time.time() < deadline:
+            hc("wait", terminal, "--timeout", str(max(1, int(deadline - time.time()))))
+            time.sleep(1)
+    app, state = status_of(terminal)
+    if state not in RESTING:
+        return fail(3, f"{who}이 쉬고 있지 않아(상태 {state or '모름'}) 정리하지 않았다")
+
+    # Claude Code는 /clear가 적용될 때 SessionStart hook을 불러 장부에 source=clear 줄이 남는다. Codex는 /clear 뒤 첫 메시지를
+    # 받을 때에야 hook을 불러(2026-11~12 장부와 rollout 시각으로 확인) 메시지를 보내기 전에는 그 줄이 없다. 근거를 얻을 수 없는
+    # 세션은 화면의 거부 문구만 본다. Claude Code인지는 hc가 아는 앱으로 가린다: 장부의 줄로 가리면 터미널 칸을 쓰기 전 판의
+    # hook으로 뜬 Claude Code 세션이 기록 없는 세션으로 읽혀, 적용되지 않은 /clear를 정리로 본다(hook은 불릴 때마다 디스크에서
+    # 읽히므로 그런 세션의 /clear도 지금 판의 hook이 터미널 칸을 채운 줄을 남긴다)
+    if app:
+        confirmable = app == "claude-code"
+    else:
+        tools = [tool for at, tool, _ in ledger_rows(handoff, role, terminal) if at >= born]
+        confirmable = bool(tools) and tools[-1] == "claude"
+    before = clear_count(handoff, role, terminal)
+    deadline = time.monotonic() + confirm_wait
+
+    def left():
+        return max(0.0, deadline - time.monotonic())
+
+    if hc("keys", terminal, "/", "c", "l", "e", "a", "r", "enter")[0] != 0:
+        return fail(1, f"{terminal} 에 /clear를 치지 못했다")
+    time.sleep(min(2, left() / 2))  # 가라앉기를 기다리느라 기록을 볼 시간까지 쓰지 않는다
+    if left() >= 2:  # 기다린 뒤에도 기록·화면을 볼 시간을 1초 남긴다
+        hc("wait", terminal, "--timeout", str(int(left()) - 1), timeout=left())
+    while True:
+        cleared = clear_count(handoff, role, terminal) > before
+        if not left():
+            return fail(3, f"{who}에 /clear를 쳤지만 {confirm_wait}초 안에 정리됐는지 확인하지 못했다(세션 장부에 그 안에 생긴 정리 기록이 없다). 메시지를 보내지 않았다. 세션이 쉬는지 보고 다시 실행한다")
+        if cleared:
+            break
+        denied = refused(terminal, left())
+        if denied:
+            return fail(3, f"{who}이 /clear를 거부했다(작업 중). 끝나기를 기다렸다가 다시 한다")
+        if denied is False and not confirmable:
+            print(f"{who}은 정리된 기록을 남기지 않는 세션(Codex, 또는 hc가 앱을 알려 주지 않고 세션 장부에도 이 터미널의 기록 없음)이라 정리됐는지 확인하지 못했다. 화면에 거부 문구가 없어 정리한 것으로 본다", file=sys.stderr)
+            break
+        time.sleep(min(1, left()))
+
+    if hc("send", terminal, message)[0] != 0:
+        return fail(1, f"{terminal} 에 '{message}'를 보내지 못했다")
+    marks = [f".{role}.ctx", f".{role}.compacts"] + ([".orchestrator.clear-request"] if role == "orchestrator" else [])
+    for name in marks:
+        try:
+            os.remove(os.path.join(handoff, name))
+        except OSError:
+            pass
+    print(f"정리함: {who}, 보냄: {message[:60]}")
+    return 0
+
+
+def main(argv):
+    message, idle_only, args = "재개", False, argv[1:]
+    while args and args[0].startswith("--"):
+        if args[0] == "--send" and len(args) >= 2:
+            message, args = args[1], args[2:]
+        elif args[0] == "--if-idle":
+            idle_only, args = True, args[1:]
+        else:
+            return 2
+    if len(args) != 1 or not args[0]:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        waits = [int(os.environ.get(name, default)) for name, default in (("HERDR_CLEAR_IDLE_WAIT", "600"), ("HERDR_CLEAR_CONFIRM_WAIT", "30"))]
+    except ValueError:
+        print("HERDR_CLEAR_IDLE_WAIT·HERDR_CLEAR_CONFIRM_WAIT는 초(정수)로 준다", file=sys.stderr)
+        return 2
+    return clear(args[0], message, idle_only, *waits)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,42 @@
+#!/usr/bin/env perl
+# 명령을 시간 제한 안에서 돌린다. 제한을 넘으면 그 명령의 프로세스 묶음 전체에 TERM, 5초 뒤에도 남으면 KILL을 보내고 끝 코드 124로 끝난다.
+#   herdr-timeout <초>[s|m|h|d] <명령> [인자...]   0이면 제한 없이 돈다
+# 제한 안에 끝나면 명령의 끝 코드(신호로 죽었으면 128+신호)를 낸다. 이 프로세스가 TERM·INT·HUP을 받으면 묶음에 넘긴다.
+# macOS 기본 환경에는 timeout(coreutils) 명령이 없다. 있는 기계와 없는 기계가 같은 동작을 하도록 늘 이것을 쓴다.
+use strict;
+use warnings;
+use POSIX ();
+
+# 제한 값은 coreutils timeout과 같이 읽는다: 단위(s·m·h·d)를 붙일 수 있고 0은 제한 없음이다
+my %unit = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
+if (@ARGV < 2 || $ARGV[0] !~ /^([0-9]+)([smhd]?)$/) { print STDERR "사용법: herdr-timeout <초>[s|m|h|d] <명령> [인자...]\n"; exit 2; }
+my $limit = $1 * $unit{$2};
+shift @ARGV;
+
+my $pid = fork() // die "fork: $!";
+if (!$pid) {
+    setpgrp(0, 0);
+    exec { $ARGV[0] } @ARGV or do { print STDERR "실행하지 못했다: $ARGV[0]: $!\n"; POSIX::_exit(127); };
+}
+setpgrp($pid, $pid); # 자식이 exec 전에 묶음을 만들기 전에 신호를 보내도 묶음에 닿게 부모도 한 번 정한다
+
+sub reap_group { # 묶음에 TERM을 보내고, 5초 안에 다 끝나지 않으면 KILL
+    kill 'TERM', -$pid;
+    for (1 .. 50) { waitpid($pid, POSIX::WNOHANG()); last unless kill 0, -$pid; select(undef, undef, undef, 0.1); }
+    kill 'KILL', -$pid if kill 0, -$pid;
+}
+for my $sig (qw(TERM INT HUP)) { $SIG{$sig} = sub { kill $sig, -$pid; }; }
+
+my $deadline = time + $limit;
+my $status;
+while (1) {
+    my $r = waitpid($pid, POSIX::WNOHANG());
+    if ($r == $pid) { $status = $?; last; }
+    if ($r == -1) { $status = 0; last; }
+    if ($limit && time >= $deadline) {
+        reap_group();
+        exit 124;
+    }
+    select(undef, undef, undef, 0.1);
+}
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);

@@ -1,10 +1,12 @@
 """check_md_links.py 테스트. 실행: python3 -m unittest discover -s <이 폴더> -p 'test_*.py'"""
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_md_links import check_paths, github_slugs
+from check_md_links import check_paths, github_slugs, main
 
 
 def write(root: Path, rel: str, text: str) -> Path:
@@ -149,6 +151,15 @@ class CheckPathsTest(unittest.TestCase):
         write(self.root, "doc/a.md", "# A\n\n[없음](nope.md)\n")
         write(self.root, "doc/orphan.md", "# 고아\n")
         self.assertEqual(len(check_paths([self.root / "doc/a.md"])), 1)
+
+
+class HelpTest(unittest.TestCase):
+    def test_help_flags_print_usage_instead_of_reading_a_path(self):
+        for flag in ("-h", "--help"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main([flag]), 0)
+            self.assertIn("check_md_links.py", out.getvalue())
 
 
 if __name__ == "__main__":

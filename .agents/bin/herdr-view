@@ -1,63 +1,795 @@
-#!/usr/bin/env bash
-# 보기 패널: Commander 패널이 있는 herdr 탭을 나눠 hc 세션에 붙인다.
+#!/usr/bin/env python3
+# 보기 패널: Commander 패널이 있는 herdr 탭을 나눠 hc 세션에 붙이고 바둑판으로 놓는다.
 # 보기 전용(--observe)은 크기를 바꾸지 않아 hc 기본 크기(200x120)로 그린 화면이 작은 패널에서 겹쳐 깨진다.
 # 그래서 일반 접속으로 붙어 세션 크기를 패널에 맞춘다. 패널은 포커스 없이 만들어 입력이 새지 않는다.
-# 첫 패널은 기준 패널 오른쪽에, 다음부터는 보기 패널 중 가장 높은 것을 아래로 나눈다.
-# 세션이 끝나면 hc attach가 끝나고 패널의 셸도 exit로 닫힌다.
+# 배치: 첫 패널은 기준 패널 오른쪽. N개를 행 R=ceil(sqrt(N)), 열 ceil(N/R)로 위 행부터 채운다. 마지막 행은 덜 찰 수 있다.
+# 나누기만으로 바둑판이 안 되면 보기 패널 하나(포커스된 것이 있으면 그것)를 남기고 나머지를 닫았다가 다시 나눠 연다(herdr pane close는 쓰지 않는다).
+# 닫을 때는 이 실행기가 연 보기 패널의 hc attach 프로세스(argv[0]이 표지 herdr-view:<role>/hc)에
+# 종료 신호(SIGTERM)를 보낸다. 그 프로세스는 셸을 대신해 돌므로 끝나면 패널이 스스로 닫힌다. 신호 직전에 그 PID가 여전히
+# 표지 붙은 hc attach인지 ps로 다시 보고, 아니면 보내지 않는다(재확인과 신호 사이 수 밀리초에 PID가 재사용되는 틈은 남는다. 추론).
+# 기준 탭에 이름이 hc:<role>인데 표지 붙은 hc attach가 아닌 패널(사용자가 직접 붙인 패널, 표지 없는 옛 보기 패널, 이름만 남은 셸,
+# PATH의 hc가 껍데기라 표지가 사라진 경우)은 보기 칸으로 세되 닫지도 나누지도 않는다. 그런 패널이 하나라도 있는데 닫기나
+# 그 패널 나누기가 필요하면 재배치하지 않는다(어느 패널도 닫거나 열지 않고 알린다). 그런 패널만 있어도 기준을 나누지 않는다.
+# 보기 패널은 hc attach 화면일 뿐이라 닫아도 세션은 계속 돈다. 중간에 끊기면 빠진 패널만 생기고 --all이 다시 연다.
+# 나누기와 붙이기 사이에 끊겨 빈 셸이 남지 않게, 새 패널의 zsh·bash는 시작 파일에서 바로 hc attach로 바뀐다
+# (ZDOTDIR과 HOME을 전용 폴더로 주고, 시작 파일이 HOME을 되돌린다). 다른 셸에는 hc attach를 입력하므로 그 사이에 끊기면 빈 셸이 남는다.
+# 닫는 것은 기준 탭 안, 라벨 hc:<role>, 표지 herdr-view:<role>/hc 붙은 hc attach <주소> 실행 중을 닫기 직전에 확인한 패널뿐이다.
+# 기준 패널, 그 밖의 패널, 다른 탭은 닫지도 옮기지도 크기를 바꾸지도 않는다. 그 자리를 지키며 바둑판이 안 되면 열기만 한다.
+# 예외: 재배치 중 마지막 배치 조회와 닫기 사이에 사용자가 같은 탭에서 손으로 나눈 패널은 위치·크기가 바뀔 수 있다(닫히지는 않는다).
+# 세션이 끝나면 hc attach가 끝나고 패널의 셸도 exit로 닫힌다. 남은 패널은 다음 호출 때 다시 놓는다.
 #   herdr-view <기준 패널 ID> <hc 주소> <role>   그 세션의 보기 패널을 연다(herdr-session이 띄울 때 부른다)
-#   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 연다.
+#   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 열고 다시 놓는다.
 #                                               기준 패널은 HERDR_VIEW_ANCHOR, 없으면 지금 패널(HERDR_PANE_ID)
-set -euo pipefail
-USAGE="사용: herdr-view <기준 패널 ID> <hc 주소> <role> | herdr-view --all"
-if [[ "${1:-}" == --all && $# -eq 1 ]]; then
-  BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  anchor="${HERDR_VIEW_ANCHOR:-${HERDR_PANE_ID:-}}"
-  [[ -n "$anchor" ]] || { echo "보기 패널: 기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다" >&2; exit 2; }
-  project="${HERDR_PROJECT:-}"
-  if [[ -z "$project" ]]; then
-    common="$(git -C "$BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || { echo "프로젝트를 정하지 못했다" >&2; exit 2; }
-    project="$(basename "$(dirname "$common")")"
-  fi
-  list="$(hc ls --json --label "project=$project")" || { echo "보기 패널: hc ls 실패" >&2; exit 1; }
-  rc=0 n=0
-  for a in $(jq -r '.terminals[]?.address' <<<"$list"); do
-    role="$(hc get "$a" --json | jq -r '.labels.role // empty')" || { rc=1; continue; }
-    [[ -n "$role" && "$role" != commander ]] || continue
-    "$BIN/herdr-view" "$anchor" "$a" "$role" || rc=1
-    n=$((n + 1))
-  done
-  echo "보기 패널: ${project} 세션 ${n}개 확인(기준 $anchor)" >&2
-  exit $rc
-fi
-[[ $# -eq 3 ]] || { echo "$USAGE" >&2; exit 2; }
-ANCHOR="$1" ADDR="$2" ROLE="$3"
-PREFIX="hc:"
-command -v herdr >/dev/null || { echo "보기 패널: herdr가 없어 건너뛴다" >&2; exit 1; }
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
 
-panes="$(herdr pane list)" || { echo "보기 패널: herdr에 연결하지 못했다" >&2; exit 1; }
-tab="$(jq -r --arg a "$ANCHOR" '.result.panes[] | select(.pane_id == $a) | .tab_id' <<<"$panes")"
-[[ -n "$tab" ]] || { echo "보기 패널: 기준 패널 $ANCHOR 가 없다(닫혔을 수 있다). 건너뛴다" >&2; exit 1; }
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_lib as h  # noqa: E402
 
-# 같은 세션의 보기 패널이 이미 있으면 새로 만들지 않는다(세션 재사용).
-label="$PREFIX$ROLE"
-if jq -e --arg t "$tab" --arg l "$label" '.result.panes[] | select(.tab_id == $t and .label == $l)' <<<"$panes" >/dev/null; then
-  echo "보기 패널: 이미 있다($label)" >&2
-  exit 0
-fi
+h.raw_stdio()
 
-views="$(jq -r --arg t "$tab" --arg p "$PREFIX" '.result.panes[] | select(.tab_id == $t and ((.label // "") | startswith($p))) | .pane_id' <<<"$panes")"
-if [[ -z "$views" ]]; then
-  target="$ANCHOR" direction=right
-else
-  layout="$(herdr pane layout --pane "$ANCHOR")"
-  target="$(jq -r --arg v "$views" '($v | split("\n")) as $ids
-    | [.result.layout.panes[] | select(.pane_id as $i | $ids | index($i))]
-    | max_by(.rect.height) | .pane_id' <<<"$layout")"
-  direction=down
-fi
+USAGE = "사용: herdr-view <기준 패널 ID> <hc 주소> <role> | herdr-view --all"
+SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
+BIN = os.path.realpath(os.path.dirname(SELF))
+PREFIX = "hc:"
 
-new="$(herdr pane split "$target" --direction "$direction" --no-focus | jq -r '.result.pane.pane_id // empty')"
-[[ -n "$new" ]] || { echo "보기 패널: 패널을 나누지 못했다" >&2; exit 1; }
-herdr pane rename "$new" "$label" >/dev/null
-herdr pane run "$new" "hc attach $ADDR; exit" >/dev/null
-echo "보기 패널: $new ($label → $ADDR)" >&2
+
+def say(msg):
+    sys.stderr.write("보기 패널: %s\n" % msg)
+
+
+def grid(view_ids, extra, keep, fixed, layout):
+    """보기 패널 ID, 새로 열 수, 비지 않으면 닫지 않음, 고정 패널 ID, pane layout → 할 일(줄마다 하나).
+    고정 패널(표지 없는 hc: 패널)은 보기 칸으로 세되 닫지도 나누지도 않는다.
+      close <패널>                     hc attach 프로세스를 끝내 닫고 다시 연다(새로 열 목록의 앞에 이 순서로 들어간다)
+      split <패널|+k> <방향> <비율>    나눠 연다(+k는 이번에 k번째로 연 패널, 비율은 나눈 첫 칸의 몫)
+      mixed                            바둑판으로 놓을 방법이 없다"""
+    printed = []
+    emit = printed.append
+    fixed = set(fixed)
+    ids = set(view_ids) | fixed
+    layout = layout["result"]["layout"]
+
+
+    def box(o):
+        return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
+
+
+    panes = {p["pane_id"]: box(p) for p in layout["panes"]}
+    views = sorted((p for p in panes if p in ids), key=lambda p: (panes[p][1], panes[p][0]))
+
+
+    def counts(n):
+        cols = math.ceil(n / math.ceil(math.sqrt(n)))
+        return [min(cols, n - i) for i in range(0, n, cols)]
+
+
+    def rows_of(boxes):
+        rows = {}
+        for b in sorted(boxes, key=lambda b: (b[1], b[0])):
+            rows.setdefault(b[1], []).append(b)
+        return list(rows.values())
+
+
+    def near(v):
+        return max(v) - min(v) <= 2
+
+
+    def is_grid(boxes, tight):
+        """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
+        rows = rows_of(boxes)
+        if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
+            return False
+        if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
+            return False
+        return not tight or (
+            all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
+            and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
+            and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
+        )
+
+
+    def inside(a, b):
+        return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
+
+
+    def regions():
+        """보기 패널만 담은 가장 큰 나누기들. 그 안에 하나라도 남기면 안을 바꿔도 바깥 패널은 그대로다."""
+        found = {}
+        for b in [box(x) for x in layout.get("splits", [])] + [panes[v] for v in views]:
+            held = [p for p in panes if inside(panes[p], b)]
+            if held and all(p in ids for p in held):
+                found[b] = [v for v in views if v in held]
+        return [(b, v) for b, v in found.items() if not any(b != o and inside(b, o) for o in found)]
+
+
+    def cut(start, size, n):
+        out = []
+        for i in range(n, 0, -1):
+            k = int(size / i + 0.5)
+            out.append((start, k))
+            start, size = start + k, size - k
+        return out
+
+
+    def cells(b, shape):
+        return [(x, y, w, h) for (y, h), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
+
+
+    def compositions(n):
+        if n == 0:
+            yield []
+        for i in range(1, n + 1):
+            for rest in compositions(n - i):
+                yield [i] + rest
+
+
+    def shapes(regs, n):
+        """구역마다 행별 칸 수를 고르는 모든 방법(구역마다 한 칸 이상)"""
+        if len(regs) == 1:
+            yield from ([c] for c in ([counts(n)] if len(all_regs) == 1 else compositions(n)))
+            return
+        for k in range(1, n - len(regs) + 2):
+            for c in compositions(k):
+                for rest in shapes(regs[1:], n - k):
+                    yield [c] + rest
+
+
+    def search(tight):
+        total = len(views) + extra
+        if len(all_regs) > total or (len(all_regs) > 1 and total > 12):
+            return None
+        for s in shapes(all_regs, total):
+            if is_grid([c for (b, _), shape in zip(all_regs, s) for c in cells(b, shape)], tight):
+                return s
+        return None
+
+
+    def rebuild(chosen):
+        """구역마다 패널 하나를 남기고 다시 나누는 순서. 포커스된 패널을 닫으면 포커스가 넘어가 입력이 새므로 그 패널은 남긴다."""
+        pivots = [layout.get("focused_pane_id") if layout.get("focused_pane_id") in held else held[0] for _, held in all_regs]
+        closing = [v for v in views if v not in pivots]
+        out, k = [f"close {v}" for v in closing], 0
+        for pivot, shape in zip(pivots, chosen):
+            # 행의 머리를 먼저 놓아야 행 전체 폭으로 나뉜다. 새 패널 번호는 여는 순서다.
+            heads = [pivot]
+            for r in range(1, len(shape)):
+                out.append(f"split {heads[-1]} down {1 / (len(shape) - r + 1)}")
+                heads.append(f"+{k}")
+                k += 1
+            for head, n in zip(heads, shape):
+                last = head
+                for c in range(1, n):
+                    out.append(f"split {last} right {1 / (n - c + 1)}")
+                    last = f"+{k}"
+                    k += 1
+        return closing, out
+
+
+    def grow():
+        """지금 배치에 새 패널을 차례로 나눠 붙인다. (결과 배치, 순서)"""
+        at, out = {v: panes[v] for v in views}, []
+        for k in range(extra):
+            # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
+            rows, want = rows_of(at.values()), counts(len(at) + 1)
+            short = next((r for r, n in zip(rows, want) if len(r) < n), None)
+            x, y, w, h = cell = short[-1] if short else rows[-1][-1]
+            target = next(v for v in at if at[v] == cell)
+            if target in fixed:
+                return around()
+            out.append(f"split {target} {'right' if short else 'down'} 0.5")
+            if short:
+                (x, a), (x2, b) = cut(x, w, 2)
+                at[target], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
+            else:
+                (y, a), (y2, b) = cut(y, h, 2)
+                at[target], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+        return list(at.values()), out
+
+
+    def split_at(at, v, d, k):
+        x, y, w, h = at[v]
+        at = dict(at)
+        if d == "right":
+            (x, a), (x2, b) = cut(x, w, 2)
+            at[v], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
+        else:
+            (y, a), (y2, b) = cut(y, h, 2)
+            at[v], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+        return at
+
+
+    def around():
+        """앞에서 고른 칸이 고정 패널이면, 고정 패널이 아닌 칸을 반으로 나누는 모든 순서에서 빈틈없는 바둑판이 되는 것을 찾는다(새 패널 3개까지)"""
+        if extra > 3 or len(views) > 12:
+            return None, None
+
+        def dfs(at, k, out):
+            if k == extra:
+                # 칸이 빈틈없이 붙은 바둑판만 받는다(다른 패널이 사이에 끼면 받지 않는다)
+                return (list(at.values()), out) if is_grid(list(at.values()), True) else None
+            for v in list(at):
+                if v in fixed:
+                    continue
+                for d in ("right", "down"):
+                    found = dfs(split_at(at, v, d, k), k + 1, out + [f"split {v} {d} 0.5"])
+                    if found:
+                        return found
+            return None
+
+        return dfs({v: panes[v] for v in views}, 0, []) or (None, None)
+
+
+    if views:
+        grown, plan = grow()
+        all_regs = regions()
+        for tight in (True, False):
+            if grown is not None and is_grid(grown, tight):
+                break
+            chosen = search(tight)
+            if chosen is not None:
+                closing, steps = rebuild(chosen)
+                touches = any(st.split()[1] in fixed for st in steps)
+                if not ((closing and keep) or touches):
+                    plan = steps
+                    break
+                emit("mixed")
+                break
+        else:
+            emit("mixed")
+        emit("\n".join(plan or []))
+    return "\n".join(printed).rstrip("\n")
+
+
+def cmd(args, quiet=False, stdin=None):
+    """$(명령): (끝 코드, 표준 출력). quiet면 오류 출력을 버린다(2>/dev/null)"""
+    h.flush()
+    try:
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if quiet else None, stdin=stdin)
+    except OSError as e:
+        if not quiet:
+            sys.stderr.write("%s: %s: %s\n" % (SELF, args[0], "command not found" if isinstance(e, FileNotFoundError) else e.strerror))
+        return 127, ""
+    return p.returncode, p.stdout.decode("utf-8", "surrogateescape")
+
+
+def quiet_rc(args):
+    """명령 >/dev/null (오류 출력은 그대로)의 끝 코드"""
+    h.flush()
+    try:
+        return subprocess.run(args, stdout=subprocess.DEVNULL).returncode
+    except OSError as e:
+        sys.stderr.write("%s: %s: %s\n" % (SELF, args[0], "command not found" if isinstance(e, FileNotFoundError) else e.strerror))
+        return 127
+
+
+def parse(text):
+    """jq 입력 하나. 읽지 못하면 None"""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def pane_rows(panes_text):
+    """.result.panes[] (jq가 오류로 멈추면 그 앞까지)"""
+    d = parse(panes_text)
+    try:
+        rows = d["result"]["panes"] if isinstance(d, dict) and isinstance(d.get("result"), dict) else None
+    except (KeyError, TypeError):
+        rows = None
+    if rows is None:
+        return []
+    return list(rows.values()) if isinstance(rows, dict) else rows if isinstance(rows, list) else []
+
+
+def field(row, key):
+    if row is None:
+        return None
+    if not isinstance(row, dict):
+        raise ValueError("Cannot index")
+    return row.get(key)
+
+
+def select_ids(panes_text, keep):
+    """keep(패널)이 참인 패널 ID들(jq -r … | .pane_id 를 낱말로 나눈 것)"""
+    out = []
+    try:
+        for row in pane_rows(panes_text):
+            if keep(row):
+                out += h.jq_text(field(row, "pane_id")).split() if field(row, "pane_id") is not None else ["null"]
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
+def labelled(panes_text):
+    """기준 탭의 hc: 라벨 패널 ID. 기준 패널은 라벨과 상관없이 뺀다"""
+    def keep(r):
+        label = h.jq_alt(field(r, "label"), "")
+        if not isinstance(label, str):
+            raise ValueError
+        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and label.startswith(PREFIX)
+    return select_ids(panes_text, keep)
+
+
+def foreground(pane):
+    """herdr pane process-info --pane <패널> 의 .result.process_info.foreground_processes. 물어보지 못하면 (False, None)"""
+    rc, out = cmd(["herdr", "pane", "process-info", "--pane", pane], quiet=True)
+    if rc != 0:
+        return False, None
+    d = parse(out)
+    try:
+        return True, d["result"]["process_info"]["foreground_processes"] if d is not None else None
+    except (KeyError, TypeError):
+        return True, None
+    except IndexError:
+        return True, None
+
+
+def marked(pane, role):
+    """그 패널에서 이 실행기가 연 hc attach(argv[0] 표지 herdr-view:<role>/hc)가 도는가: 0, 다른 것이 돌면 1, 물어보지 못하면 2"""
+    ok, run = foreground(pane)
+    if not ok:
+        return 2
+    try:
+        if isinstance(run, list) and len(run) == 1:
+            argv = field(run[0], "argv")
+            if isinstance(argv, list) and len(argv) == 3 and argv[0] == "herdr-view:%s/hc" % role and argv[1] == "attach":
+                if not isinstance(argv[2], str):
+                    return 1
+                if re.match(r"^[^-]", argv[2]):
+                    return 0
+    except (ValueError, TypeError):
+        pass
+    return 1
+
+
+def watching(pane):
+    """그 패널에서 hc attach가 도는가(옵션은 따지지 않는다): 0, 아니면 1, 물어보지 못하면 2"""
+    ok, run = foreground(pane)
+    if not ok:
+        return 2
+    try:
+        for p in run if isinstance(run, list) else run.values():
+            argv = field(p, "argv")
+            n = len(argv) if isinstance(argv, (list, str, dict)) else 0 if argv is None else None
+            if n is None or n < 3:
+                continue
+            if not isinstance(argv[0], str):
+                return 1
+            if argv[0].split("/")[-1] == "hc" and argv[1] == "attach":
+                return 0
+    except (ValueError, TypeError, AttributeError, KeyError):
+        pass
+    return 1
+
+
+def in_list(x, words):
+    return (" %s " % x) in (" %s " % words)
+
+
+def adopt():
+    """나눈 직후 끊겨 이름이 없는 보기 패널에 이름을 붙인다. 새 패널의 hc attach는 argv[0]이 herdr-view:<role>/hc 라 다른 패널과 구별된다"""
+    rc, panes = cmd(["herdr", "pane", "list"])
+    if rc != 0:
+        return False
+
+    def keep(r):
+        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and h.jq_alt(field(r, "label"), "") == ""
+    for p in select_ids(panes, keep):
+        ok, run = foreground(p)
+        if not ok:
+            continue
+        try:
+            run = h.jq_alt(run, [])
+            name = ""
+            if len(run) == 1 and get_argv(run[0], 1) == "attach":
+                name = get_argv(run[0], 0)
+            if not isinstance(name, str):
+                continue
+            m = re.match(r"^herdr-view:(?P<r>[^/]+)/hc$", name)
+            role = m.group("r") if m else ""
+        except (ValueError, TypeError):
+            continue
+        if role and quiet_rc(["herdr", "pane", "rename", p, PREFIX + role]) != 0:
+            return False
+    return True
+
+
+def get_argv(proc, i):
+    argv = field(proc, "argv")
+    if argv is None:
+        return None
+    if not isinstance(argv, list):
+        raise ValueError
+    return argv[i] if i < len(argv) else None
+
+
+NEW = ""
+OPENED = ""
+
+
+def open_at(target, direction, ratio, addr, role):
+    """나눠 열고 새 패널 ID를 NEW에 둔다. 0, 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2"""
+    global NEW, OPENED
+    hc = shutil.which("hc") or "hc"
+    args = ["herdr", "pane", "split", target, "--direction", direction] + (["--ratio", ratio] if ratio else []) + [
+        "--no-focus", "--env", "ZDOTDIR=" + ZDIR, "--env", "HOME=" + ZDIR, "--env", "HERDR_VIEW_HOME=" + HOME,
+        "--env", "HERDR_VIEW_HC=" + hc, "--env", "HERDR_VIEW_ADDR=" + addr, "--env", "HERDR_VIEW_ROLE=" + role]
+    rc, out = cmd(args)
+    d = parse(out)
+    try:
+        NEW = h.jq_text(h.jq_alt(d["result"]["pane"]["pane_id"])) if d is not None and rc == 0 else ""
+    except (KeyError, TypeError):
+        NEW = ""
+    if not NEW:
+        say("패널을 나누지 못했다(%s%s)" % (PREFIX, role))
+        return 1
+    if quiet_rc(["herdr", "pane", "rename", NEW, PREFIX + role]) != 0:
+        say("%s 의 이름을 붙이지 못했다(%s%s)" % (NEW, PREFIX, role))
+        return 2
+    OPENED += " " + NEW
+    for _ in range(30):
+        w = watching(NEW)
+        if w == 0:
+            say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
+            return 0
+        if w != 1:
+            break
+        time.sleep(0.1)
+    # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다. HOME은 작은따옴표로 감싸고 안의 작은따옴표는 '\''로 바꾼다(sh에서도 읽힘)
+    ok, run = foreground(NEW)
+    shell = False
+    try:
+        shell = ok and isinstance(run, list) and len(run) == 1 and isinstance(get_argv(run[0], 0), str) and \
+            re.search(r"(^|[-/])(bash|sh|dash|ksh|fish)$", get_argv(run[0], 0)) is not None
+    except (ValueError, TypeError):
+        shell = False
+    if shell and quiet_rc(["herdr", "pane", "run", NEW, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
+        say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
+        return 0
+    say("%s 에 붙었는지 확인하지 못했다(%s%s → %s)" % (NEW, PREFIX, role, addr))
+    return 2
+
+
+def tab_panes(layout_text):
+    """pane layout → 탭의 패널 ID를 정렬해 한 줄로"""
+    d = parse(layout_text)
+    try:
+        return " ".join(sorted(p["pane_id"] for p in d["result"]["layout"]["panes"]))
+    except (KeyError, TypeError):
+        return ""
+
+
+def ask(*args):
+    p = subprocess.run(["herdr", "pane"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    return json.loads(p.stdout.decode("utf-8", "surrogateescape"))["result"]
+
+
+def close_check(pane):
+    """닫아도 되는지 확인한다: (다시 열 "주소 role", PID, argv 글). 아니면 None"""
+    info = next(p for p in ask("list")["panes"] if p["pane_id"] == pane)
+    layout = ask("layout", "--pane", ANCHOR)["layout"]
+    run = ask("process-info", "--pane", pane)["process_info"]["foreground_processes"]
+    label, argv = info.get("label") or "", run[0]["argv"] if len(run) == 1 else []
+    if (info["tab_id"] == TAB and pane != ANCHOR and label.startswith("hc:") and layout["focused_pane_id"] != pane
+            and sorted(p["pane_id"] for p in layout["panes"]) == EXPECT.split()
+            and len(argv) == 3 and argv[0] == "herdr-view:%s/hc" % label[3:] and argv[1] == "attach" and not argv[2].startswith("-")):
+        return "%s %s" % (argv[2], label[3:]), int(run[0]["pid"]), " ".join(argv)
+    return None
+
+
+def close_pane(pane):
+    """확인한 직후 그 패널의 표지 붙은 hc attach 프로세스에 종료 신호를 보내 닫는다. (끝 코드, "주소 role").
+    확인하지 못했거나 그 프로세스가 이미 없으면 1(보내지 않는다), 보냈는데 패널이 닫히지 않으면 2.
+    조회는 순간의 값이라, 확인이 지체됐으면 그 결과를 버리고 다시 확인한다"""
+    for _ in range(5):
+        began = time.monotonic()
+        try:
+            got = close_check(pane)
+        except (subprocess.CalledProcessError, ValueError, KeyError, StopIteration, TypeError, AttributeError, IndexError, OSError):
+            return 1, ""
+        if got is None:
+            return 1, ""
+        found, pid, args = got
+        if time.monotonic() - began < 1:
+            # 신호 직전에 그 PID가 아직 표지 붙은 hc attach인지 다시 본다. 아니면(끝났거나 다른 프로세스) 보내지 않는다
+            if cmd(["ps", "-o", "args=", "-p", str(pid)], quiet=True)[1].strip() != args:
+                return 1, ""
+            if cmd(["kill", "-TERM", str(pid)], quiet=True)[0]:
+                return 1, ""  # 그사이 끝났다
+            for _ in range(100):
+                try:
+                    if all(p["pane_id"] != pane for p in ask("list")["panes"]):
+                        return 0, found
+                except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, OSError):
+                    return 1, ""
+                time.sleep(0.02)
+            return 2, ""
+    return 1, ""
+
+
+CLOSED = ""
+EXPECT = ""
+
+
+def close_view(pane):
+    """확인하고 닫는다. 다시 열 "주소 role"을 CLOSED에 둔다"""
+    global CLOSED, EXPECT
+    rc, CLOSED = close_pane(pane)
+    if rc != 0:
+        return rc
+    EXPECT = " ".join(x for x in EXPECT.split(" ") if x != pane)
+    return 0
+
+
+VIEWS = DOUBT = PLAN = ""
+
+
+def plan(extra, no_close):
+    """기준 탭의 배치에서 할 일을 정한다. VIEWS에 확인된 보기 패널, PLAN에 할 일을 둔다. 실패면 False"""
+    global VIEWS, DOUBT, PLAN, EXPECT
+    VIEWS = DOUBT = ""
+    rc, panes = cmd(["herdr", "pane", "list"])
+    if rc != 0:
+        return False
+    rows = pane_rows(panes)
+    for p in labelled(panes):
+        got = 0
+        if not in_list(p, OPENED):
+            label = next((h.jq_alt(r.get("label")) for r in rows if isinstance(r, dict) and r.get("pane_id") == p), None)
+            got = marked(p, label[3:] if isinstance(label, str) else "")
+        if got == 0:
+            VIEWS += " " + p
+        elif got == 1:
+            DOUBT += " " + p
+        else:
+            return False
+    rc, layout = cmd(["herdr", "pane", "layout", "--pane", ANCHOR])
+    if rc != 0:
+        return False
+    EXPECT = tab_panes(layout)
+    try:
+        PLAN = grid(VIEWS.split(), extra, bool(DOUBT or no_close), DOUBT.split(), json.loads(layout))
+    except Exception:  # 배치를 읽지 못함(셸 판은 python3 오류를 내고 실패했다)
+        return False
+    return True
+
+
+QUEUE = []
+
+
+def plan_lines():
+    return [x.split() for x in PLAN.split("\n")]
+
+
+def arrange():
+    """QUEUE("주소 role")에 있는 세션을 열면서 바둑판으로 놓는다. 0, 실패면 1"""
+    global QUEUE, OPENED
+    rc, fallback = 0, False
+    OPENED = ""
+    if not plan(len(QUEUE), ""):
+        say("배치를 읽지 못했다")
+        return 1
+    # 첫 보기만 기준 오른쪽에 연다. 표지 없는 hc: 패널이 있으면 그것도 보기 칸으로 세어 첫 보기로 보지 않는다
+    if not VIEWS and not DOUBT and QUEUE:
+        r = open_at(ANCHOR, "right", "", *QUEUE[0].split())
+        if r != 0:
+            if r != 2:
+                return 1
+            rc = 1
+        QUEUE = QUEUE[1:]
+        if not plan(len(QUEUE), ""):
+            say("배치를 읽지 못했다")
+            return 1
+    if "mixed" in PLAN.split("\n"):
+        if DOUBT:
+            # 표지 없는 hc: 패널이 있으면 닫기나 그 패널 나누기가 필요한 재배치를 하지 않는다. 그 자리의 패널이 바뀌지 않게 새 패널도 열지 않는다
+            say("이 실행기가 열지 않은 hc: 패널(%s — 직접 붙인 hc attach, 표지 없는 옛 보기 패널, 이름만 남은 셸)이 있어 어느 패널도 닫거나 열지 않고 "
+                "다시 놓지 않는다%s. 그 패널들을 닫고 herdr-view --all로 다시 열면 바둑판으로 놓인다"
+                % (DOUBT, "(열지 못한 세션 %d개)" % len(QUEUE) if QUEUE and QUEUE[0] else ""))
+            return rc
+        say("다른 패널의 자리를 지키면서는 바둑판이 되지 않아 다시 놓지 않는다")
+    todo = []
+    for line in plan_lines():
+        if (line[0] if line else "") != "close":
+            continue
+        r = close_view(line[1])
+        if r == 0:
+            todo.append(CLOSED)
+            continue
+        if r != 1:
+            rc = 1
+        say("%s 을 확인하지 못했거나 닫지 못해 다시 놓지 않는다" % line[1])
+        fallback = True
+        break
+    if todo:
+        QUEUE = todo + QUEUE
+    made, i = [], 0
+    if not fallback:
+        for line in plan_lines():
+            if (line[0] if line else "") != "split":
+                continue
+            item = line[1]
+            if item.startswith("+"):
+                item = made[int(item[1:])]
+            if i >= len(QUEUE):
+                sys.stderr.write("%s: QUEUE[%d]: unbound variable\n" % (SELF, i))
+                sys.exit(1)
+            r = open_at(item, line[2], line[3], *QUEUE[i].split())
+            if r != 0:
+                if r != 2:
+                    return 1
+                i += 1
+                rc = 1
+                break
+            made.append(NEW)
+            i += 1
+    # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
+    while i < len(QUEUE):
+        if not plan(1, "1"):
+            say("배치를 읽지 못했다")
+            return 1
+        line = next((x.split() for x in PLAN.split("\n") if x.startswith("split")), [])
+        if len(line) < 2 or not line[1]:
+            # 나눌 보기 칸이 없다: 보기도 표지 없는 hc: 패널도 없을 때만 기준 오른쪽에 연다
+            if VIEWS + DOUBT:
+                say("나눌 수 있는 보기 패널이 없어 남은 세션 %d개는 열지 않는다. herdr-view --all로 다시 연다" % (len(QUEUE) - i))
+                break
+            line = ["split", ANCHOR, "right", ""]
+        r = open_at(line[1], line[2], line[3] if len(line) > 3 else "", *QUEUE[i].split())
+        if r != 0:
+            if r != 2:
+                return 1
+            rc = 1
+        i += 1
+    return rc
+
+
+PANES = ""
+
+
+def want(addr, role):
+    """보기 패널이 없으면 QUEUE에 넣는다. 이름이 같고 hc attach가 도는 패널이 있거나 확인하지 못하면 새로 만들지 않는다.
+    이름만 같은 셸은 보기가 아니므로 그대로 두고 새로 연다. 0, 확인하지 못하면 1"""
+    for item in QUEUE:
+        if item.split(" ", 1)[-1] == role:
+            say("이미 있다(%s%s)" % (PREFIX, role))
+            return 0
+    for p in select_ids(PANES, lambda r: field(r, "tab_id") == TAB and field(r, "label") == PREFIX + role):
+        got = watching(p)
+        if got == 2:
+            say("%s 를 확인하지 못해 새로 열지 않는다(%s%s)" % (p, PREFIX, role))
+            return 1
+        if got == 0:
+            say("이미 있다(%s%s)" % (PREFIX, role))
+            return 0
+    QUEUE.append("%s %s" % (addr, role))
+    return 0
+
+
+TAB = ANCHOR = ZDIR = ""
+HOME = os.environ.get("HOME", "")
+
+
+def prepare(anchor):
+    """기준의 탭을 정하고, 같은 탭을 다루는 다른 herdr-view가 끝날 때까지 기다린다"""
+    global ANCHOR, TAB, ZDIR, QUEUE, PANES
+    ANCHOR = anchor
+    if shutil.which("herdr") is None:
+        say("herdr가 없어 건너뛴다")
+        sys.exit(1)
+    rc, panes = cmd(["herdr", "pane", "list"])
+    if rc != 0:
+        say("herdr에 연결하지 못했다")
+        sys.exit(1)
+    tabs = select_tab(panes)
+    TAB = tabs.split("\n")[0].strip(" \t") if tabs else ""
+    if not TAB:
+        say("기준 패널 %s 가 없다(닫혔을 수 있다). 건너뛴다" % ANCHOR)
+        sys.exit(1)
+    # 같은 탭을 다루는 호출끼리 같은 잠금을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
+    lock = os.path.join(HOME, ".cache", "herdr", "view", re.sub(r"[^A-Za-z0-9]", "-", TAB))
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    h.Children.install()
+    h.lock(lock)
+    import atexit
+    atexit.register(h.unlock, lock)  # install 뒤에 둔다: atexit는 거꾸로 돌아 신호로 다시 죽기 전에 푼다
+    ZDIR = os.path.dirname(lock) + "/zsh"
+    os.makedirs(ZDIR, exist_ok=True)
+    start = 'export HOME="$HERDR_VIEW_HOME"; unset ZDOTDIR\n'
+    for f, text in ((".zshenv", None), (".bash_profile", None), (".bashrc", None), (".profile", start)):
+        tmp = "%s/%s.%d" % (ZDIR, f, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as fh:
+            # sh 로그인 셸은 exec -a를 모를 수 있어 .profile은 HOME만 되돌린다.
+            fh.write(text or start + 'exec -a "herdr-view:$HERDR_VIEW_ROLE/hc" "$HERDR_VIEW_HC" attach "$HERDR_VIEW_ADDR"\n')
+        os.replace(tmp, "%s/%s" % (ZDIR, f))
+    QUEUE = []
+    if not adopt():
+        say("이름 없는 보기 패널을 확인하지 못했다")
+        sys.exit(1)
+    rc, PANES = cmd(["herdr", "pane", "list"])
+    if rc != 0:
+        say("herdr에 연결하지 못했다")
+        sys.exit(1)
+
+
+def select_tab(panes_text):
+    """jq -r '.result.panes[] | select(.pane_id == $a) | .tab_id'"""
+    out = []
+    try:
+        for r in pane_rows(panes_text):
+            if field(r, "pane_id") == ANCHOR:
+                out.append(h.jq_text(field(r, "tab_id")) if field(r, "tab_id") is not None else "null")
+    except (ValueError, TypeError):
+        pass
+    return "\n".join(out)
+
+
+def main(argv):
+    rc = 0
+    if argv == ["--all"]:
+        anchor = os.environ.get("HERDR_VIEW_ANCHOR") or os.environ.get("HERDR_PANE_ID") or ""
+        if not anchor:
+            say("기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다")
+            sys.exit(2)
+        project = os.environ.get("HERDR_PROJECT", "")
+        if not project:
+            common = h.out(["git", "-C", BIN, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            if common is None:
+                sys.stderr.write("프로젝트를 정하지 못했다\n")
+                sys.exit(2)
+            project = os.path.basename(os.path.dirname(common))
+        r, listing = cmd(["hc", "ls", "--json", "--label", "project=" + project])
+        if r != 0:
+            say("hc ls 실패")
+            sys.exit(1)
+        prepare(anchor)
+        n = 0
+        d = parse(listing)
+        ts = d.get("terminals") if isinstance(d, dict) else None
+        addrs = []
+        for t in (ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []):
+            if t is None or isinstance(t, dict):
+                a = (t or {}).get("address")
+                addrs += (h.jq_text(a) if a is not None else "null").split()
+        for a in addrs:
+            r, got = cmd(["hc", "get", a, "--json"])
+            g = parse(got)
+            if r != 0 or (got.strip() and g is None):
+                rc = 1
+                continue
+            try:
+                role = h.jq_text(h.jq_alt(field(field(g, "labels"), "role")))
+            except ValueError:
+                rc = 1
+                continue
+            if not role or role == "commander":
+                continue
+            if want(a, role) != 0:
+                rc = 1
+            n += 1
+        if arrange() != 0:
+            rc = 1
+        say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
+        sys.exit(rc)
+    if len(argv) != 3:
+        sys.exit(2 if h.say(USAGE, err=True) else 1)  # 셸 판은 set -e라 사용법을 쓰지 못하면 1로 끝났다
+    prepare(argv[0])
+    if want(argv[1], argv[2]) != 0:
+        rc = 1
+    if arrange() != 0:
+        rc = 1
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

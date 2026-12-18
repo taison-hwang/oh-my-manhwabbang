@@ -20,6 +20,8 @@
 기다린다(0이면 보지 않는다. HERDR_HEAVY_MAX_LOAD=auto는 코어 수×0.75). 기다리는 동안 자리를 쥐고 있으므로 뒤 검사도 함께 기다린다.
 메모리 상한: 명령은 자기 systemd scope에서 HERDR_HEAVY_MEM_MAX(기본 50%) 상한으로 돈다(herdr-scope). 넘으면 이 검사만 끝난다.
 시간 제한은 명령의 실행 시간에만 건다. 대기열과 가드에서 기다린 시간은 세지 않고, 기다리는 동안 순번을 알린다.
+HERDR_QUEUE_WAIT_DIR이 있으면 그 폴더에 기다린 구간("시작 [끝]" epoch, 파일 이름 <pid>-<표>)을 적는다. herdr-verify가
+검증 세션의 실행 시간에서 대기 시간을 빼는 데 쓴다(기다리는 중에는 끝이 없다).
 명령은 새 프로세스 묶음으로 돌리고, 시간 초과나 중단 때 묶음째 끝낸다(고아 검사가 남지 않는다).
 기록 위치: HERDR_HEAVY_DIR(기본 ~/.claude/herdr/heavy). 프로세스가 죽은 표는 다음 사람이 치운다.
 
@@ -262,6 +264,19 @@ def cmd_run(a):
         if a.supersede and a.sha:
             supersede(project, a.role, a.sha, me["id"])
     entered, last_note, last_said = time.time(), None, 0
+    wait_dir, wait_open = os.environ.get("HERDR_QUEUE_WAIT_DIR"), True
+
+    def mark_wait(end=None):
+        if not wait_dir:
+            return
+        try:
+            os.makedirs(wait_dir, exist_ok=True)
+            with open(os.path.join(wait_dir, f"{os.getpid()}-{me['id']}"), "w") as f:
+                f.write(f"{entered:.3f}" + (f" {end:.3f}" if end else "") + "\n")
+        except OSError:
+            pass
+
+    mark_wait()
     try:
         while True:
             with Mutex():
@@ -293,6 +308,8 @@ def cmd_run(a):
             time.sleep(POLL)
             reason = guard_reason()
         waited = int(time.time() - entered)
+        mark_wait(time.time())
+        wait_open = False
         if a.wait_file:
             with open(a.wait_file, "w") as f:
                 f.write(f"{waited}\n")
@@ -320,6 +337,8 @@ def cmd_run(a):
                 child.wait()
             return 124
     finally:
+        if wait_open:  # 기다리다 빠졌거나(drop·supersede·신호) 실패해도 구간을 닫는다
+            mark_wait(time.time())
         cleanup()
 
 
@@ -411,13 +430,17 @@ def cmd_cancel(a):
     for t in mine:
         pid = int(t["pid"])
         try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                argv = f.read().split(b"\0")
+            if os.path.isdir("/proc"):
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    argv = f.read().split(b"\0")
+            else:  # macOS: /proc가 없다. 공백으로 나뉘지만 비교하는 낱말(herdr-queue, run, --role, 역할)에는 공백이 없다
+                argv = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True,
+                                      check=True).stdout.split()
             ours = any(x.endswith(b"herdr-queue") for x in argv) and b"run" in argv and \
                 b"--role" in argv and argv[argv.index(b"--role") + 1:][:1] == [t["role"].encode()]
             if not ours:
                 continue  # PID가 다른 프로세스로 재사용됐다
-        except OSError:
+        except (OSError, subprocess.CalledProcessError):
             continue  # 확인할 수 없으면 죽이지 않는다
         try:
             os.kill(pid, signal.SIGTERM)

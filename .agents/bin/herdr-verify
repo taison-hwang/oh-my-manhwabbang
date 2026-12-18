@@ -1,9 +1,11 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # 독립 검증 서브에이전트. 워커가 자기 작업의 검증을 맡긴다. 실행기가 PATH에 넣으므로 어느 폴더에서나 쓴다.
 #   herdr-verify <작업 ID>                     지금 HEAD를 검증하고 판정이 나올 때까지 기다린다
-#   herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다
+#   herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다(내장 Agent 조합은 전경과 같다)
 #   herdr-verify --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 다시 판정받는다
 #   herdr-verify --status [--sha S] <작업 ID>  그 패치의 판정: "PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE
+#   herdr-verify --probe [--sha S] <작업 ID>   이 설정이면 내장 Agent로 검증하는지: agent 또는 other(아무것도 띄우거나 만들지 않는다)
+#   herdr-verify --cancel [--role R] <작업 ID> 그 역할(기본 이 세션)·작업의 도는 검증을 끝낸다. 판정을 남기지 않는다(그 검증의 끝 코드 143)
 #   --sha S: 검증할 커밋(기본 HEAD), --criteria 파일: [배정] 원문이 없을 때 수용 기준
 # 검증 세션을 따로 띄우지 않는다. harness.env의 HERDR_VERIFIER_TOOL·MODEL·EFFORT(비면 워커 설정)로 헤드리스 세션
 # (codex exec | claude -p)을 그 SHA에 고정한 검증 전용 worktree에서 띄운다. 작성자의 worktree, 설명, 맥락은 넘기지 않는다.
@@ -11,302 +13,1231 @@
 # 판정은 패치(git patch-id)에 묶인다. rebase로 SHA만 바뀌고 패치가 같으면 그 판정을 그대로 쓴다.
 # 기록: <handoff>/verify/<작업>-<SHA12>-<n>.md, verdicts.tsv. 끝 코드: 0 PASS, 1 ISSUES, 4 BLOCKED, 5 검증 횟수 초과, 2 사용법·준비 실패,
 #   6 ERROR(검증 도구가 판정 줄 없이 끝남: 도구 거절·즉시 종료·시간 초과. 하네스·도구 원인이라 횟수에 세지 않는다),
-#   7 띄우지 않음(도구 한도 부족에 대체 도구 없음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임)
-# codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다. 대체 도구가 없으면 띄우지 않고 끝 코드 7로 알린다.
+#   7 띄우지 않음(codex를 쓰지 못하는데 대체 도구가 없거나 쓸 수 없음, 내장 Agent 검증을 쓸 수 없음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임),
+#   8 내장 Agent 검증 요청을 만들었다(앞에서 실행했을 때. 워커가 Agent 도구로 부르면 판정이 기록된다)
+# 내장 Agent(사용자 결정 2026-11-27): 워커 세션이 Claude Code(HERDR_TOOL, 없으면 HERDR_WORKER_TOOL이 claude)이고 검증 도구가
+#   claude(직접 또는 대체)면 claude -p를 띄우지 않는다. 요청(<handoff>/agent-verify/<요청 ID>.json: 프롬프트·모델·effort·검증
+#   worktree)을 만들고, 워커가 Agent 도구를 subagent_type "herdr-verifier", prompt "herdr-verify <요청 ID>"로 부른다.
+#   PreToolUse hook(.agents/hooks/verify-agent.py)이 prompt·model·effort를 요청 값으로 바꿔 넣고(덧붙이면 거부),
+#   SubagentStop은 판정, PostToolUseFailure는 Agent 호출 실패를 기록과 verdicts.tsv 줄(도구 칸 claude-agent)로 남긴다.
+#   검증은 작성 세션이 전경에서 이 명령을 부르는 것으로만 시작한다: 요청을 준비하고 부를 방법을 찍고 끝 코드 8로 바로 끝난다.
+#   --bg도 같다(뒤로 떼지 않는다). 어떤 스크립트도 세션에 검증 요청을 보내거나 판정을 기다리며 뒤에 남지 않는다.
+#   herdr-report의 [완료] 관문은 판정이 없으면 이 명령을 먼저 부르라고 안내하고 거절한다.
+#   에이전트 정의나 hook이 없거나 꺼져 있으면 -p로 돌아가지 않고 끝 코드 7.
+#   claude-agent 줄은 증거(요청·서브에이전트 기록·프롬프트 해시)가 맞을 때만 판정으로 본다.
+# codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다(기본 claude의 최상위 모델 fable, effort medium,
+#   헤드리스 claude -p. 워커가 Claude Code면 대체여도 위 내장 Agent 요청으로 간다). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
+#   대체 도구를 비우거나 codex로 두면 바꾸지 않는다: codex가 없거나 한도면 띄우지 않고 끝 코드 7, codex가 판정 없이 끝나면 ERROR(6)로 센다.
+#   claude 밖의 도구를 적었거나 claude 실행 파일이 PATH에 없으면 codex가 판정 없이 끝난 경우까지 끝 코드 7로 보류한다(ERROR로 세지 않음).
 #   한도: rollout의 rate_limits로 쓴 비율을 보고 HERDR_VERIFIER_LIMIT_PCT 이상이면 바꾼다.
 #   설치: codex 명령이 없으면 바꾼다.
 #   실행: codex가 판정 줄 없이 끝나면(로그인·모델 거절 등) 같은 검증을 대체 도구로 한 번 더 돌린다. 시간 초과는 제외한다.
 # 검증 세션은 자기 systemd scope에서 돈다(herdr-scope, 메모리 상한 HERDR_HEAVY_MEM_MAX).
-set -uo pipefail
-BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
+# 시간 제한: HERDR_VERIFY_TIMEOUT은 실행 시간이다. 검증 세션이 herdr-queue로 넣은 명령이 대기열·시작 가드에서 기다린 시간
+#   (겹치면 한 번)은 세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 보고 ERROR로 적는다.
+#   timeout 명령은 있으면 바깥 안전판으로 쓴다. 없어도(macOS 기본) 감시 프로세스가 상한을 재어 묶음째 끊는다.
+# 이 명령·검증 세션 실행기·감시 프로세스는 셸 판처럼 따로 도는 프로세스(fork)다. 검증 세션의 묶음을 이 명령이 끝날 때 거둔다.
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
 
-mode=run sha="" focus="" criteria=""
-while [[ $# -gt 0 && "$1" == --* ]]; do
-  case "$1" in
-    --bg) mode=bg ;;
-    --status) mode=status ;;
-    --sha) [[ $# -ge 2 ]] || usage; sha="$2"; shift ;;
-    --focus) [[ $# -ge 2 ]] || usage; focus="$2"; shift ;;
-    --criteria) [[ $# -ge 2 ]] || usage; criteria="$2"; shift ;;
-    *) usage ;;
-  esac
-  shift
-done
-[[ $# -eq 1 && -n "$1" ]] || usage
-task="$1"
-: "${HERDR_ROLE:?HERDR_ROLE이 없다. herdr-session으로 띄운 세션에서 쓴다}"
-: "${HERDR_PROJECT:?HERDR_PROJECT가 없다. herdr-session으로 띄운 세션에서 쓴다}"
-git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "작업한 git 저장소 안에서 실행한다." >&2; exit 2; }
-sha="$(git rev-parse --verify --quiet "${sha:-HEAD}^{commit}")" || { echo "커밋을 찾지 못했다: ${sha:-HEAD}" >&2; exit 2; }
-dir="$HOME/.claude/herdr/handoff/$HERDR_PROJECT"
-mkdir -p "$dir/verify"
-tsv="$dir/verdicts.tsv"
-safe="$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_')"
-common="$(git rev-parse --path-format=absolute --git-common-dir)"
-main="$(dirname "$common")"
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_lib as h  # noqa: E402
 
-base="$(git merge-base "$sha" "$(git -C "$main" rev-parse HEAD)")" || { echo "기본 브랜치와 갈라진 곳을 찾지 못했다" >&2; exit 2; }
-patch="$(git diff "$base" "$sha" | git patch-id --stable | cut -d' ' -f1)"
-[[ -n "$patch" ]] || patch=empty
+h.raw_stdio()
 
-verdict_of() { # 같은 작업·같은 패치의 마지막 판정. ERROR(도구 오류)는 판정이 아니므로 건너뛴다
-  awk -F'\t' -v t="$task" -v p="$patch" 'NR > 1 && $4 == t && $7 == p && $8 != "ERROR" { r = $8 " " $6 " " $9 } END { if (r) print r; else print "NONE" }' "$tsv" 2>/dev/null || echo NONE
-}
+SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
+BIN = h.logical_dir(SELF)
+AGENT_HOOK = BIN + "/../hooks/verify-agent.py"
+say = h.say
 
-if [[ $mode == status ]]; then verdict_of; exit 0; fi
 
-if [[ $mode == bg ]]; then
-  args=(--sha "$sha"); [[ -n "$focus" ]] && args+=(--focus "$focus"); [[ -n "$criteria" ]] && args+=(--criteria "$criteria")
-  detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup)
-  out="$dir/.$HERDR_ROLE.verify-$safe-${sha:0:12}.out"
-  HERDR_VERIFY_NOTIFY=1 "${detach[@]}" "$BIN/herdr-verify" "${args[@]}" "$task" >"$out" 2>&1 </dev/null &
-  echo "독립 검증을 뒤에서 돌린다(${sha:0:12}). 끝나면 이 세션에 [판정]이 온다. 출력: $out"
-  exit 0
-fi
+def err(msg):
+    h.say(msg, err=True)
 
-notify() { # 결과 기록. 뒤에서 돌 때는 이 세션에 [판정]을 보낸다
-  echo "$1"
-  [[ -n "${HERDR_VERIFY_NOTIFY:-}" && -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "$1" >/dev/null
-  return 0
-}
 
-HERDR_WORKER_TOOL="" HERDR_WORKER_MODEL="" HERDR_WORKER_EFFORT=""
-HERDR_VERIFIER_TOOL="" HERDR_VERIFIER_MODEL="" HERDR_VERIFIER_EFFORT=""
-HERDR_VERIFY_TIMEOUT=3600 HERDR_VERIFY_MAX_ROUNDS=3 HERDR_VERIFY_MAX_ERRORS=2 HERDR_AUTONOMOUS=1
-HERDR_VERIFIER_LIMIT_PCT=95 HERDR_VERIFIER_FALLBACK_TOOL="" HERDR_VERIFIER_FALLBACK_MODEL="" HERDR_VERIFIER_FALLBACK_EFFORT=""
-HERDR_HEAVY_MEM_MAX=50%
-# shellcheck disable=SC1091
-[[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env"
+def usage():
+    h.flush()
+    h.usage(SELF, 2, 8)
 
-reuse_verdict() { # 같은 패치의 판정이 있으면 다시 검증하지 않고 그 판정으로 끝낸다(ERROR 는 판정이 아니라 다시 돈다)
-  local prev; prev="$(verdict_of)"
-  [[ "$prev" != NONE && -z "$focus" ]] || return 0
-  echo "이 패치는 이미 판정을 받았다: $prev. 다시 판정받으려면 --focus로 근거를 넘긴다." >&2
-  case "$prev" in PASS\ *) exit 0 ;; ISSUES\ *) exit 1 ;; *) exit 4 ;; esac
-}
-reuse_verdict
+
+def run(args, quiet_err=False, **kw):
+    """$(명령): (끝 코드, 끝 줄바꿈을 뗀 표준 출력). quiet_err면 2>/dev/null"""
+    h.flush()
+    kw.setdefault("stdout", subprocess.PIPE)
+    try:
+        p = subprocess.run(args, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
+    except OSError as e:
+        if not quiet_err:
+            err("%s: %s" % (args[0], e.strerror))
+        return 127, ""
+    o = p.stdout.decode("utf-8", "surrogateescape") if p.stdout is not None else ""
+    return h.rc_of(p.returncode), h.chomp(o)
+
+
+def call(args, quiet_err=False, quiet_out=False, **kw):
+    """명령을 앞에서 돌린 끝 코드(출력은 그대로)"""
+    h.flush()
+    try:
+        p = subprocess.run(args, stdout=subprocess.DEVNULL if quiet_out else None,
+                           stderr=subprocess.DEVNULL if quiet_err else None, **kw)
+    except OSError as e:
+        if not quiet_err:
+            err("%s: %s" % (args[0], e.strerror))
+        return 127
+    return h.rc_of(p.returncode)
+
+
+def git(*args, quiet_err=False):
+    """$(git …): 실패하면 None"""
+    rc, o = run(["git"] + list(args), quiet_err=quiet_err)
+    return o if rc == 0 else None
+
+
+def hc_send(target, msg):
+    return call(["hc", "send", target, msg], quiet_out=True)
+
+
+def nap(secs):
+    time.sleep(secs)
+
+
+def now_f():
+    """지금(epoch, 소수 초). 대기 기록(herdr-queue)과 같은 정밀도로 잰다"""
+    return "%.6f" % time.time()
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def write_text(path, text):
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8", "surrogateescape"))
+
+
+def is_s(path):
+    """[[ -s path ]]"""
+    try:
+        return os.stat(path).st_size > 0
+    except OSError:
+        return False
+
+
+def rm_rf(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+# --- 인자
+
+mode, sha, focus, criteria, cancel_role = "run", "", "", "", ""
+
+
+def set_mode(m):
+    global mode
+    if mode != "run":
+        err("모드 플래그(--bg·--status·--probe·--cancel)는 하나만 쓴다")
+        sys.exit(2)
+    mode = m
+
+
+argv = sys.argv[1:]
+while argv and argv[0].startswith("--"):
+    a = argv[0]
+    if a in ("--bg", "--status", "--probe", "--cancel"):
+        set_mode(a[2:])
+    elif a in ("--role", "--sha", "--focus", "--criteria"):
+        if len(argv) < 2:
+            usage()
+        if a == "--role":
+            cancel_role = argv[1]
+        elif a == "--sha":
+            sha = argv[1]
+        elif a == "--focus":
+            focus = argv[1]
+        else:
+            criteria = argv[1]
+        argv = argv[1:]
+    else:
+        usage()
+    argv = argv[1:]
+if len(argv) != 1 or not argv[0]:
+    usage()
+if cancel_role and mode != "cancel":
+    err("--role은 --cancel과 함께만 쓴다")
+    sys.exit(2)
+task = argv[0]
+# 작업 ID는 verdicts.tsv의 칸으로 그대로 들어간다: 칸·줄을 나누는 글자를 받으면 다른 작업의 줄을 끼워 넣을 수 있다
+if re.search(r"[\t\n\r\\]", task):
+    err("작업 ID에 탭·줄바꿈·CR·역슬래시를 쓸 수 없다")
+    sys.exit(2)
+for _v, _josa in (("HERDR_ROLE", "이"), ("HERDR_PROJECT", "가")):
+    if not os.environ.get(_v):
+        err("%s: %s: %s%s 없다. herdr-session으로 띄운 세션에서 쓴다" % (sys.argv[0], _v, _v, _josa))
+        sys.exit(1)
+ROLE, PROJECT = os.environ["HERDR_ROLE"], os.environ["HERDR_PROJECT"]
+
+
+def is_verify(pid):
+    rc, o = run(["ps", "-o", "command=", "-p", str(pid)], quiet_err=True)
+    return "herdr-verify" in o
+
+
+if mode == "cancel":
+    # 검증은 같은 역할·작업의 잠금(<검증 worktree>.lockd/pid)을 쥔 채 돈다. 그 프로세스가 TERM을 받으면 검증 세션 묶음을 끝내고
+    # worktree·잠금을 거두며 판정 줄 없이 143으로 끝난다(run_agent의 TERM 처리)
+    role = cancel_role or ROLE
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", role):
+        err("역할 이름이 맞지 않다: %s" % role)
+        sys.exit(2)
+    lk = "%s/herdr/verify/%s/%s-%s.lockd" % (h.cache_home(), PROJECT, role, h.safe(task))
+    p = h.cat(lk + "/pid")
+    if not (p and h.alive(p)):
+        err("취소할 검증이 없다(%s %s)." % (role, task))
+        sys.exit(1)
+    if not is_verify(p):
+        err("잠금의 PID %s는 herdr-verify가 아니다(낡은 잠금의 번호가 다른 프로세스에 다시 쓰임). 끄지 않았다: %s" % (p, lk))
+        sys.exit(1)
+    while p:
+        try:
+            os.kill(int(p), signal.SIGTERM)
+        except (OSError, ValueError) as e:
+            err("kill: (%s) - %s" % (p, getattr(e, "strerror", None) or "No such process"))
+        for _ in range(600):
+            if not h.alive(p):
+                break
+            nap(0.1)
+        if h.alive(p):
+            err("검증(PID %s)이 60초 안에 끝나지 않았다. 다시 부르거나 [차단]으로 올린다." % p)
+            sys.exit(1)
+        say("독립 검증을 취소했다(%s %s, PID %s). 판정은 남기지 않았다." % (role, task, p))
+        # 같은 작업의 잠금을 기다리던 검증은 앞 것이 풀리면 2초 안에 잠금을 쥔다(herdr_lib.lock의 대기 간격). 쥐면 그것도 끈다
+        nxt = ""
+        for _ in range(30):
+            q = h.cat(lk + "/pid")
+            if q and q != p and h.alive(q) and is_verify(q):
+                nxt = q
+                break
+            nap(0.1)
+        p = nxt
+    sys.exit(0)
+
+if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
+    err("작업한 git 저장소 안에서 실행한다.")
+    sys.exit(2)
+sha = git("rev-parse", "--verify", "--quiet", (sha or "HEAD") + "^{commit}")
+if sha is None:
+    err("커밋을 찾지 못했다: HEAD")
+    sys.exit(2)
+HOME = os.environ.get("HOME", h.HOME)
+dir_ = "%s/.claude/herdr/handoff/%s" % (HOME, PROJECT)
+try:
+    os.makedirs(dir_ + "/verify", exist_ok=True)
+except OSError as e:
+    err("mkdir: %s: %s" % (dir_ + "/verify", e.strerror))
+tsv = dir_ + "/verdicts.tsv"
+safe = h.safe(task)
+common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+main = os.path.dirname(common)
+if criteria and mode != "status" and is_s("%s/assign/%s/%s.txt" % (dir_, ROLE, safe)):
+    err("[배정] 원문이 저장돼 있어 --criteria를 쓰지 않는다(수용 기준은 원문으로만 정한다): %s/assign/%s/%s.txt" % (dir_, ROLE, safe))
+    sys.exit(2)
+
+base = git("merge-base", sha, git("-C", main, "rev-parse", "HEAD") or "")
+if base is None:
+    err("기본 브랜치와 갈라진 곳을 찾지 못했다")
+    sys.exit(2)
+if base == sha:
+    if mode == "status":
+        say("NONE")
+        sys.exit(0)
+    err("이 커밋(%s)은 기본 브랜치에 이미 들어 있어 검증할 범위가 없다. 작업 브랜치의 커밋에서 부른다." % sha[:12])
+    sys.exit(2)
+
+
+def patch_id():
+    # diff-tree는 diff.external·color 설정을 타지 않는다. --verbatim은 공백 변경(들여쓰기)도 다른 패치로 본다
+    h.flush()
+    try:
+        d = subprocess.Popen(["git", "diff-tree", "-p", base, sha], stdout=subprocess.PIPE)
+        p = subprocess.run(["git", "patch-id", "--verbatim"], stdin=d.stdout, stdout=subprocess.PIPE)
+        d.stdout.close()
+        d.wait()
+    except OSError:
+        return ""
+    lines = p.stdout.decode("utf-8", "surrogateescape").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return h.chomp("\n".join(x.split(" ")[0] for x in lines))
+
+
+patch = patch_id()
+if not patch:
+    if mode == "status":
+        say("NONE")
+        sys.exit(0)
+    if call(["git", "diff-tree", "--quiet", base, sha]) == 0:
+        err("기본 브랜치와 갈라진 곳(%s)과 이 커밋의 트리가 같아 검증할 변경이 없다." % base[:12])
+        sys.exit(2)
+    err("패치 값을 구하지 못했다(git patch-id --verbatim을 지원하는 git이 필요하다): %s..%s" % (base[:12], sha[:12]))
+    sys.exit(2)
+
+
+def tsv_rows():
+    """verdicts.tsv의 머리 줄 밖 줄들의 칸. 열지 못하면 빈 목록"""
+    rows = h.awk_rows(tsv) or []
+    return [r.split("\t") for r in rows[1:]]
+
+
+def col(f, i):
+    return f[i - 1] if len(f) >= i else ""
+
+
+def verdict_of():
+    """같은 작업·같은 패치의 마지막 판정. ERROR(도구 오류)는 판정이 아니므로 건너뛴다.
+    내장 Agent 줄(claude-agent)은 증거(요청·서브에이전트 기록·프롬프트 해시)가 맞을 때만 판정으로 본다(직접 쓴 줄은 건너뛴다)"""
+    lines = ["\t".join((col(f, 8), col(f, 6), col(f, 9), col(f, 10))) for f in tsv_rows()
+             if h.awk_eq(col(f, 4), task) and h.awk_eq(col(f, 7), patch) and col(f, 8) != "ERROR"]
+    for line in reversed(lines):
+        r, s, rec, t = h.ifs_read(line, 4)
+        if not r:
+            continue
+        if t == "claude-agent" and call(["python3", AGENT_HOOK, "check", rec, r, task, patch], quiet_err=True, quiet_out=True) != 0:
+            continue
+        return "%s %s %s" % (r, s, rec)
+    return "NONE"
+
+
+if mode == "status":
+    say(verdict_of())
+    sys.exit(0)
+
+if mode == "bg":
+    _env = dict(os.environ, HERDR_VERIFY_NOTIFY="")
+    _args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + (["--criteria", criteria] if criteria else []) + [task]
+    if run(_args, quiet_err=True, env=_env)[1] == "agent":
+        mode = "run"  # 내장 Agent 조합: 뒤로 떼지 않고 전경과 같이 준비·안내하고 끝난다(스크립트는 Agent를 부를 수 없다)
+if mode == "bg":
+    args = ["--sha", sha] + (["--focus", focus] if focus else []) + (["--criteria", criteria] if criteria else [])
+    out = "%s/.%s.verify-%s-%s.out" % (dir_, ROLE, safe, sha[:12])
+    _env = dict(os.environ, HERDR_VERIFY_NOTIFY="1", HERDR_VERIFY_DETACHED="1")
+    if call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=_env) != 0:
+        sys.exit(1)
+    say("독립 검증을 뒤에서 돌린다(%s). 끝나면 이 세션에 [판정]이 온다. 출력: %s" % (sha[:12], out))
+    sys.exit(0)
+
+
+def notify(msg):
+    """결과 기록. 뒤에서 돌 때는 이 세션에 [판정]을 보낸다"""
+    if mode == "probe":
+        return
+    say(msg)
+    if E["HERDR_VERIFY_NOTIFY"] and E["HC_TERMINAL_ID"]:
+        hc_send(E["HC_TERMINAL_ID"], msg)
+
+
+E = h.source_env(BIN + "/../harness.env", {
+    "HERDR_WORKER_TOOL": "", "HERDR_WORKER_MODEL": "", "HERDR_WORKER_EFFORT": "",
+    "HERDR_VERIFIER_TOOL": "", "HERDR_VERIFIER_MODEL": "", "HERDR_VERIFIER_EFFORT": "",
+    "HERDR_VERIFY_TIMEOUT": "3600", "HERDR_VERIFY_WAIT_MAX": "7200", "HERDR_VERIFY_POLL": "5", "HERDR_VERIFY_MAX_ROUNDS": "3",
+    "HERDR_VERIFY_MAX_ERRORS": "2", "HERDR_AUTONOMOUS": "1",
+    "HERDR_VERIFIER_LIMIT_PCT": "95", "HERDR_VERIFIER_FALLBACK_TOOL": "", "HERDR_VERIFIER_FALLBACK_MODEL": "",
+    "HERDR_VERIFIER_FALLBACK_EFFORT": "", "HERDR_HEAVY_MEM_MAX": "50%"},
+    names=("HERDR_TOOL", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_DETACHED", "PATH"), flags="-uo pipefail")
+h.ExitTrap.install()
+
+
+def reuse_verdict():
+    """같은 패치의 판정이 있으면 다시 검증하지 않고 그 판정으로 끝낸다(ERROR 는 판정이 아니라 다시 돈다)"""
+    prev = verdict_of()
+    if prev == "NONE" or focus:
+        return
+    err("이 패치는 이미 판정을 받았다: %s. 다시 판정받으려면 --focus로 근거를 넘긴다." % prev)
+    # 뒤에서 돌면(--bg) 이 세션에 [판정]이 오기로 했다: 잠금을 기다리는 사이 판정이 기록됐어도 그 판정을 알린다
+    # prev는 "판정 SHA 기록 경로"이고 경로에 공백이 있을 수 있으므로 앞의 두 칸만 떼어 낸다
+    rec = prev.split(" ", 1)[1] if " " in prev else prev
+    rec = rec.split(" ", 1)[1] if " " in rec else rec
+    if E["HERDR_VERIFY_NOTIFY"] and E["HC_TERMINAL_ID"]:
+        hc_send(E["HC_TERMINAL_ID"], "[판정] %s %s %s %s — 이 패치는 이미 판정을 받았다(다시 검증하지 않았다)." % (task, prev.split(" ")[0], sha[:12], rec))
+    sys.exit(0 if prev.startswith("PASS ") else 1 if prev.startswith("ISSUES ") else 4)
+
+
+if mode != "probe":
+    reuse_verdict()
 
 # 횟수: 이 작업의 마지막 [배정] 뒤로 센다. 같은 지적을 두고 고치고 다시 받기를 끝없이 돌지 않게 한다
-since="$(awk -F'\t' -v t="$task" '$5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv" 2>/dev/null)"
-rounds="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 != "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
-errors="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 == "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
-if [[ "${rounds:-0}" -ge "$HERDR_VERIFY_MAX_ROUNDS" ]]; then
-  notify "[판정] $task 검증 횟수 초과(${rounds}/${HERDR_VERIFY_MAX_ROUNDS}) ${sha:0:12} — 더 검증하지 않는다. 남은 지적과 반박 근거를 적어 herdr-report \"[차단] $task …\"로 Orchestrator에 올린다."
-  exit 5
-fi
-if [[ "${errors:-0}" -ge "$HERDR_VERIFY_MAX_ERRORS" && -z "$focus" ]]; then
-  notify "[판정] $task 검증 도구 오류 반복(${errors}번) ${sha:0:12} — 도구가 판정 없이 끝났다(기록: verdicts.tsv의 ERROR 줄). 원인을 풀었으면 herdr-verify --focus \"<푼 내용>\"로 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."
-  exit 7
-fi
+_recv = h.awk_rows(dir_ + "/received.tsv")
+since = ""
+if _recv is not None:
+    _e = ""
+    for _r in _recv:
+        _f = _r.split("\t")
+        if col(_f, 5) == "배정" and h.awk_eq(col(_f, 6), task):
+            _e = col(_f, 1)
+    since = h.awk_fmt(h.awk_num(_e))
+since_n = h.awk_num(since or "0")
+
+
+def count_rows(error):
+    if h.awk_rows(tsv) is None:
+        return ""
+    return str(sum(1 for f in tsv_rows() if h.awk_eq(col(f, 4), task) and h.awk_num(col(f, 1)) >= since_n
+                   and (col(f, 8) == "ERROR") == error))
+
+
+rounds = count_rows(False)
+if mode != "probe" and h.bash_cmp(rounds or "0", "ge", E["HERDR_VERIFY_MAX_ROUNDS"]):
+    notify("[판정] %s 검증 횟수 초과(%s/%s) %s — 더 검증하지 않는다. 남은 지적과 반박 근거를 적어 herdr-report \"[차단] %s …\"로 Orchestrator에 올린다."
+           % (task, rounds, E["HERDR_VERIFY_MAX_ROUNDS"], sha[:12], task))
+    sys.exit(5)
+errors = ""
+
+
+def error_cap():
+    """ERROR 줄을 다시 세어(errors) 상한에 닿았으면 띄우지 않고 끝낸다. 열린 요청을 정리하다 ERROR로 닫은 뒤(S-M)에도 부른다"""
+    global errors
+    errors = count_rows(True)
+    if not (mode != "probe" and h.bash_cmp(errors or "0", "ge", E["HERDR_VERIFY_MAX_ERRORS"]) and not focus):
+        return
+    notify("[판정] %s 검증 도구 오류 반복(%s번) %s — 도구가 판정 없이 끝났다(기록: verdicts.tsv의 ERROR 줄). 원인을 풀었으면 herdr-verify --focus \"<푼 내용>\"로 다시, 아니면 herdr-report \"[차단] %s …\"로 올린다."
+           % (task, errors, sha[:12], task))
+    sys.exit(7)
+
+
+error_cap()
 
 # 도구·모델·effort: 검증 설정, 비면 워커 설정(effort는 high). 설정 모델은 도구가 같을 때만 쓴다
-if [[ -n "$HERDR_VERIFIER_TOOL" ]]; then
-  tool="$HERDR_VERIFIER_TOOL" model="$HERDR_VERIFIER_MODEL" effort="$HERDR_VERIFIER_EFFORT"
-else
-  tool="${HERDR_WORKER_TOOL:-${HERDR_TOOL:-}}" model="" effort=""
-  [[ -n "$HERDR_WORKER_TOOL" ]] && model="$HERDR_WORKER_MODEL"
-fi
-case "$tool" in
-  codex) model="${model:-gpt-6.2-astra}" ;;
-  claude) model="${model:-fable}" ;;
-  *) echo "검증 도구를 정하지 못했다. harness.env의 HERDR_VERIFIER_TOOL(또는 HERDR_WORKER_TOOL)을 정한다." >&2; exit 2 ;;
-esac
-effort="${effort:-high}"
+if E["HERDR_VERIFIER_TOOL"]:
+    tool, model, effort = E["HERDR_VERIFIER_TOOL"], E["HERDR_VERIFIER_MODEL"], E["HERDR_VERIFIER_EFFORT"]
+else:
+    tool, model, effort = E["HERDR_WORKER_TOOL"] or E["HERDR_TOOL"], "", ""
+    if E["HERDR_WORKER_TOOL"]:
+        model = E["HERDR_WORKER_MODEL"]
+if tool == "codex":
+    model = model or "gpt-6.2-astra"
+elif tool == "claude":
+    model = model or "fable"
+else:
+    err("검증 도구를 정하지 못했다. harness.env의 HERDR_VERIFIER_TOOL(또는 HERDR_WORKER_TOOL)을 정한다.")
+    sys.exit(2)
+effort_blank = not effort  # 내장 Agent는 effort를 비우면 medium(사용자 결정 2026-11-27)
+effort = effort or "high"
 
-codex_used_pct() { # codex 최근 rollout의 rate_limits에서 아직 재설정되지 않은 창의 쓴 비율 중 큰 값(정수). 모르면 빈 값
-  local f
-  f="$(ls -t "${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 1)"
-  [[ -n "$f" ]] || return 0
-  grep -o '"rate_limits":{.*' "$f" 2>/dev/null | tail -n 1 | python3 -c '
-import json, re, sys, time
-line = sys.stdin.read()
-try:
-    obj, _ = json.JSONDecoder().raw_decode(line[len("\"rate_limits\":"):])
-except ValueError:
+fallback_why, fallback_unusable = "", False
+
+
+def which(name):
+    return shutil.which(name, path=os.environ.get("PATH", ""))
+
+
+def use_fallback(why):
+    """codex를 쓰지 못할 때 대체 도구로 바꾼다. 바꾸지 못하면 False와 fallback_why(보류 안내에 붙일 이유).
+    대체 도구를 정했는데 쓸 수 없으면(지원 밖, 실행 파일 없음) fallback_unusable"""
+    global fallback_why, fallback_unusable, tool, model, effort, effort_blank
+    fb = E["HERDR_VERIFIER_FALLBACK_TOOL"]
+    if not fb or fb == "codex":
+        fallback_why = "harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다"
+        return False
+    fallback_unusable = True
+    if fb != "claude":  # run_agent가 띄울 줄 아는 대체 도구는 claude뿐이다
+        fallback_why = "대체 도구 %s는 띄울 수 없다(지원하는 대체 도구는 claude). HERDR_VERIFIER_FALLBACK_TOOL을 claude로 바꾸면 쓸 수 있다" % fb
+        return False
+    if not which(fb):
+        fallback_why = "대체 도구 %s 명령도 찾지 못했다(PATH에 실행 파일 없음). %s를 설치하면 쓸 수 있다" % (fb, fb)
+        return False
+    fallback_unusable = False
+    err("%s — 대체 도구 %s로 검증한다" % (why, fb))
+    # 대체는 대체 설정(비면 medium)을 그대로 쓴다
+    tool, model, effort, effort_blank = fb, E["HERDR_VERIFIER_FALLBACK_MODEL"], E["HERDR_VERIFIER_FALLBACK_EFFORT"] or "medium", False
+    if tool == "claude":
+        model = model or "fable"
+    return True
+
+
+if tool == "codex" and not which("codex"):
+    if not use_fallback("codex 명령을 찾지 못했다"):
+        notify("[판정] %s 검증 보류 %s — codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
+               % (task, sha[:12], fallback_why, task))
+        sys.exit(7)
+if tool == "codex":
+    _u = h.codex_used_pct()
+    if _u is not None and h.bash_cmp(str(_u[0]), "ge", E["HERDR_VERIFIER_LIMIT_PCT"]):
+        used, resets = _u
+        if not use_fallback("codex 한도 %d%%(재설정 %s) ≥ %s%%" % (used, resets, E["HERDR_VERIFIER_LIMIT_PCT"])):
+            notify("[판정] %s 검증 보류 %s — codex 한도 %d%%(재설정 %s)라 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 한도 …\"로 올린다."
+                   % (task, sha[:12], used, resets, fallback_why, task))
+            sys.exit(7)
+
+# 내장 Agent: 워커 세션이 Claude Code이고 검증 도구가 claude(직접 또는 대체)면 claude -p를 띄우지 않는다(사용자 결정 2026-11-27)
+worker_tool = E["HERDR_TOOL"] or E["HERDR_WORKER_TOOL"]
+agent = False
+areq = dir_ + "/agent-verify"
+
+
+def jq_e(path, test):
+    """jq -e '<식>' path >/dev/null 2>&1 이 참인지: 값마다 식을 돌리고 마지막 값의 결과로 정한다(틀린 값은 오류)"""
+    try:
+        docs = h.jq_load(read_bytes(path))
+        ok = False
+        for d in docs:
+            try:
+                v = test(d)
+                ok = v is not None and v is not False
+            except (h.JqError, TypeError, AttributeError, re.error):
+                ok = False
+        return ok
+    except (OSError, ValueError):
+        return False
+
+
+def _hooks_of(d, event):
+    return h.jq_iter_try(h.jq_index(h.jq_index(d, "hooks"), event))
+
+
+def _pre_agent(d):
+    n = 0
+    for g in _hooks_of(d, "PreToolUse"):
+        m = h.jq_alt(h.jq_index(g, "matcher"), "")
+        if not isinstance(m, str):
+            raise h.JqError
+        if "Agent" in m:
+            for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
+                if h.jq_contains(h.jq_index(hk, "command"), "verify-agent.py pre"):
+                    n += 1
+    return n > 0
+
+
+def _stop_agent(d):
+    n = 0
+    for g in _hooks_of(d, "SubagentStop"):
+        for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
+            if h.jq_contains(h.jq_index(hk, "command"), "verify-agent.py stop"):
+                n += 1
+    return n > 0
+
+
+_FAIL_HOOK = {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/verify-agent.py fail", "timeout": h.Num("60")}
+
+
+def _fail_agent(d):
+    n = 0
+    for g in _hooks_of(d, "PostToolUseFailure"):
+        if h.jq_eq(h.jq_index(g, "matcher"), "Agent"):
+            for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
+                if h.jq_eq(hk, _FAIL_HOOK):
+                    n += 1
+    return n > 0
+
+
+def agent_unready():
+    """내장 Agent 검증을 쓸 수 없는 이유. 쓸 수 있으면 빈 값"""
+    proj = os.path.normpath(BIN + "/../..")
+    if not (os.path.isfile(proj + "/.claude/agents/herdr-verifier.md") or os.path.isfile(HOME + "/.claude/agents/herdr-verifier.md")):
+        return "검증 에이전트 정의(.claude/agents/herdr-verifier.md)가 없다"
+    if not (os.path.isfile(AGENT_HOOK) and os.access(AGENT_HOOK, os.X_OK)):
+        return "검증 hook(.agents/hooks/verify-agent.py)이 없거나 실행 권한이 없다"
+    settings = proj + "/.claude/settings.json"
+    if not (jq_e(settings, _pre_agent) and jq_e(settings, _stop_agent) and jq_e(settings, _fail_agent)):
+        return "검증 관리 hook(PreToolUse Agent·SubagentStop·PostToolUseFailure Agent의 verify-agent.py)이 .claude/settings.json에 없다"
+    for f in (settings, proj + "/.claude/settings.local.json", HOME + "/.claude/settings.json"):
+        if jq_e(f, lambda d: h.jq_eq(h.jq_index(d, "disableAllHooks"), True)):
+            return "hook이 꺼져 있다(%s의 disableAllHooks)" % f
+    return ""
+
+
+spec, spec_sha = "", ""
+SPEC_CUT = "<작성자 worktree: 쓰지 않는다>"
+
+
+def read_spec(soft=False):
+    """[배정] 원문 → spec·spec_sha. 작성자의 worktree 경로는 지운다(검증자가 그곳에서 실행하지 않게).
+    재배정과 겹쳐도 옛 원문으로 요청을 만들지 않게, 작업 잠금을 쥔 뒤에 읽는다(probe는 잠금 없이 읽기만)"""
+    global spec, spec_sha
+    assign = criteria or "%s/assign/%s/%s.txt" % (dir_, ROLE, safe)
+    if not is_s(assign):
+        if soft:
+            return False
+        err("[배정] 원문을 찾지 못했다(%s). --criteria <파일>로 [배정]의 목표·수용 기준을 그대로 넘긴다." % assign)
+        sys.exit(2)
+    top = git("rev-parse", "--show-toplevel") or ""
+    # macOS의 /var·/tmp는 /private/…의 링크라 git은 /private/…로, [배정]은 /var/…로 적을 수 있다. 긴 쪽부터 둘 다 지운다
+    alt = top[len("/private"):] if top.startswith("/private/") else ""
+    rows = h.awk_rows(assign) or []
+    p, q = h.awk_v(top), h.awk_v(alt)
+    rows = [r.replace(p, SPEC_CUT) if p else r for r in rows]
+    spec = h.chomp("\n".join(r.replace(q, SPEC_CUT) if q else r for r in rows))
+    # 같은 패치라도 [배정] 원문이 바뀌었으면(재배정) 앞 요청을 다시 쓰지 않는다
+    spec_sha = hashlib.sha256(spec.encode("utf-8", "surrogateescape")).hexdigest()
+    return True
+
+
+def use_agent():
+    """이 조합이면 agent. 쓸 수 없으면 -p로 돌아가지 않고 보류(끝 코드 7, 횟수·오류에 세지 않음)"""
+    global agent, effort
+    if not (worker_tool == "claude" and tool == "claude"):
+        return
+    if mode == "probe":  # 쓸 수 있는지는 전경 호출이 알린다(보류 끝 코드 7)
+        say("agent")
+        sys.exit(0)
+    why = agent_unready()
+    if why:
+        notify("[판정] %s 검증 보류 %s — 워커가 Claude Code이고 검증 도구가 claude라 내장 Agent(herdr-verifier)로 검증하는데 쓸 수 없다: %s. claude -p로 돌리지 않았다(횟수·오류에 세지 않음, 사용자 결정 2026-11-27). harness sync로 설치하거나 hook을 켠 뒤 다시 보낸다. 풀 수 없으면 herdr-report \"[차단] %s 내장 Agent 검증 불가 …\"로 올린다."
+               % (task, sha[:12], why, task))
+        sys.exit(7)
+    agent = True
+    if effort_blank and tool == "claude":  # 직접 claude로 정하고 effort를 비웠을 때(대체는 이미 medium)
+        effort = "medium"
+
+
+def open_request():
+    """같은 패치·같은 원문·수명 안의 열린 요청(pending·running)이 있으면 참"""
+    for f in glob.glob(glob.escape(areq) + "/*.json"):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                r = json.load(fh)
+        except Exception:  # noqa: B902 — 셸 판의 python3 -c 처럼 읽지 못한 요청은 건너뛴다
+            continue
+        try:
+            if (r.get("role"), r.get("task"), r.get("patch"), r.get("spec_sha256", "")) == (ROLE, task, patch, spec_sha) \
+                    and r.get("status") in ("pending", "running") and time.time() <= r.get("created", 0) + r.get("max_age", 0):
+                return True
+        except Exception:  # noqa: B902 — 셸 판의 python3 -c 는 여기서 오류로 끝나 other였다
+            return False
+    return False
+
+
+use_agent()
+if mode == "probe":
+    # codex를 골랐어도 codex 실패 뒤 내장 Agent로 넘어간 요청이 열려 있으면(같은 패치·같은 원문, 수명 안) 그 요청을 다시 안내해야 한다:
+    # agent로 답해 --bg·관문이 뒤로 떼지 않게 한다(읽기만 한다. 닫기는 전경 호출이 잠금 안에서 한다)
+    if worker_tool == "claude" and os.path.isdir(areq) and read_spec(soft=True) and open_request():
+        say("agent")
+        sys.exit(0)
+    say("other")
     sys.exit(0)
-now, used = time.time(), []
-for k in ("primary", "secondary"):
-    w = obj.get(k) or {}
-    if w.get("used_percent") is not None and (w.get("resets_at") or now + 1) > now:
-        used.append((w["used_percent"], w.get("resets_at")))
-if used:
-    pct, at = max(used)
-    print(int(pct), time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "?")
-' 2>/dev/null
-}
-use_fallback() { # codex를 쓰지 못할 때 대체 도구로 바꾼다. 대체 도구가 없으면 1
-  [[ -n "$HERDR_VERIFIER_FALLBACK_TOOL" && "$HERDR_VERIFIER_FALLBACK_TOOL" != codex ]] || return 1
-  echo "$1 — 대체 도구 ${HERDR_VERIFIER_FALLBACK_TOOL}로 검증한다" >&2
-  tool="$HERDR_VERIFIER_FALLBACK_TOOL" model="$HERDR_VERIFIER_FALLBACK_MODEL" effort="${HERDR_VERIFIER_FALLBACK_EFFORT:-high}"
-  [[ "$tool" == claude ]] && model="${model:-fable}"
-  return 0
-}
-if [[ "$tool" == codex ]] && ! command -v codex >/dev/null; then
-  use_fallback "codex 명령을 찾지 못했다" || {
-    notify "[판정] $task 검증 보류 ${sha:0:12} — codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 없음 …\"로 올린다."
-    exit 7
-  }
-fi
-if [[ "$tool" == codex ]]; then
-  read -r used resets <<<"$(codex_used_pct)"
-  if [[ -n "${used:-}" && "$used" -ge "$HERDR_VERIFIER_LIMIT_PCT" ]]; then
-    use_fallback "codex 한도 ${used}%(재설정 $resets) ≥ ${HERDR_VERIFIER_LIMIT_PCT}%" || {
-      notify "[판정] $task 검증 보류 ${sha:0:12} — codex 한도 ${used}%(재설정 $resets)라 검증을 띄우지 않았다(횟수에 세지 않음). harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 한도 …\"로 올린다."
-      exit 7
-    }
-  fi
-fi
 
-# [배정] 원문. 작성자의 worktree 경로는 지운다(검증자가 그곳에서 실행하지 않게)
-assign="$dir/assign/$HERDR_ROLE/$safe.txt"
-[[ -n "$criteria" ]] && assign="$criteria"
-[[ -s "$assign" ]] || { echo "[배정] 원문을 찾지 못했다($assign). --criteria <파일>로 [배정]의 목표·수용 기준을 그대로 넘긴다." >&2; exit 2; }
-top="$(git rev-parse --show-toplevel)"
-# macOS의 /var·/tmp는 /private/…의 링크라 git은 /private/…로, [배정]은 /var/…로 적을 수 있다. 긴 쪽부터 둘 다 지운다
-alt=""; [[ "$top" == /private/* ]] && alt="${top#/private}"
-spec="$(awk -v p="$top" -v q="$alt" 'function cut(s, p,   i) { if (p == "") return s; while ((i = index(s, p)) > 0) s = substr(s, 1, i - 1) "<작성자 worktree: 쓰지 않는다>" substr(s, i + length(p)); return s }
-  { print cut(cut($0, p), q) }' "$assign")"
+record = wt = out_file = last_msg = waitdir = prompt = own = ""
+n, result, rc, secs, wait_s, why = 0, "", 0, "0", "0", ""
+
+
+def finish():
+    """판정 결과 알림과 끝 코드"""
+    if result == "PASS":
+        notify("[판정] %s PASS %s %s — herdr-report \"[완료] %s …\"로 보낸다(판정이 자동으로 붙는다)." % (task, sha[:12], record, task))
+        sys.exit(0)
+    if result == "ISSUES":
+        notify("[판정] %s ISSUES %s %s — 기록의 차단 지적을 고쳐 커밋하고 다시 보낸다(지적 항목만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘긴다. 남은 횟수 %d번."
+               % (task, sha[:12], record, h.bash_int(E["HERDR_VERIFY_MAX_ROUNDS"]) - h.bash_int(n)))
+        sys.exit(1)
+    if result == "ERROR":
+        notify("[판정] %s ERROR %s %s — 검증 도구가 판정 없이 끝났다(끝 코드 %s, %s초 중 대기 %s초%s). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 %d/%s)."
+               % (task, sha[:12], record, rc, secs, wait_s, ", " + why if why else "", h.bash_int(errors or "0") + 1, E["HERDR_VERIFY_MAX_ERRORS"]))
+        sys.exit(6)
+    notify("[판정] %s BLOCKED %s %s — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] %s …\"로 올린다."
+           % (task, sha[:12], record, task))
+    sys.exit(4)
+
+
+def jq_r(path, key, alt=None):
+    """$(jq -r '.key // alt' path): 값이 없으면(null·false) alt, 그것도 없으면 null. 읽지 못하면 빈 값"""
+    outs = []
+    try:
+        for d in h.jq_load(read_bytes(path)):
+            try:
+                v = h.jq_index(d, key)
+            except h.JqError:
+                err("jq: error (at %s): Cannot index %s with \"%s\"" % (path, type(d).__name__, key))
+                continue
+            if alt is not None:
+                v = h.jq_alt(v, alt)
+            outs.append("null" if v is None else v if isinstance(v, str) else "true" if v is True else "false" if v is False
+                        else h.jq_dump(v))
+    except OSError as e:
+        err("jq: error: Could not open %s: %s" % (path, e.strerror))
+    except ValueError:
+        err("jq: error (at %s): 요청 파일이 JSON이 아니다" % path)
+    return h.chomp("\n".join(outs))
+
+
+def jq_arg(s):
+    """jq --arg 값: 틀린 UTF-8은 jq처럼 U+FFFD로 읽는다"""
+    return h.jq_utf8(s.encode("utf-8", "surrogateescape"))
+
+
+def agent_create(prior=""):
+    """[codex 기록]. 요청 파일을 만들고 agent_stage로 넘긴다. 검증 worktree는 종료·호출 실패 hook이 지운다"""
+    if E["HERDR_VERIFY_DETACHED"]:
+        # 뒤에서(codex로 떼어 돈 --bg, 또는 herdr-report가 검사와 함께 띄운 검증이 codex 실패로 이 조합에 넘어옴) 돌고 있다:
+        # 요청을 만들어 보내지 않는다. 전경에서 다시 부르게 한다. 검증 worktree는 이 실행이 끝날 때 지운다
+        notify("[판정] %s 검증 보류 %s — codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
+               % (task, sha[:12], task, " codex 기록: " + prior if prior else ""))
+        sys.exit(7)
+    rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
+    f = "%s/%s.json" % (areq, rid)
+    os.makedirs(areq, exist_ok=True)
+    write_text(wt + "/.herdr-owner", "agent:%s\n" % rid)  # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
+    d = {"id": jq_arg(rid), "project": jq_arg(PROJECT), "role": jq_arg(ROLE), "task": jq_arg(task), "sha": sha, "base": base,
+         "patch": patch, "round": n, "record": jq_arg(record), "wt": jq_arg(wt), "out_file": jq_arg(out_file),
+         "common": jq_arg(common), "prompt": jq_arg(prompt), "model": jq_arg(model), "effort": jq_arg(effort), "status": "pending",
+         "created": int(time.time()), "max_age": h.bash_int(E["HERDR_VERIFY_TIMEOUT"]) + h.bash_int(E["HERDR_VERIFY_WAIT_MAX"]),
+         "prior": jq_arg(prior), "spec_sha256": jq_arg(spec_sha)}
+    d["prompt_sha256"] = hashlib.sha256(d["prompt"].strip().encode("utf-8")).hexdigest()
+    try:
+        with open(f + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(d, fh, ensure_ascii=False, indent=1)
+        os.rename(f + ".tmp", f)
+    except OSError:
+        err("검증 요청을 만들지 못했다: %s" % f)
+        sys.exit(2)
+    agent_stage(rid)
+
+
+def agent_stage(rid):
+    """요청 ID. 그때 상태 하나로 안내하고 끝낸다(시작 전: 부를 방법·끝 코드 8, 실행 중: --status·끝 코드 8, 끝남: 그 판정).
+    상태를 바꾸는 일은 모두 hook(verify-agent.py)이 요청 폴더 잠금 안에서 다시 읽고 한다(상태 표 S-G). 여기서 읽는 상태는 안내를 고를 때만 쓴다"""
+    f = "%s/%s.json" % (areq, rid)
+    how = ("Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify %s\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 %s·effort %s로 바꿔 넣는다)"
+           % (rid, jq_r(f, "model"), jq_r(f, "effort")))
+    st = jq_r(f, "status")
+    if E["HERDR_VERIFY_DETACHED"] and st in ("pending", "running"):
+        # 뒤에서 돌다(잠금을 기다리는 사이 전경 호출이 이 요청을 만들었다) 열린 요청을 만났다: Agent 호출문을 내거나 보내지 않는다.
+        # 부르는 것은 그 요청을 안내받은 작성 세션이다. 전경 호출을 다시 하게 한다(횟수·오류에 세지 않음)
+        notify("[판정] %s 검증 보류 %s — 이 패치의 내장 Agent 검증 요청(%s)이 이미 열려 있다(%s). 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 한다(이미 돌고 있으면 --status)."
+               % (task, sha[:12], rid, st, task))
+        sys.exit(7)
+    if st == "pending":
+        say("독립 검증(내장 Agent): %s %s · 요청 %s" % (task, sha[:12], rid))
+        say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, task))
+        sys.exit(8)
+    if st == "running":  # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
+        say("독립 검증(내장 Agent): %s %s · 요청 %s 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status %s 로 판정을 본다."
+            % (task, sha[:12], rid, task))
+        sys.exit(8)
+    agent_result(rid, st)  # 그사이 끝났다: 부르라고 하지 않고 그 결과를 알린다
+
+
+def agent_result(rid, st):
+    """요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다"""
+    global result, record, n, secs, tool, model, effort, rc, wait_s, why
+    f = "%s/%s.json" % (areq, rid)
+    result, record, n, secs = jq_r(f, "result", ""), jq_r(f, "record"), jq_r(f, "round"), jq_r(f, "seconds", h.Num("0"))
+    tool, model, effort, rc, wait_s, why = "claude-agent", jq_r(f, "model_used", jq_r_raw(f, "model")), \
+        jq_r(f, "effort_used", jq_r_raw(f, "effort")), 0, 0, ""
+    if st == "done":
+        finish()
+    if st == "expired":
+        if result == "ERROR":
+            why = "검증 에이전트를 띄웠지만 판정이 기록되지 않았다"
+            finish()
+        notify("[판정] %s 검증 보류 %s — 요청 %s 이 시작 전에 닫혔다: %s(횟수·오류에 세지 않음). herdr-verify %s 를 다시 부른다."
+               % (task, sha[:12], rid, jq_r(f, "why", "요청 수명이 지났다"), task))
+        sys.exit(7)
+    notify("[판정] %s 검증 보류 %s — 요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % (task, sha[:12], rid))
+    sys.exit(7)
+
+
+def jq_r_raw(path, key):
+    """'.a // .b'의 .b 값(jq_r의 alt로 넘긴다). 없으면 None"""
+    try:
+        for d in h.jq_load(read_bytes(path)):
+            return h.jq_index(d, key)
+    except (OSError, ValueError, h.JqError):
+        pass
+    return None
+
 
 # 같은 작업의 앞 판정(다른 패치). 있으면 지적한 항목과 고친 부분만 다시 본다
-last="$(awk -F'\t' -v t="$task" 'NR > 1 && $4 == t && $8 != "ERROR" { r = $8 "\t" $6 "\t" $9 } END { print r }' "$tsv" 2>/dev/null)"
+last = ""
+if h.awk_rows(tsv) is not None:
+    for _f in tsv_rows():
+        if h.awk_eq(col(_f, 4), task) and col(_f, 8) != "ERROR":
+            last = "\t".join((col(_f, 8), col(_f, 6), col(_f, 9)))
 
-n=$((rounds + 1))
-record="$dir/verify/$safe-${sha:0:12}-$n.md"
-[[ -e "$record" ]] && record="${record%.md}-$(date +%s).md" # 앞 시도가 ERROR였으면 같은 번호가 남아 있다
-wt="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/$HERDR_PROJECT/$HERDR_ROLE-$safe"
-mkdir -p "$(dirname "$wt")"
+n = h.bash_int(rounds or "0") + 1
+record = "%s/verify/%s-%s-%d.md" % (dir_, safe, sha[:12], n)
+if os.path.exists(record):  # 앞 시도가 ERROR였으면 같은 번호가 남아 있다
+    record = "%s-%d.md" % (record[:-3], int(time.time()))
+wt = "%s/herdr/verify/%s/%s-%s" % (h.cache_home(), PROJECT, ROLE, safe)
+os.makedirs(os.path.dirname(wt), exist_ok=True)
 # 잠금: 같은 역할·같은 작업의 검증은 한 번에 하나만 돈다. 뒤 것은 앞 것이 끝날 때까지 기다리고 앞 것의 폴더를 지우지 않는다.
-# 폴더 만들기(mkdir)는 맥·리눅스 모두 한 번에 하나만 성공하므로 flock 이 없는 기계에서도 걸린다(flock 이 있어도 이 방법 하나만 쓴다).
-# 잠금 폴더에 쥔 프로세스 번호를 적는다. 그 프로세스가 없으면(죽음) 버려진 잠금으로 보고 걷은 뒤 넘어간다.
-lk="$wt.lockd" waited=""
-while ! mkdir "$lk" 2>/dev/null; do
-  holder="$(cat "$lk/pid" 2>/dev/null)"
-  # 번호가 없으면 막 만든 중이거나 적기 전에 죽은 것이다. 1분이 지나도 없으면 버려진 것으로 본다
-  if { [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; } || { [[ -z "$holder" && -n "$(find "$lk" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; }; then
-    echo "버려진 잠금을 걷는다(쥔 프로세스 ${holder:-번호 없음}이 없다): $lk" >&2
-    mv "$lk" "$lk.stale.$$" 2>/dev/null && rm -rf "$lk.stale.$$"
-    continue
-  fi
-  [[ -z "$waited" ]] && { waited=1; echo "같은 작업의 검증(프로세스 ${holder:-?})이 돌고 있어 끝나기를 기다린다: $lk" >&2; }
-  sleep 2
-done
-echo $$ >"$lk/pid"
-release() { [[ "$(cat "$lk/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$lk"; return 0; }
-trap release EXIT
+# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
+h.lock(wt)
+
+
+def release():
+    h.unlock(wt)
+
+
+h.ExitTrap.set(release)
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
-reuse_verdict
-[[ -e "$record" ]] && record="${record%.md}-$(date +%s).md" # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
-git worktree prune 2>/dev/null
-[[ -e "$wt" ]] && { git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; } # 잠금을 쥐었으니 남은 폴더는 끝난 검증의 것이다
-git worktree add -q --detach "$wt" "$sha" || { echo "검증용 worktree를 만들지 못했다: $wt" >&2; exit 2; }
+reuse_verdict()
+read_spec()
+# 같은 역할·작업의 열린 요청(상태 표: core/hooks/verify-agent.py 머리 주석 S-E·S-F): 같은 패치면 그 요청을 다시 알리고,
+# 다른 패치의 시작 전 요청·수명이 지난 요청·Agent 호출이 오류로 끝난 요청(S-M)은 닫는다. 다른 패치가 실행 중이면 닫지 않고 보류한다(그 worktree를 덮지 않게).
+# 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
+if agent or worker_tool == "claude":
+    os.makedirs(areq, exist_ok=True)
+    # hook이 실패했거나 답이 약속한 꼴(빈 값, "OPEN <ID>", "BUSY <ID>")이 아닌데 열린 요청이 없다고 읽으면 아래에서 실행 중인 검증의
+    # worktree를 지운다
+    _rc, opened = run(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha])
+    if _rc != 0:
+        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 %s). 검증 worktree를 건드리지 않고 멈춘다." % areq)
+        sys.exit(2)
+    _m = re.fullmatch(r"(OPEN|BUSY) ([A-Za-z0-9._-]+)", opened)
+    if not _m and opened:
+        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending의 답을 읽을 수 없다: %s). 검증 worktree를 건드리지 않고 멈춘다." % opened)
+        sys.exit(2)
+    if _m and _m.group(1) == "OPEN":
+        agent_stage(_m.group(2))
+    if _m and _m.group(1) == "BUSY":
+        busy_sha = jq_r("%s/%s.json" % (areq, _m.group(2)), "sha")
+        notify("[판정] %s 검증 보류 %s — 앞 검증 요청(패치 %s, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 %s)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha %s %s 로 보고, 기록된 뒤 다시 보낸다."
+               % (task, sha[:12], busy_sha[:12], _m.group(2), busy_sha, task))
+        sys.exit(7)
+    error_cap()
+if os.path.exists(record):  # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
+    record = "%s-%d.md" % (record[:-3], int(time.time()))
+call(["git", "worktree", "prune"], quiet_err=True)
+if os.path.exists(wt):  # 잠금을 쥐었으니 남은 폴더는 끝난 검증의 것이다
+    if call(["git", "worktree", "remove", "--force", wt], quiet_err=True) != 0:
+        rm_rf(wt)
+if call(["git", "worktree", "add", "-q", "--detach", wt, sha]) != 0:
+    err("검증용 worktree를 만들지 못했다: %s" % wt)
+    sys.exit(2)
 # 끝날 때(끝 신호 포함)는 이 실행이 만든 폴더만 지운다. 표를 넣어 두고, 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다
-own="$$-$(date +%s)-$RANDOM"; printf '%s\n' "$own" >"$wt/.herdr-owner"
-cleanup() {
-  if [[ "$(cat "$wt/.herdr-owner" 2>/dev/null)" == "$own" ]]; then git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; fi
-  git worktree prune 2>/dev/null; release
-}
-trap cleanup EXIT
-out_file="$wt/.herdr-verdict.md" last_msg="$wt/.herdr-last-message.md"
+own = "%d-%d-%d" % (os.getpid(), int(time.time()), int.from_bytes(os.urandom(2), "big") % 32768)
+write_text(wt + "/.herdr-owner", own + "\n")
 
-utf8_clean() { # 잘못된 UTF-8 바이트를 버린다
-  if command -v iconv >/dev/null; then iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; else python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "ignore"))'; fi
-}
 
-prompt="$(
-  cat <<EOF
-너는 독립 검증자다. 다른 세션이 만든 변경을 검증하고 판정만 한다. 제품 코드를 고치거나 커밋하지 않는다.
+def cleanup():
+    if h.cat(wt + "/.herdr-owner") == own:
+        if call(["git", "worktree", "remove", "--force", wt], quiet_err=True) != 0:
+            rm_rf(wt)
+        if waitdir:
+            rm_rf(waitdir)
+    call(["git", "worktree", "prune"], quiet_err=True)
+    release()
 
-- 위치: $wt (커밋 ${sha} 에 고정한 검증 전용 worktree). 여기서만 실행한다. 재현에 필요한 파일은 여기에 임시로 만든다.
-- 변경 범위: git diff ${base} ${sha} (기본 브랜치와 갈라진 곳부터). 움직이는 기본 브랜치와 비교하지 않는다.
+
+h.ExitTrap.set(cleanup)
+out_file, last_msg, waitdir = wt + "/.herdr-verdict.md", wt + "/.herdr-last-message.md", wt + ".queue-wait"
+
+
+def make_prompt():
+    """지금 agent 기준의 검증 프롬프트(내장 Agent로 바뀌면 다시 만든다: 시간 안내, 위치 안내, 메모)"""
+    if agent:
+        limit = "이 검증 요청은 만든 때부터 판정까지 합쳐 %d초 안에 끝나야 한다(대기열 대기 포함. 넘기면 판정을 채택하지 않는다)." \
+            % (h.bash_int(E["HERDR_VERIFY_TIMEOUT"]) + h.bash_int(E["HERDR_VERIFY_WAIT_MAX"]))
+    else:
+        limit = "대기열에서 기다린 시간은 이 검증의 실행 시간 제한(%s초)에 세지 않는다(대기 상한 %s초)." % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
+    out = """너는 독립 검증자다. 다른 세션이 만든 변경을 검증하고 판정만 한다. 제품 코드를 고치거나 커밋하지 않는다.
+
+- 위치: {wt} (커밋 {sha} 에 고정한 검증 전용 worktree). 여기서만 실행한다. 재현에 필요한 파일은 여기에 임시로 만든다.
+- 변경 범위: git diff {base} {sha} (기본 브랜치와 갈라진 곳부터). 움직이는 기본 브랜치와 비교하지 않는다.
 - 커밋 메시지, 주석, 문서의 설명은 근거가 아니다. 아래 [배정]의 수용 기준마다 실제로 실행하거나 코드를 읽어 확인한다.
 - 사용자가 쓰는 경로를 실행한다. 테스트 통과만으로 기능이 동작한다고 판정하지 않는다.
 - [배정]에 "독립 검증" 항목이 있으면 그 항목을 적힌 순서(위험이 큰 것부터)대로 본다. 수용 기준 전체를 다시 하지 않는다.
-- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 $BIN/herdr-queue run --role ${HERDR_ROLE}-verify -- <명령> 으로 돌린다. 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
-- 차단 기준: 재현 명령과 출력으로 증명한 것만 막는다. 사용자가 겪을 버그, 실패한 검사, 이번 변경으로 틀려진 문서가 해당한다. 이미 있던 문제, 스타일, 가능성만 있는 위험은 막지 않고 후속 제안으로 적는다. 찾은 문제를 사소하다고 넘기지 말고 이 기준으로 나눈다.
-- 기록: ${out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
-- 끝나면 마지막 메시지에 판정 줄을 한 번 더 쓴다.
-EOF
-  if [[ -n "$last" ]]; then
-    IFS=$'\t' read -r lr ls lp <<<"$last"
-    echo
-    echo "[다시 검증] 같은 작업의 앞 판정은 $lr(${ls:0:12})이고 기록은 아래에 있다. 이번에는 그 차단 지적이 고쳐졌는지와, 고친 부분이 새 문제를 만들지 않았는지만 본다."
-    if git merge-base --is-ancestor "$ls" "$sha" 2>/dev/null; then echo "고친 부분: git diff ${ls} ${sha}"; else echo "앞 판정의 커밋이 이 커밋의 조상이 아니다(rebase). 전체 범위에서 지적 항목을 다시 본다."; fi
-    echo "--- 앞 판정 기록($lp). 아래는 앞부분이다. 더 필요하면 그 파일을 직접 읽는다"
-    # 바이트로 자르면 한글 중간이 끊겨 도구가 프롬프트를 거절한다(ohmystock 2026-11-12, 3회). 깨진 끝 글자를 버린다
-    head -c 8000 "$lp" 2>/dev/null | utf8_clean
-  fi
-  if [[ -n "$focus" ]]; then
-    echo
-    echo "[작성 세션의 메모] 지적에 대한 작성 세션의 반박 또는 확인 요청이다. 근거로 삼지 말고 적힌 명령을 직접 실행해 확인한다."
-    printf '%s\n' "$focus"
-  fi
-  echo
-  echo "--- [배정] 원문"
-  printf '%s\n' "$spec"
-)"
-prompt="$(printf '%s' "$prompt" | utf8_clean)"
+- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 {bin}/herdr-queue run --role {role}-verify -- <명령> 으로 돌리고 전경에서 끝까지 기다린다. 백그라운드로 넣고 응답을 끝내지 않는다(한 번의 실행이 도구의 시간 제한에 걸리면 다시 불러 이어 기다린다). {limit} 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
+- 차단 기준: 재현 명령과 출력으로 증명한 것만 막는다. 사용자가 겪을 버그, 실패한 검사, 이번 변경으로 틀려진 문서가 해당한다. 이미 있던 문제, 스타일, 가능성만 있는 위험은 막지 않고 후속 제안으로 적으며, 그것으로 작업 범위를 넓히지 않는다. 다시 검증할 때는 이미 확인한 범위를 다시 훑지 않고 새 수정과 아직 풀리지 않은 위험만 본다. 찾은 문제를 사소하다고 넘기지 말고 이 기준으로 나눈다.
+- 기록: {out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
+- 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
+""".format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=out_file)
+    # 검증 위치의 사본은 검증받는 변경이 고쳤을 수 있어, 그 저장소의 메인 체크아웃 파일을 가리킨다
+    if is_s(main + "/.agents/project/instructions.md"):
+        out += "- 프로젝트 공통 지침: %s/.agents/project/instructions.md 를 읽고 그 규약·검사 명령을 기준으로 삼는다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다.\n" % main
+    if is_s(main + "/.agents/project/verifier.md"):
+        out += "- 프로젝트 검증 지침: %s/.agents/project/verifier.md 를 읽고 그 항목도 확인한다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다.\n" % main
+    if agent:
+        out += ("- 너는 작성 세션 안의 서브에이전트(herdr-verifier)로 돈다. 작업 폴더가 위 위치가 아니므로 명령은 모두 cd %s && … 로 실행한다. 판정은 하네스가 네 최종 보고(SubagentHandback으로 넘기면 그 message, 아니면 마지막 메시지)의 마지막 줄로 기록한다. herdr-report·hc로 보고하지 않는다.\n" % wt)
+    if last:
+        lr, ls_, lp = h.ifs_read(last.split("\n")[0], 3)
+        out += "\n[다시 검증] 같은 작업의 앞 판정은 %s(%s)이고 기록은 아래에 있다. 이번에는 그 차단 지적이 고쳐졌는지와, 고친 부분이 새 문제를 만들지 않았는지만 본다.\n" % (lr, ls_[:12])
+        if call(["git", "merge-base", "--is-ancestor", ls_, sha], quiet_err=True) == 0:
+            out += "고친 부분: git diff %s %s\n" % (ls_, sha)
+        else:
+            out += "앞 판정의 커밋이 이 커밋의 조상이 아니다(rebase). 전체 범위에서 지적 항목을 다시 본다.\n"
+        out += "--- 앞 판정 기록(%s). 아래는 앞부분이다. 더 필요하면 그 파일을 직접 읽는다\n" % lp
+        # 바이트로 자르면 한글 중간이 끊겨 도구가 프롬프트를 거절한다(ohmystock 2026-11-12, 3회). 깨진 끝 글자를 버린다
+        try:
+            with open(lp, "rb") as fh:
+                out += h.utf8_clean(fh.read(8000))
+        except OSError:
+            pass
+    if focus and (not agent or last):  # 내장 Agent는 앞 판정이 있을 때(반박)만 작성 세션의 메모를 넘긴다
+        out += "\n[작성 세션의 메모] 지적에 대한 작성 세션의 반박 또는 확인 요청이다. 근거로 삼지 말고 적힌 명령을 직접 실행해 확인한다.\n%s\n" % focus
+    out += "\n--- [배정] 원문\n%s\n" % spec
+    return h.chomp(h.utf8_clean(out))
+
+
+prompt = make_prompt()
 
 # 검증 세션이 이 세션의 hook(보고 강제, 받은 지시 기록)을 타지 않게 역할을 지운다. 바깥 Claude 세션의 표지도 지운다
-UNSETS=(-u HERDR_ROLE -u HC_TERMINAL_ID -u HERDR_VERIFY_NOTIFY)
-for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_ENTRYPOINT \
-  CLAUDE_CODE_EXECPATH CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SSE_PORT CLAUDE_PID CLAUDE_EFFORT; do
-  UNSETS+=(-u "$v")
-done
-TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout -k 30 "$HERDR_VERIFY_TIMEOUT")
-run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, secs, result를 남긴다
-  if [[ "$tool" == codex ]]; then
-    PERM=(--sandbox workspace-write); [[ "$HERDR_AUTONOMOUS" == 1 ]] && PERM=(--dangerously-bypass-approvals-and-sandbox)
-    AGENT=(codex exec "${PERM[@]}" --skip-git-repo-check -m "$model" -c "model_reasoning_effort=\"$effort\"" -C "$wt" -o "$last_msg" -)
-  else
-    PERM=(--permission-mode acceptEdits); [[ "$HERDR_AUTONOMOUS" == 1 ]] && PERM=(--dangerously-skip-permissions)
-    AGENT=(claude -p "${PERM[@]}" --model "$model" --effort "$effort" --no-chrome --settings "$BIN/../config/claude-slim-settings.json")
-  fi
-  echo "독립 검증: $task ${sha:0:12} · $tool $model/$effort · 범위 ${base:0:12}..${sha:0:12} · ${n}회째"
-  start=$(date +%s)
-  printf '%s\n' "$prompt" >"$wt/.herdr-prompt.md"
-  # 검증 세션을 이 프로세스의 자식으로 바로 띄운다(exec). 이 실행기가 TERM을 받으면(검사 FAIL로 취소) 그 세션도 끝낸다
-  apid=""
-  trap '[[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
-  # 검증 세션은 자기 scope(cgroup)에서 메모리 상한을 두고 돈다. OOM이 나도 이 검증만 끝난다
-  (cd "$wt" && exec "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
-    env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" \
-    "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr") &
-  apid=$!
-  wait "$apid"
-  rc=$?
-  trap - TERM INT
-  secs=$(($(date +%s) - start))
+UNSETS = ["HERDR_ROLE", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_DETACHED", "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION",
+          "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+          "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT"]
+# 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 아래 감시 프로세스가 잰다
+TIMEOUT = ["timeout", "-k", "30", str(h.bash_int(E["HERDR_VERIFY_TIMEOUT"]) + h.bash_int(E["HERDR_VERIFY_WAIT_MAX"]))] \
+    if which("timeout") else []
+start = ""
 
-  # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 BLOCKED
-  if [[ -s "$out_file" ]]; then cp "$out_file" "$record"
-  elif [[ -s "$last_msg" ]]; then cp "$last_msg" "$record"
-  else cp "$wt/.herdr-stdout" "$record" 2>/dev/null || : >"$record"
-  fi
-  result="$(grep -m1 -oE '판정:[[:space:]]*(PASS|ISSUES|BLOCKED)' "$record" | grep -oE 'PASS|ISSUES|BLOCKED')"
-  if [[ -z "$result" ]]; then
-    # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
-    result=ERROR
-    { echo "판정 없음(ERROR, 검증 횟수에 세지 않음)"; echo; echo "검증 세션이 판정 줄을 남기지 않았다(끝 코드 $rc, ${secs}초, 124면 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT})."
-      echo "--- stderr 끝부분"; tail -n 30 "$wt/.herdr-stderr" 2>/dev/null; echo "--- 남긴 내용"; cat "$record"; } >"$record.tmp" && mv "$record.tmp" "$record"
-  fi
-}
-run_agent
+
+def mtime_of(f):
+    try:
+        return repr(os.stat(f).st_mtime)
+    except OSError:
+        return ""
+
+
+def queue_waited(now):
+    """지금(epoch) → 이 검증 세션의 herdr-queue가 기다린 초(소수). 구간이 겹치면 한 번만 센다"""
+    spans = []
+    for f in sorted(glob.glob(glob.escape(waitdir) + "/*")):
+        if not os.path.isfile(f):
+            continue
+        try:
+            with open(f, "rb") as fh:
+                first = fh.readline().decode("utf-8", "surrogateescape").rstrip("\n")
+        except OSError:
+            continue
+        parts = re.split(r"[ \t]+", first.strip(" \t"), 1)
+        s = parts[0] if parts else ""
+        e = parts[1].rstrip(" \t") if len(parts) > 1 else ""
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", s):
+            continue
+        if not e:  # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
+            pid = os.path.basename(f).split("-")[0]
+            e = now if h.alive(pid) else mtime_of(f)
+        sv, ev = float(s), h.awk_num(e)
+        spans.append((sv, max(ev, sv)))  # 끝이 시작보다 앞서면(정밀도 차) 0초로 본다
+    t = cs = ce = 0.0
+    for a, b in sorted(spans):
+        if a > ce:
+            t += ce - cs
+            cs, ce = a, b
+        elif b > ce:
+            ce = b
+    return "%.3f" % (t + ce - cs)
+
+
+def over(u, q):
+    """실행 초, 대기 초 → 넘은 상한(run|wait). 넘지 않았으면 빈 값"""
+    if h.awk_num(u) >= h.awk_num(E["HERDR_VERIFY_TIMEOUT"]):
+        return "run"
+    if h.awk_num(q) >= h.awk_num(E["HERDR_VERIFY_WAIT_MAX"]):
+        return "wait"
+    return ""
+
+
+def fork(body):
+    """셸의 ( … ) & : 같은 프로그램의 자식 프로세스로 body를 돌리고 그 끝 코드로 끝낸다"""
+    h.flush()
+    pid = os.fork()
+    if pid:
+        return pid
+    code = 1
+    try:
+        h.ExitTrap.func = None
+        h.bg_signals()
+        code = body()
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    except BaseException:  # noqa: B902 — 자식은 어떤 경우에도 부모의 정리를 돌지 않고 끝난다
+        code = 1
+    finally:
+        h.flush()
+        os._exit(code if isinstance(code, int) else 0)
+
+
+def wait_rc(pid):
+    """wait pid 의 $? (신호로 죽으면 128+신호). 이미 거둔 것이면 127"""
+    try:
+        _, status = os.waitpid(pid, 0)
+    except ChildProcessError:
+        return 127
+    return os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else \
+        (os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status))
+
+
+def wait_sh(pid):
+    return h.rc_of(wait_rc(pid))
+
+
+def watchdog(apid):
+    """검증 세션 실행기 PID. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다"""
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    waited, used = "0", "0"
+    while h.alive(apid) and not os.path.exists(waitdir + "/.end"):  # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
+        # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
+        m = h.awk_num(E["HERDR_VERIFY_POLL"])
+        m = min(m, h.bash_int(E["HERDR_VERIFY_TIMEOUT"]) - h.awk_num(used), h.awk_num(E["HERDR_VERIFY_WAIT_MAX"]) - h.awk_num(waited))
+        nap(float("%.2f" % max(m, 0.2)))
+        if os.path.exists(waitdir + "/.end"):
+            return 0
+        now = now_f()
+        waited = queue_waited(now)
+        used = "%.3f" % (float(now) - float(start) - float(waited))
+        why_ = over(used, waited)
+        if not why_:
+            continue
+        # 잰 때(now)를 함께 적는다. 끝난 뒤에 잰 사유는 아래에서 버린다
+        write_text(waitdir + "/.reason", "%s %s %s %s\n" % (why_, used, waited, now))
+        try:
+            os.kill(apid, signal.SIGTERM)  # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
+        except OSError:
+            pass
+        for _ in range(40):
+            if not h.alive(apid):
+                return 0
+            nap(1)
+        c = h.cat(waitdir + "/.child")
+        for target in (("pg", c), ("p", apid)):  # 검증 세션의 프로세스 묶음째
+            try:
+                if target[0] == "pg":
+                    os.killpg(int(target[1]), signal.SIGKILL)
+                else:
+                    os.kill(target[1], signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        return 0
+    return 0
+
+
+def session(agent_argv):
+    """검증 세션 실행기(셸 판의 ( … ) & 묶음): 세션을 자기 프로세스 묶음에서 띄우고, 끝난 때를 적고, 남은 묶음을 거둔다"""
+    try:
+        os.chdir(wt)
+    except OSError as e:
+        err("%s: line 534: cd: %s: %s" % (sys.argv[0], wt, e.strerror))
+        return 2
+    os.environ["PWD"] = wt
+    args = [BIN + "/herdr-scope", "%s-%s-verify" % (PROJECT, ROLE), E["HERDR_HEAVY_MEM_MAX"], "--", "env"] + \
+        [a for v in UNSETS for a in ("-u", v)] + \
+        ["ENABLE_CLAUDEAI_MCP_SERVERS=false", "HERDR_VERIFY_RECORD=" + out_file, "HERDR_QUEUE_WAIT_DIR=" + waitdir] + TIMEOUT + agent_argv
+    try:
+        fin = open(wt + "/.herdr-prompt.md", "rb")
+        fout = open(wt + "/.herdr-stdout", "wb")
+        ferr = open(wt + "/.herdr-stderr", "wb")
+        p = subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr,
+                             preexec_fn=lambda: (os.setpgid(0, 0), signal.signal(signal.SIGINT, signal.SIG_DFL),
+                                                 signal.signal(signal.SIGQUIT, signal.SIG_DFL)))
+    except OSError as e:
+        err("%s: %s" % (args[0], e.strerror))
+        with open(waitdir + "/.end", "w") as fh:
+            fh.write(now_f() + "\n")
+        return 126 if isinstance(e, PermissionError) else 127
+    c = p.pid
+    try:
+        os.setpgid(c, c)  # 셸처럼 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
+    except OSError:
+        pass
+    write_text(waitdir + "/.child", "%d\n" % c)
+
+    def pass_term(*_):
+        try:
+            p.send_signal(signal.SIGTERM)
+        except OSError:
+            pass
+    signal.signal(signal.SIGTERM, pass_term)
+    signal.signal(signal.SIGINT, pass_term)
+    r = h.rc_of(p.wait())
+    write_text(waitdir + "/.end", now_f() + "\n")
+
+    # timeout이 만든 프로세스 묶음(그 PID)에 아직 산 것이 있으면(검증자가 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
+    def group_alive():
+        _rc, o = run(["ps", "-eo", "pgid=,stat="], quiet_err=True)
+        return any(len(x.split()) >= 2 and x.split()[0] == str(c) and not x.split()[1].startswith("Z") for x in o.split("\n"))
+    if group_alive():
+        try:
+            os.killpg(c, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(50):
+            if not group_alive():
+                break
+            nap(0.1)
+        if group_alive():
+            try:
+                os.killpg(c, signal.SIGKILL)
+            except OSError:
+                pass
+    return r
+
+
+def run_agent():
+    """지금 tool·model·effort로 검증 세션을 돌리고 rc, secs, result를 남긴다"""
+    global start, rc, secs, wait_s, why, result
+    if tool == "codex":
+        perm = ["--dangerously-bypass-approvals-and-sandbox"] if E["HERDR_AUTONOMOUS"] == "1" else ["--sandbox", "workspace-write"]
+        agent_argv = ["codex", "exec"] + perm + ["--skip-git-repo-check", "-m", model, "-c", "model_reasoning_effort=\"%s\"" % effort,
+                                                 "-C", wt, "-o", last_msg, "-"]
+    else:
+        perm = ["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else ["--permission-mode", "acceptEdits"]
+        agent_argv = ["claude", "-p"] + perm + ["--model", model, "--effort", effort, "--no-chrome",
+                                                "--settings", BIN + "/../config/claude-slim-settings.json"]
+    say("독립 검증: %s %s · %s %s/%s · 범위 %s..%s · %d회째" % (task, sha[:12], tool, model, effort, base[:12], sha[:12], n))
+    start = now_f()
+    write_text(wt + "/.herdr-prompt.md", prompt + "\n")
+    # 검증 세션을 띄우고 끝난 때를 그 자리에서 적는다(실행기가 늦게 깨어나도 그 지연을 실행 시간에 세지 않게).
+    # 이 명령이 TERM을 받으면(검사 FAIL로 취소) 실행기에 넘겨 그 세션도 끝낸다
+    pids = {"a": 0, "w": 0}
+    rm_rf(waitdir)
+    os.makedirs(waitdir, exist_ok=True)
+
+    def cancel(*_):
+        if pids["w"]:
+            try:
+                os.kill(pids["w"], signal.SIGTERM)
+            except OSError:
+                pass
+            wait_rc(pids["w"])
+        if pids["a"]:
+            try:
+                os.kill(pids["a"], signal.SIGTERM)
+            except OSError:
+                pass
+            wait_rc(pids["a"])
+        say("독립 검증을 취소했다")
+        sys.exit(143)
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    for s in old:
+        if old[s] is not signal.SIG_IGN:
+            signal.signal(s, cancel)
+    pids["a"] = fork(lambda: session(agent_argv))
+    pids["w"] = fork(lambda: watchdog(pids["a"]))
+    rc = wait_sh(pids["a"])
+    end = h.cat(waitdir + "/.end")
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", end):
+        end = now_f()
+    try:
+        os.kill(pids["w"], signal.SIGTERM)
+    except OSError:
+        pass
+    wait_rc(pids["w"])
+    for s in old:
+        if old[s] is not signal.SIG_IGN:
+            signal.signal(s, old[s])
+    # 끝난 때로 다시 잰다. 감시 프로세스가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
+    waited = queue_waited(end)
+    used = "%.3f" % (float(end) - float(start) - float(waited))
+    secs = "%d" % (float(end) - float(start) + 0.5)
+    wait_s, run_s = "%d" % (float(waited) + 0.5), "%d" % (float(used) + 0.5)
+    # 시간 초과: 감시 프로세스가 세션이 끝나기 전에 상한을 넘었다고 잰 사유, 아니면 끝난 때 잰 실행·대기.
+    # (감시 프로세스의 사유는 대기열 프로세스가 끝 시각을 남기지 못하고 죽어 끝난 때 대기를 덜 세는 경우를 막는다)
+    stop_why = ""
+    reason = h.cat(waitdir + "/.reason").split("\n")[0] if os.path.isfile(waitdir + "/.reason") else ""
+    if reason:
+        f = re.split(r"[ \t]+", reason.strip(" \t"), 3)
+        r_why, r_at = (f[0] if f else ""), (f[3].rstrip(" \t") if len(f) > 3 else "")
+        if r_why and re.fullmatch(r"[0-9]+(\.[0-9]+)?", r_at) and float(r_at) <= float(end):
+            stop_why = r_why
+    stop_why = stop_why or over(used, waited)
+    if stop_why or rc == 124:  # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
+        rc = 124
+    if stop_why == "run":
+        why = "실행 시간 제한 HERDR_VERIFY_TIMEOUT=%s초를 넘었다(실행 %s초, 대기열 대기 %s초는 세지 않음)" % (E["HERDR_VERIFY_TIMEOUT"], used, waited)
+    elif stop_why == "wait":
+        why = "대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=%s초를 넘었다(대기 %s초, 실행 %s초)" % (E["HERDR_VERIFY_WAIT_MAX"], waited, used)
+    elif rc == 124:
+        why = "끝 코드 124: 바깥 시간 제한(실행 %s초 + 대기 %s초)이 끝났거나 도구가 124로 끝났다" % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
+    else:
+        why = ""
+
+    # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 ERROR(아래)
+    src = out_file if is_s(out_file) else last_msg if is_s(last_msg) else wt + "/.herdr-stdout"
+    try:
+        shutil.copyfile(src, record)
+    except OSError:
+        write_text(record, "")
+    result = verdict_in(record)
+    # 시간 초과(실행·대기 상한, 바깥 timeout)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
+    # 상한 뒤에 쓴 판정이거나, 먼저 써 두고 확인을 끝내지 못한 판정이다
+    late = ""
+    if rc == 124 and result:
+        late, result = result, ""
+    if not result:
+        # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
+        result = "ERROR"
+        what = "검증 세션이 시간 상한을 넘겨 끝나 기록의 판정(%s)을 채택하지 않았다" % late if late else "검증 세션이 판정 줄을 남기지 않았다"
+        head = "판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n%s(끝 코드 %s, %s초 중 대기열 대기 %s초·실행 %s초%s).\n--- stderr 끝부분\n" \
+            % (what, rc, secs, wait_s, run_s, ". " + why if why else "")
+        try:
+            with open(wt + "/.herdr-stderr", "rb") as fh:
+                tail = h.tail_bytes(fh.read(), 30)
+        except OSError:
+            tail = b""
+        with open(record, "rb") as fh:
+            body = fh.read()
+        with open(record + ".tmp", "wb") as fh:
+            fh.write(head.encode("utf-8", "surrogateescape") + tail + "--- 남긴 내용\n".encode() + body)
+        os.rename(record + ".tmp", record)
+
+
+_VERDICT_LINE = re.compile(rb"\xed\x8c\x90\xec\xa0\x95:[ \t\n\v\f\r]*(PASS|ISSUES|BLOCKED)")
+
+
+def verdict_in(path):
+    """grep -m1 -oE '판정:[[:space:]]*(PASS|ISSUES|BLOCKED)' | grep -oE 'PASS|ISSUES|BLOCKED': 판정 줄이 처음 나온 줄의 판정들"""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return ""
+    for line in data.split(b"\n"):
+        found = [m.group(1).decode() for m in _VERDICT_LINE.finditer(line)]
+        if found:
+            return "\n".join(found)
+    return ""
+
+
+if agent:  # 내장 Agent: claude -p를 띄우지 않는다(agent_create는 늘 끝낸다)
+    agent_create()
+    sys.exit(2)
+run_agent()
 # codex가 판정 없이 곧바로 끝났으면(로그인·모델 거절 등) 쓰지 못한 것으로 보고 대체 도구로 한 번 더 돌린다.
 # 시간 초과(124)는 도구를 못 쓴 것이 아니므로 바꾸지 않는다. codex 실패는 기록에 남기되 verdicts.tsv의 ERROR로 세지 않는다
-if [[ "$result" == ERROR && "$tool" == codex && "$rc" != 124 ]] && use_fallback "codex가 판정 없이 끝났다(끝 코드 $rc)"; then
-  failed="$(cat "$record")"
-  git -C "$wt" reset -q --hard "$sha" 2>/dev/null; git -C "$wt" clean -qfdx 2>/dev/null
-  run_agent
-  { cat "$record"; echo; echo "--- 앞서 codex가 판정 없이 끝나 ${tool}로 다시 돌렸다. codex 기록:"; printf '%s\n' "$failed"; } >"$record.tmp" && mv "$record.tmp" "$record"
-fi
-[[ -s "$tsv" ]] || printf 'epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n' >"$tsv"
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" "$task" \
-  "$base" "$sha" "$patch" "$result" "$record" "$tool" "$model" "$effort" "$secs" >>"$tsv"
-
-case "$result" in
-  PASS) notify "[판정] $task PASS ${sha:0:12} $record — herdr-report \"[완료] $task …\"로 보낸다(판정이 자동으로 붙는다)."; exit 0 ;;
-  ISSUES) notify "[판정] $task ISSUES ${sha:0:12} $record — 기록의 차단 지적을 고쳐 커밋하고 다시 보낸다(지적 항목만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘긴다. 남은 횟수 $((HERDR_VERIFY_MAX_ROUNDS - n))번."; exit 1 ;;
-  ERROR) notify "[판정] $task ERROR ${sha:0:12} $record — 검증 도구가 판정 없이 끝났다(끝 코드 $rc, ${secs}초). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 $((errors + 1))/${HERDR_VERIFY_MAX_ERRORS})."; exit 6 ;;
-  *) notify "[판정] $task BLOCKED ${sha:0:12} $record — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."; exit 4 ;;
-esac
+if result == "ERROR" and tool == "codex" and rc != 124:
+    if use_fallback("codex가 판정 없이 끝났다(끝 코드 %s)" % rc):
+        failed = h.cat(record)
+        call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
+        call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
+        write_text(wt + "/.herdr-owner", own + "\n")  # clean이 지운 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다
+        read_spec(soft=True)  # codex가 도는 사이 재배정됐으면 새 원문으로 요청을 만든다(옛 원문을 넘기지 않게)
+        use_agent()  # 워커가 Claude Code면 내장 Agent로(쓸 수 없으면 보류)
+        if agent:
+            prompt = make_prompt()  # 내장 Agent용으로 다시 만든다(첫 검증이면 메모를 빼고, 위치·시간 안내를 바꾼다)
+            write_text(record[:-3] + "-codex.md", failed + "\n")
+            agent_create(record[:-3] + "-codex.md")
+            sys.exit(2)
+        run_agent()
+        with open(record, "rb") as fh:
+            body = fh.read()
+        with open(record + ".tmp", "wb") as fh:
+            fh.write(body + ("\n--- 앞서 codex가 판정 없이 끝나 %s로 다시 돌렸다. codex 기록:\n%s\n" % (tool, failed)).encode("utf-8", "surrogateescape"))
+        os.rename(record + ".tmp", record)
+    elif fallback_unusable:
+        # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
+        notify("[판정] %s 검증 보류 %s — codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
+               % (task, sha[:12], rc, record, fallback_why, task))
+        sys.exit(7)
+if not is_s(tsv):
+    with open(tsv, "w", encoding="utf-8") as fh:
+        fh.write("epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n")
+with open(tsv, "ab") as fh:
+    fh.write(("\t".join([str(int(time.time())), h.now_iso(), ROLE, task, base, sha, patch, result, record, tool, model, effort, secs]) + "\n")
+             .encode("utf-8", "surrogateescape"))
+finish()

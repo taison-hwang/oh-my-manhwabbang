@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""빠른 파일 검사(herdr-check --files)가 볼 파일을 고르고 git 작업 트리 최상위별로 묶는다. herdr-check가 부른다.
+
+  herdr-check-files <하네스 프로젝트 루트> <파일…>
+출력은 NUL로 끝나는 항목이다. 묶음마다 최상위, 그 최상위의 파일들, 빈 항목(묶음 끝) 순서로 낸다.
+빼는 파일: 없는 파일, git 저장소 밖 파일(인계 폴더, 스크래치패드), 하네스 프로젝트와 다른 저장소의 파일. 이 프로젝트의 검사 명령은
+그 자리에 없거나 맞지 않는다. 같은 저장소의 worktree 파일은 남긴다(한 편집이 여러 worktree를 건드릴 수 있어 최상위별로 묶는다).
+하네스 프로젝트가 git 저장소가 아니면 파일의 소속을 알 수 없으므로 저장소로 가리지 않는다.
+"""
+import functools
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+
+
+def forget_inherited_repo():
+    """git hook 안이나 다른 저장소를 가리키는 셸에서 불리면 물려받은 GIT_DIR·GIT_WORK_TREE 등이 -C로 준 자리 대신 그 저장소를 답하게 한다.
+    GIT_CEILING_DIRECTORIES는 git이 알려 주는 목록(--local-env-vars)에 없지만, 저장소 최상위를 가리면 그 아래 파일을 저장소 밖으로 보게 한다."""
+    names = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for name in [*os.fsdecode(names.stdout).split(), "GIT_CEILING_DIRECTORIES"]:
+        os.environ.pop(name, None)
+
+
+@functools.lru_cache(maxsize=None)
+def rev_parse(cwd, *args):
+    """git rev-parse 결과. git 저장소가 아니면 None."""
+    done = subprocess.run(["git", "-C", cwd, "rev-parse", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return os.fsdecode(done.stdout).rstrip("\n") if done.returncode == 0 else None
+
+
+def common_dir(cwd):
+    return rev_parse(cwd, "--path-format=absolute", "--git-common-dir")
+
+
+def group_by_top(root, files):
+    own = common_dir(root)
+    groups = {}
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        top = rev_parse(os.path.dirname(path) or ".", "--show-toplevel")
+        if top is None or (own is not None and common_dir(top) != own):
+            continue
+        groups.setdefault(top, []).append(path)
+    return groups
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__.split("\n\n")[1].split("\n")[0].strip(), file=sys.stderr)
+        return 2
+    forget_inherited_repo()
+    for top, files in group_by_top(argv[1], argv[2:]).items():
+        sys.stdout.buffer.write(b"".join(os.fsencode(item) + b"\0" for item in [top, *files, ""]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

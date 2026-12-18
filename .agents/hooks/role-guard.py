@@ -3,11 +3,12 @@
 
 PreToolUse hook(Claude: Edit·Write·MultiEdit·NotebookEdit·Bash, Codex: apply_patch·셸). HERDR_ROLE=orchestrator일 때만 본다.
 막으면 끝 코드 2와 stderr로 이유와 맡길 곳을 돌려준다. 읽지 못하는 명령은 막지 않는다.
+hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남기고 편집과 git 변경만 막는다.
 herdr-usage --audit가 같은 규칙(classify_*)으로 지난 대화 기록을 센다. 규칙은 이 파일 한 곳에만 둔다.
 
 Orchestrator가 직접 써도 되는 곳(references/orchestrator.md 첫 문단):
   <저장소>/docs/status/ (작업 계획·상태판·결정 기록, 그 커밋), docs/progress/ (개발 과정 기록),
-  ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp, /dev
+  ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp(macOS의 /private/tmp 포함), /dev
 HERDR_ROLE_GUARD=0(harness.env)이면 막지 않는다.
 """
 import json
@@ -16,6 +17,10 @@ import re
 import shlex
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib  # noqa: E402
 
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "{", "}", "!"}
 REDIRECTS = {">", ">>", "&>", ">|", "&>>", ">&"}
@@ -69,7 +74,7 @@ def allowed_path(path, cwd=None):
         return None
     p = os.path.expanduser(path)
     if not os.path.isabs(p):
-        if re.match(r"^(\./)?docs/(status|progress)(/|$)", p):
+        if re.match(r"^docs/(status|progress)(/|$)", os.path.normpath(p)):  # `..`를 먼저 풀어야 docs/status/../../ 로 넘지 못한다
             return True
         if not cwd:
             return None
@@ -79,7 +84,8 @@ def allowed_path(path, cwd=None):
     if root and (p + "/").startswith(root + "/"):  # 저장소 안은 그 위치(/tmp 등)와 상관없이 상태 문서만
         return bool(STATE_DOCS.search(p[len(root):])) and "/.worktrees/" not in p
     tmp = os.environ.get("TMPDIR", "/tmp").rstrip("/") or "/tmp"
-    if p.startswith(("/dev/", "/proc/", "/tmp/", tmp + "/")) or p in ("/dev/null",):
+    # macOS는 /tmp와 TMPDIR 폴더가 /private 아래로 가는 링크이고, Claude Code의 scratchpad는 /private/tmp/claude-<uid>/에 있다
+    if p.startswith(("/dev/", "/proc/", "/tmp/", "/private/tmp/", tmp + "/", os.path.realpath(tmp) + "/")) or p in ("/dev/null",):
         return True
     if p.startswith(os.path.join(home(), ".claude", "herdr") + "/"):
         return True
@@ -208,7 +214,7 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
             continue
         if name == "herdr-check" and not any(a in ("--status", "--status-of") for a in args):
             found.append(("check", "herdr-check " + " ".join(args)))
-        elif name == "herdr-verify" and "--status" not in args and any(not a.startswith("-") for a in args):
+        elif name == "herdr-verify" and not any(a in ("--status", "--cancel") for a in args) and any(not a.startswith("-") for a in args):
             found.append(("check", "herdr-verify " + " ".join(args)))
         elif name == "herdr-queue" and args[:1] == ["run"]:
             found.append(("check", "herdr-queue run"))
@@ -222,8 +228,8 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
             found.append(("check", "python -m pytest"))
         elif name == "git":
             a = list(args)
-            while a and a[0] in ("-C", "-c"):
-                a = a[2:]
+            while a and a[0].startswith("-"):  # 하위 명령 앞의 전역 옵션(--no-pager, -C <폴더> 등)은 건너뛴다
+                a = a[2:] if a[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else a[1:]
             if not a:
                 continue
             sub, rest = a[0], a[1:]
@@ -255,7 +261,7 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
                     skip = False
                 elif x in ("-e", "-f", "--expression", "--file"):
                     scripted = skip = True
-                elif not x.startswith("-"):
+                elif x and not x.startswith("-"):  # BSD sed -i '' 의 빈 백업 접미사는 파일이 아니다
                     files.append(x)
             if not scripted:
                 files = files[1:]
@@ -336,13 +342,85 @@ def guard_off():
         return False
 
 
+def merge_mode():
+    """병합 방식(herdr_lib.merge_mode). 모르는 값이거나 읽지 못하면 None"""
+    env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.env")
+    return herdr_lib.merge_mode(env, quiet=True, timeout=5)
+
+
+def merge_acts(cmd):
+    """명령 → (git commit이 있나, [병합] 지시가 있나, 읽을 수 없는 hc send가 있나)"""
+    commit = order = unreadable = False
+    try:
+        toks = tokens_of(strip_heredocs(cmd)[0])
+    except ValueError:
+        return False, False, False
+    for seg in segments(toks):
+        words = [w for w in seg if not re.match(r"^[A-Za-z_]\w*=", w)] or [""]
+        while words and os.path.basename(words[0]) in WRAPPERS:
+            words = words[1:] or [""]
+        name, args = os.path.basename(words[0]), words[1:]
+        if name == "git":
+            a = list(args)
+            while a and a[0].startswith("-"):
+                a = a[2:] if a[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else a[1:]
+            commit = commit or (bool(a) and a[0] == "commit")
+        elif (name == "hc" and args[:1] == ["send"]) or name == "herdr-tell" or (name == "xargs" and "hc" in args):
+            msgs = [x for x in args[1:] if not x.startswith("-")] if name != "xargs" else ["$"]
+            order = order or any(x.lstrip().startswith("[병합]") for x in msgs)
+            unreadable = unreadable or any("$" in x or "`" in x for x in msgs)
+    return commit, order, unreadable
+
+
+def merge_rule(cmd):
+    """병합 방식이 막는 Orchestrator 명령 → 막는 이유, 없으면 None"""
+    commit, order, unreadable = merge_acts(cmd)
+    if not (commit or order or unreadable):
+        return None
+    mode = merge_mode()
+    if mode is None:
+        return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다." \
+            if (commit or order) else None
+    if mode == "user" and commit:
+        return "병합 방식이 user라 하네스는 기본 브랜치에 커밋하지 않는다. 상태 문서는 고치기만 하고 커밋은 사용자가 정한다."
+    if mode == "approve" and order and "승인:" not in cmd:
+        return "병합 방식이 approve라 [병합]에 \"승인: <사용자 승인 근거>\" 줄이 있어야 한다. 먼저 [승인요청]으로 사용자 승인을 받는다."
+    if mode == "approve" and unreadable:
+        return "병합 방식이 approve라 hc send의 메시지를 변수·명령 치환 없이 글로 적는다([병합]에 승인 줄이 있는지 봐야 한다)."
+    return None
+
+
+def report_broken(source, exc, raw):
+    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
+    import traceback
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
+    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
+    try:
+        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def main():
     if os.environ.get("HERDR_ROLE") != "orchestrator" or guard_off():
         return 0
+    raw = sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
-    except ValueError:
+        return judge(json.loads(raw))
+    except Exception as e:
+        # 고장 나면 지키던 동작(편집, 커밋·병합·이력 변경)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
+        report_broken("role-guard", e, raw)
+        if re.search(r'"tool_name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit|apply_patch)"', raw) or \
+                re.search(r"\bgit\b.*\b(commit|merge|rebase|push|reset|worktree)\b", raw):
+            print("role-guard: hook이 고장 나 이 편집·git 변경을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
+                  "하네스가 고쳐질 때까지 워커에게 맡기고, 꼭 필요하면 [차단]으로 Commander에 올린다.", file=sys.stderr)
+            return 2
         return 0
+
+
+def judge(data):
+    if not isinstance(data, dict):
+        raise ValueError("입력이 JSON 객체가 아니다")
     tool = data.get("tool_name") or ""
     ti = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
@@ -357,6 +435,11 @@ def main():
                 staged = git_files(cwd, "diff", "--cached", "--name-only")
                 changed = git_files(cwd, "ls-files", "--modified", "--others", "--exclude-standard") + staged
             found = classify_command(cmd, cwd, staged, changed=changed)
+            if not found:
+                why = merge_rule(cmd)
+                if why:
+                    print(f"role-guard: {why}", file=sys.stderr)
+                    return 2
     if not found:
         return 0
     kind, what = found[0]

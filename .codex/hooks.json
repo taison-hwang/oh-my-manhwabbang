@@ -51,6 +51,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel)\"/.agents/hooks/commander-input.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

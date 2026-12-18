@@ -182,6 +182,9 @@ def check_paths(paths: list[Path]) -> list[Problem]:
 
 
 def main(argv: list[str]) -> int:
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
     if not argv:
         print(__doc__.strip(), file=sys.stderr)
         return 2

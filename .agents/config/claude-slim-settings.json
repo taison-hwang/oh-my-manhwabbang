@@ -2,6 +2,7 @@
   "enabledPlugins": {
     "ponytail@ponytail": false,
     "rust-analyzer-lsp@claude-plugins-official": false,
-    "cc-plugin-you-should-know@builtin": false
+    "cc-plugin-you-should-know@builtin": false,
+    "chrome-devtools-mcp@claude-plugins-official": false
   }
 }
