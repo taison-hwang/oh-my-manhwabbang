@@ -1,10 +1,10 @@
 # 상태판
 
-갱신: 2026-12-19T21:29:21+09:00 (계약 13 시작 — E-76·E-77 판정 전 단계, OP-1 worker-1·IC-1 worker-2 배정. 계약 12 OPS-6은 사용자 기동 대기 그대로)
+갱신: 2026-12-19T22:47:22+09:00 (OP-1 [완료] 받아들임 → [병합] 보냄. IC-1은 검사·독립 검증 중. 계약 12 OPS-6은 사용자 기동 대기 그대로)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| OP-1 | OP | worker-1 | 진행(일반, 배정 21:29) — E-76 OPDS 조사·프로토타입·판정 초안 | 없음 | work-plan 계약 13, handoff orchestrator-drafts/assign-OP-1-2026-12-19.txt |
+| OP-1 | OP | worker-1(t17d) | 리뷰 — [완료] 6dc742e 받아들임(22:47), [병합] 보냄 | 없음 | 검사 PASS 6dc742e · 독립 검증 PASS 6dc742e(3회째, verify/OP-1-6dc742e82d07-3.md). 범위 기록 1파일 +314. 미정 결정 4건(D1~D4) |
 | IC-1 | IC | worker-2 | 진행(일반, 배정 21:29) — E-77 표시 보정 측정·프로토타입·판정 초안 | 없음 | work-plan 계약 13, handoff orchestrator-drafts/assign-IC-1-2026-12-19.txt |
 | CFG-1 | 설정 | worker-1(t179, 끔) | 끝(21:21, 커밋 없음) — .agents/harness.env HERDR_VERIFIER_MODEL=gpt-6.3-astra(TOOL codex·EFFORT high 그대로, 대체 claude·fable·high 그대로). 미확인: 실제 codex 호출에서 모델 수락(다음 독립 검증 때 처음 확인). harness.env 커밋 여부는 사용자 결정 대기 | 없음 | grep·git diff 직접 확인(이번 차이 한 줄), 워커가 herdr_lib.source_env로 읽은 값 일치, ~/.codex/models_cache.json slug |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
@@ -23,7 +23,7 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
-| OP-1 | 세션 worker-1 [완료] | 21:29 | [완료] OP-1(검사·독립 검증 PASS) | 12-20 03:29 (예측 3~4h: 조사+프로토타입+기록+검증, 근거 SG-1 유사 문서 작업) | hc read로 진행 확인, 진행 중이면 연장 |
+| OP-1 | 병합 worker-1(t17d) | 22:47 | [병합완료] OP-1 | 2026-12-19T23:45 (예측 30분, 문서 1파일 ff) | hc read t17d로 확인 |
 | IC-1 | 세션 worker-2 [완료] | 21:29 | [완료] IC-1(검사·독립 검증 PASS) | 12-20 03:29 (예측 3~4h, 같은 근거) | hc read로 진행 확인, 진행 중이면 연장 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
