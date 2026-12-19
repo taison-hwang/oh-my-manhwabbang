@@ -203,76 +203,64 @@ func seriesEncoding(books []index.BookRow) *string {
 // retries — and `404` when the series has no cover at all, which is the
 // FR-LIB-008 text-placeholder case.
 func (s *Server) handleSeriesCover(w http.ResponseWriter, r *http.Request) error {
+	req, mode, err := s.seriesCoverRequest(r)
+	if err != nil {
+		return err
+	}
+	return s.serveThumb(w, r, req, mode)
+}
+
+// seriesCoverRequest resolves `{sid}` to the thumbnail that is its cover.
+func (s *Server) seriesCoverRequest(r *http.Request) (thumbs.Request, cacheMode, error) {
+	var none thumbs.Request
 	if s.idx == nil || s.thumbs == nil {
-		return unavailable("the thumbnail cache is not available")
+		return none, 0, unavailable("the thumbnail cache is not available")
 	}
 	sid, err := pathID(r, "sid")
 	if err != nil {
-		return err
+		return none, 0, err
 	}
 	detail, err := s.idx.GetSeries(r.Context(), sid)
 	if err != nil {
 		if errors.Is(err, index.ErrNotFound) {
-			return notFound("no series with id %s", sid)
+			return none, 0, notFound("no series with id %s", sid)
 		}
-		return internalErr(err)
+		return none, 0, internalErr(err)
 	}
 	if detail.CoverKind == "" {
-		return notFound("series %s has no cover", sid)
+		return none, 0, notFound("series %s has no cover", sid)
 	}
 
+	// cover_kind='page' is a book's cover; otherwise it is a loose image in the
+	// series directory. RelPath is root-relative and is validated by
+	// internal/thumbs before it is joined through the root's os.Root
+	// (traversal layers 2 and 3).
+	req := thumbs.Request{
+		ID:             sid,
+		Priority:       thumbs.PriorityCover,
+		ContentVersion: detail.CoverCV,
+		RootName:       detail.RootName,
+		RelPath:        detail.CoverRelPath,
+	}
+	version := detail.CoverCV
 	if detail.CoverKind == "page" {
 		b, err := s.idx.GetBook(r.Context(), detail.CoverBookID)
 		if err != nil {
-			return internalErr(err)
+			return none, 0, internalErr(err)
 		}
-		req, c, err := s.coverInputs(r, b)
-		if err != nil {
-			return err
+		var c BookCoverResult
+		if req, c, err = s.coverInputs(r, b); err != nil {
+			return none, 0, err
 		}
-		width, err := s.thumbWidth(r)
-		if err != nil {
-			return err
-		}
-		req.Width = width
-		mode, err := versionMode(r, c.CoverCV)
-		if err != nil {
-			return err
-		}
-		return s.serveThumb(w, r, req, mode)
+		version = c.CoverCV
 	}
-	width, err := s.thumbWidth(r)
-	if err != nil {
-		return err
+	if req.Width, err = s.thumbWidth(r); err != nil {
+		return none, 0, err
 	}
-	// §5.3's ?v= rules apply here unchanged (arch §7.5), against the series'
-	// cover_cv rather than a book's cv.
-	cacheMode, err := versionMode(r, detail.CoverCV)
-	if err != nil {
-		return err
-	}
-
-	req := thumbs.Request{
-		ID:             sid,
-		Width:          width,
-		Priority:       thumbs.PriorityCover,
-		ContentVersion: detail.CoverCV,
-	}
-	switch detail.CoverKind {
-	case "file":
-		// A loose image sitting in the series directory. RelPath is
-		// root-relative and is validated by internal/thumbs before it is
-		// joined through the root's os.Root (traversal layers 2 and 3).
-		req.RootName = detail.RootName
-		req.RelPath = detail.CoverRelPath
-	default:
-		// cover_kind='page': the cover is page N of a book, so the cache key is
-		// that book's, not the series'.
-		req.ID = detail.CoverBookID
-		req.PageNo = detail.CoverPageNo
-	}
-
-	return s.serveThumb(w, r, req, cacheMode)
+	// §5.3's ?v= rules apply here unchanged (arch §7.5), against the cover's
+	// version rather than a book's cv.
+	mode, err := versionMode(r, version)
+	return req, mode, err
 }
 
 // handleSeriesRescan is `POST /api/series/{sid}/rescan` — UI-002's

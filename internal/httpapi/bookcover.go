@@ -84,32 +84,37 @@ func (s *Server) coverBook(r *http.Request) (index.BookRow, error) {
 	return b, nil
 }
 func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) error {
+	req, mode, err := s.bookCoverRequest(r)
+	if err != nil {
+		return err
+	}
+	return s.serveThumb(w, r, req, mode)
+}
+
+// bookCoverRequest resolves `{bid}` to the thumbnail that is its cover.
+func (s *Server) bookCoverRequest(r *http.Request) (thumbs.Request, cacheMode, error) {
+	var none thumbs.Request
 	if s.thumbs == nil {
-		return unavailable("the thumbnail cache is not available")
+		return none, 0, unavailable("the thumbnail cache is not available")
 	}
 	b, err := s.coverBook(r)
 	if err != nil {
-		return err
+		return none, 0, err
 	}
 	if _, err = s.idx.GetPage(r.Context(), b.ID, 1); errors.Is(err, index.ErrNotFound) {
-		return notFound("book has no pages")
+		return none, 0, notFound("book has no pages")
 	} else if err != nil {
-		return internalErr(err)
+		return none, 0, internalErr(err)
 	}
 	req, c, err := s.coverInputs(r, b)
 	if err != nil {
-		return err
+		return none, 0, err
 	}
-	width, err := s.thumbWidth(r)
-	if err != nil {
-		return err
+	if req.Width, err = s.thumbWidth(r); err != nil {
+		return none, 0, err
 	}
 	mode, err := versionMode(r, c.CoverCV)
-	if err != nil {
-		return err
-	}
-	req.Width = width
-	return s.serveThumb(w, r, req, mode)
+	return req, mode, err
 }
 func (s *Server) handlePutBookCover(w http.ResponseWriter, r *http.Request) error {
 	if s.user == nil {

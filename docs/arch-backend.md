@@ -459,8 +459,7 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
                              #   single uni-auth button. Older binaries reject this key: remove it first.
                              # Startup fails (exit 2) on any rule of E-74 §2.19.
 
-opds:                        # AMENDMENT A-26 (ruling E-76). NOT IMPLEMENTED YET: until stage 1
-                             #   ships, strict decoding rejects this block.
+opds:                        # AMENDMENT A-26 (ruling E-76).
   enabled: false             # true opens the read-only /opds/v1.2/ catalogue (§7.14). default false.
                              #   In auth.mode "oidc" true is a startup error (exit 2) until the
                              #   app tokens of stage 2 exist. Older binaries reject this key:
@@ -3104,7 +3103,7 @@ POST /api/auth/logout  -> 204
 ```
 When auth is enabled, every other `/api/*` route and every static asset requires the session cookie and returns `401 unauthorized` without it. The SPA calls `/api/auth/status` first and renders a login screen when `auth_required && !authenticated`.
 
-**AMENDMENT A-26 (ruling E-76, not implemented yet).** With `opds.enabled`, `/opds/` takes HTTP Basic credentials
+**AMENDMENT A-26 (ruling E-76; the Basic credentials are not implemented yet, §8.2).** With `opds.enabled`, `/opds/` takes HTTP Basic credentials
 instead of the cookie (§7.14, §8.2). Every other route is unchanged: Basic credentials open nothing under `/api/` and
 no static asset.
 
@@ -3383,12 +3382,9 @@ logs it. No new endpoint, error code or schema; `GET /api/members` is unchanged.
 | — | `GET /api/signups`, `POST /api/signups/{sub}/approve`, `POST /api/signups/{sub}/reject`, `GET /api/notifications`, `POST /api/notifications/seen`, `DELETE /api/notifications/{id}` | **added by amendment A-23** (ruling E-81) — admin approval of signup requests and the own-notification list, approved 2026-11-27; only with `auth.oidc.signup_requests` on |
 | — | `GET /api/signups/{sub}/avatar`, `DELETE /api/signups/{sub}` | **added by amendment A-24** (ruling E-81) — the applicant's picture and lifting a rejection; only with `auth.oidc.signup_requests` on |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
-| — | `GET`/`HEAD` `/opds/v1.2/catalog`, `/opds/v1.2/roots/{name}`, `/opds/v1.2/series/{sid}`, `/opds/v1.2/series/{sid}/cover`, `/opds/v1.2/books/{bid}/cover`, `/opds/v1.2/books/{bid}/pages/{n}` | **added by amendment A-26** (ruling E-76), §7.14 — read-only OPDS catalogue, approved 2026-12-20; only with `opds.enabled` on. **Not implemented yet** |
+| — | `GET`/`HEAD` `/opds/v1.2/catalog`, `/opds/v1.2/roots/{name}`, `/opds/v1.2/series/{sid}`, `/opds/v1.2/series/{sid}/cover`, `/opds/v1.2/books/{bid}/cover`, `/opds/v1.2/books/{bid}/pages/{n}` | **added by amendment A-26** (ruling E-76), §7.14 — read-only OPDS catalogue, approved 2026-12-20; only with `opds.enabled` on |
 
 ### 7.14 OPDS catalogue — AMENDMENT A-26 (ruling E-76)
-
-> **Ruled, not implemented yet.** No route below exists in the server until stage 1 of E-76 ships; the change that
-> ships it removes this note and the "not implemented yet" marks of A-26 in §3.2, §7.12, §7.13 and §8.2.
 
 OPDS 1.2 (Atom) with the OPDS-PSE 1.2 page-streaming extension, outside `/api`, under `{base_path}/opds/v1.2/`.
 Read-only: `GET` and `HEAD` only. Off by default (`opds.enabled`, §3.2).
@@ -3407,7 +3403,8 @@ Read-only: `GET` and `HEAD` only. Off by default (`opds.enabled`, §3.2).
 * A volume entry carries cover links and one PSE link (`rel="http://vaemendis.net/opds-pse/stream"`, `pse:count`).
   There is no download link. The PSE `type` is always `image/jpeg`; the response's `Content-Type` states the real
   format. Only PDF links carry `{maxWidth}`, as the raster width `w`.
-* Encrypted volumes and volumes with no pages are left out.
+* Encrypted volumes and volumes with no pages are left out, and so is a series with no readable page. A damaged
+  series that still has pages is listed (E-54). `offset` counts index rows, so a page may hold fewer than 50 entries.
 * Every `href` is an absolute path with the base path (§8.3) and no host. Page links carry no `?v=`: readers store
   them, and a stale `v` is a `409` (§5.3).
 * A cover that does not exist yet is queued and waited for, up to 10 seconds, then `202` as in §7.5. The HTTP layer
@@ -3457,7 +3454,8 @@ This also settles `scan.follow_symlinks: false` — a symlink out of the root is
 * `SameSite=Lax` plus the fact that **no state-changing endpoint is a `GET`** (all mutations are `POST`/`PUT`/`DELETE`, which `Lax` does not send cross-site) removes the need for CSRF tokens in v1.
 * Auth is **all-or-nothing**: with it enabled, static assets are protected too, so an unauthenticated visitor cannot even enumerate the SPA's routes. `/api/health` and `/api/auth/*` are the only exemptions.
 
-**AMENDMENT A-26 (ruling E-76, not implemented yet) — HTTP Basic on `/opds/`.** OPDS readers send Basic and cannot use
+**AMENDMENT A-26 (ruling E-76) — HTTP Basic on `/opds/`. Not implemented yet:** until it is, `/opds/` in password
+mode takes the session cookie only and answers readers `401`. OPDS readers send Basic and cannot use
 the login screen. With `opds.enabled` in password mode, `/opds/` and nothing else accepts the login password as the
 Basic password; auth stays all-or-nothing, with one more way to present the same credential.
 * A verified password is remembered in memory only, as an HMAC under a key made at each start, so bcrypt runs once

@@ -294,6 +294,23 @@ reader:
 
 
 # ---------------------------------------------------------------------------
+#  opds — read-only catalogue for OPDS readers, OFF by default.
+# ---------------------------------------------------------------------------
+#  With `enabled: true`, an OPDS 1.2 reader that supports page streaming
+#  (OPDS-PSE, KOReader for example) can browse collections, series and volumes
+#  at  <base_path>/opds/v1.2/catalog  and read pages.  There are no download
+#  links, and reading this way does not move your reading progress.
+#
+#  With auth.mode "oidc" the server refuses to start while this is on.  With a
+#  password set, /opds/ still asks for the browser's session cookie, which
+#  readers do not have, so it answers 401 to them.
+#
+#  Older versions of SHELF reject this block: remove it before downgrading.
+opds:
+  enabled: false
+
+
+# ---------------------------------------------------------------------------
 #  log (NFR-OPS-005)
 # ---------------------------------------------------------------------------
 log:

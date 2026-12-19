@@ -125,10 +125,12 @@ type env struct {
 type envOption func(*envConfig)
 
 type envConfig struct {
-	perUser  bool
-	basePath string
-	password string
-	static   bool
+	perUser    bool
+	opds       bool
+	wrapOpener func(openpool.OpenFunc) openpool.OpenFunc
+	basePath   string
+	password   string
+	static     bool
 	// pdf turns on `pdf.enabled`, wires a real rasteriser into the source
 	// factory and replaces the fixture's stub PDF with a genuine 9-page
 	// document. Without it the PDF book is a file that only ever produces
@@ -175,8 +177,15 @@ func withBasePath(p string) envOption { return func(c *envConfig) { c.basePath =
 func withPassword(p string) envOption { return func(c *envConfig) { c.password = p } }
 
 // withPerUser builds the server as auth.mode "oidc" would (ruling E-74 §2.13).
-func withPerUser() envOption       { return func(c *envConfig) { c.perUser = true } }
-func withStatic() envOption        { return func(c *envConfig) { c.static = true } }
+func withPerUser() envOption { return func(c *envConfig) { c.perUser = true } }
+func withStatic() envOption  { return func(c *envConfig) { c.static = true } }
+func withOPDS() envOption    { return func(c *envConfig) { c.opds = true } }
+
+// withOpener wraps the function the handle pool opens containers with, so a
+// test can watch which bytes of an archive a request reads.
+func withOpener(wrap func(openpool.OpenFunc) openpool.OpenFunc) envOption {
+	return func(c *envConfig) { c.wrapOpener = wrap }
+}
 func withPDF() envOption           { return func(c *envConfig) { c.pdf = true } }
 func withoutAVIFConfig() envOption { return func(c *envConfig) { c.noAVIFConfig = true } }
 func withRootEditing() envOption   { return func(c *envConfig) { c.rootEditing = true } }
@@ -216,7 +225,11 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 	}
 	t.Cleanup(func() { _ = rootSet.Close() })
 
-	pool := openpool.New(openpool.Options{Open: rootSet.PoolOpener(), Logger: discard()})
+	opener := rootSet.PoolOpener()
+	if ec.wrapOpener != nil {
+		opener = ec.wrapOpener(opener)
+	}
+	pool := openpool.New(openpool.Options{Open: opener, Logger: discard()})
 	t.Cleanup(func() { _ = pool.Close() })
 
 	// The renderer is wired only when the fixture holds a real document.
@@ -537,6 +550,9 @@ func (e *env) loadConfig(ec envConfig) *config.Config {
 	fmt.Fprintf(&b, "log:\n  http_requests: true\n")
 	if ec.password != "" {
 		fmt.Fprintf(&b, "auth:\n  password: %q\n", ec.password)
+	}
+	if ec.opds {
+		b.WriteString("opds:\n  enabled: true\n")
 	}
 	if ec.oidc != nil {
 		b.WriteString(ec.oidc.yaml(ec.basePath))

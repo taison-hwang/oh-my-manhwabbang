@@ -16,6 +16,9 @@ func (c *Config) validateOIDC(add func(*Error)) {
 	if a.Password != "" || a.PasswordHash != "" {
 		add(s.errf("auth.mode", "auth.password and auth.password_hash are not read in oidc mode; remove them, or use mode: password"))
 	}
+	if c.OPDS.Enabled {
+		add(s.errf("opds.enabled", "OPDS readers cannot sign in through auth.mode oidc, and the per-user app tokens they would need are not implemented yet; set it to false"))
+	}
 	for _, f := range []struct{ key, value string }{
 		{"auth.oidc.issuer", o.Issuer},
 		{"auth.oidc.client_id", o.ClientID},

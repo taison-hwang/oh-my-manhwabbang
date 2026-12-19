@@ -147,6 +147,10 @@ type Server struct {
 	// pageSem bounds concurrent page and thumbnail handlers.
 	pageSem chan struct{}
 
+	// opdsCoverWait is how long an OPDS cover request waits for a cover that is
+	// still being made (ruling E-76 §2.3).
+	opdsCoverWait time.Duration
+
 	handler http.Handler
 }
 
@@ -175,6 +179,8 @@ func New(opts Options) (*Server, error) {
 		logHTTP:      opts.Config.Log.HTTPRequests,
 		trustProxy:   opts.Config.Server.TrustedProxyHeaders,
 		rescans:      newRescanCoalescer(staleRescanCooldown),
+
+		opdsCoverWait: opdsCoverWaitDefault,
 	}
 	if s.log == nil {
 		s.log = slog.Default()
@@ -526,6 +532,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/api/", s.h(func(_ http.ResponseWriter, r *http.Request) error {
 		return notFound("no such endpoint: %s", r.URL.Path)
 	}))
+
+	s.opdsRoutes(mux)
 
 	// Everything else is the SPA: its assets, or a client-side route that
 	// resolves to index.html.

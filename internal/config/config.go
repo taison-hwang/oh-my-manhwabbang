@@ -60,6 +60,7 @@ type Config struct {
 	PDF        PDF        `yaml:"pdf"`
 	Library    Library    `yaml:"library"`
 	Reader     Reader     `yaml:"reader"`
+	OPDS       OPDS       `yaml:"opds"`
 	// Auth is nil when the file has no `auth:` block, which is the default and
 	// means "no password" (NFR-SEC-002, decisions E-8).
 	Auth *Auth `yaml:"auth"`
@@ -96,6 +97,12 @@ func (c *Config) AbsFilePath() string {
 		return c.FilePath
 	}
 	return abs
+}
+
+// OPDS is the `opds:` block (amendment A-26, ruling E-76).
+type OPDS struct {
+	// Enabled opens the read-only catalogue under /opds/v1.2/.
+	Enabled bool `yaml:"enabled"`
 }
 
 // Server is the `server:` block.

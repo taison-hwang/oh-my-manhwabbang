@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:pse="http://vaemendis.net/opds-pse/ns">
+<id>urn:shelf:catalog</id>
+<title>SHELF</title>
+<updated>2026-07-28T08:59:02Z</updated>
+<author><name>SHELF</name></author>
+<link rel="self" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/opds/v1.2/catalog"/>
+<link rel="start" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/opds/v1.2/catalog"/>
+<entry>
+<id>urn:shelf:root:manga</id>
+<title>만화</title>
+<updated>2026-07-28T08:59:02Z</updated>
+<link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/opds/v1.2/roots/manga"/>
+</entry>
+</feed>
