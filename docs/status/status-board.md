@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-18T16:22:00+09:00 (Orchestrator t176 재개 확인 — 12-03 이후 새 보고·지시 없음, 워커 세션 없음, books 운영 여전히 꺼짐(:9909·:9910 리스너·shelf/books 컨테이너 없음). 진행 과제 없음, OPS-6 기동 대기 유지)
+갱신: 2026-12-19T21:17:16+09:00 (Orchestrator t177 교체 복구 — 하네스 sync(e305236) 뒤 t176 종료·교체. adopt-instructions.md 없음. 12-18 이후 새 보고·지시 없음(reports.tsv 마지막 12-18 16:22, pending-decisions 비어 있음), 워커 세션 없음, 작업 worktree 없음, books 운영 여전히 꺼짐(:9909·:9910 리스너 없음). 진행 과제 없음, OPS-6 기동 대기 유지. t177 실제 인자 claude --model fable --effort medium)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
