@@ -1375,6 +1375,11 @@ the page — the principle broken at the one moment it matters most. The viewer 
 | Summons the chrome | a **44px screen-edge strip** at the top or the bottom (`mouseenter` *or* click) wakes it; the **centre 36 %** tap zone and the **`H`** key *toggle* it, so a second tap or press sends it away | `EDGE_STRIP_PX` and the two edge strips, `ViewerPage.tsx`; §8.2, §8.3 |
 | Does **not** wake it | moving the mouse — only the cursor comes back — and scrolling a webtoon, which reports its page through `syncPage` precisely so it cannot | `nudgePointer`, `ViewerPage.tsx`; `syncPage`, `web/src/store/viewer.ts` |
 
+**While display correction is on (E-77), the chromeless state carries one mark**: `보정 중`, or `원본` while
+원본 보기 is in force, small and dim at the bottom-left of the stage, `pointer-events:none`. A corrected page must never
+pass for the original. With correction off — the default — this state is unchanged. While the chrome is up the
+`보정` button says the same thing (§6.7).
+
 The edge strips are rendered **only while the chrome is away**. Once the bars are up they are what the
 pointer reaches for, and a strip over them would eat the first click on 뒤로. A click on a strip also stops
 propagating, or the same click would turn a page in the zone underneath.
@@ -1795,6 +1800,26 @@ Reference: [`viewer-thumbnail-strip-1440.png`](./ui-shots/viewer-thumbnail-strip
 3. `.btn.btn-secondary` `썸네일 · T` — `border-color:var(--color-neutral-700); font-size:12px`,
    `aria-pressed` = whether the strip is open; `color: var(--color-accent-400)` when it is, else
    `var(--color-bg)`
+4. `.btn.btn-secondary` `보정` (**E-77**), placed **between the slider and** `썸네일 · T`, with the same styling and
+   `aria-expanded` = whether its panel is open. Its label says when correction is on and when 원본 보기 is in force
+
+**Display correction panel** (**E-77**, FR-VWR-013) — one row that opens inside this bar, above the control row, like
+the thumbnail strip. `role="group"`, named `표시 보정`. It changes how the pages look on this screen only: a CSS
+`filter` on the page `<img>` in all three display modes. The server's bytes do not change.
+
+| Control | Behaviour |
+|---|---|
+| `밝기`, `대비` | named `<input type="range">`, 50–150 %, applied at once to every visible page |
+| `자동 레벨` | computes once, when pressed, from the current page and the next four (fewer at the end of the book), and **fixes the result for the whole book**. Turning pages never recomputes it. With nothing to correct it changes nothing and says `고칠 것이 없습니다` |
+| `원본 보기` | one press shows the original, the next returns. `aria-pressed`. Not stored; released by a book change or by adjusting a value |
+| `초기화` | one press turns correction off and forgets this book's setting |
+
+- Off for every book until the reader turns it on. The setting is per book and per browser (`localStorage`
+  `shelf.display`), never sent to the server.
+- Changes — applied, original, nothing to correct — go to the viewer's existing status region (`viewer-status`).
+- On narrow screens the panel and the thumbnail strip are not open at the same time, and at 400px the panel does not
+  overflow the bar.
+- The rules for the levels, storage and limits are in decisions.md E-77 and the criteria it links.
 
 ---
 
@@ -1903,6 +1928,7 @@ Other rules that hold at every width:
 | `H` | Show / hide the chrome (**E-27**). With the chrome off the mouse and the viewer opening without it, a reader who never goes near the screen edges needs a key that summons it. *Known residual: pressing it to **dismiss** the chrome while the pointer sits inside a 44px edge strip does not put it away — the strip re-mounts under the pointer and wakes it again. §6.1* |
 | `Esc` | Exit the viewer |
 | `1` / `2` / `3` | Display mode 단면 / 양면 / 세로 |
+| `B` | Switch between the original and the corrected page (**E-77**, §6.7). Does nothing while correction is off; the panel need not be open |
 
 These are **viewer-only** keys and are not in the global map: a bare `2` must not switch display mode while
 the library has focus. `Ctrl`/`Cmd`/`Alt` chords are left to the browser and to §8.1. Every key here is
@@ -2024,6 +2050,7 @@ background:var(--color-text); color:var(--color-bg)` and a `font-size:13px; colo
 Entries, in order: `← →` 이전 / 다음 페이지 · `Space` 다음 페이지 · `T` 썸네일 · `F` 전체화면 ·
 `Esc` 뷰어 나가기 · `⌘K` 커맨드 팔레트 · `1 2 3` 단면 / 양면 / 세로 ·
 **`H` 컨트롤 표시 / 숨기기** · **`좌 / 우 클릭` 이전 / 다음 페이지** · **`가운데 클릭` 컨트롤 토글** ·
+`B` 원본 / 보정 (E-77) ·
 `?` 키보드 단축키.
 
 > The three bold rows are **E-27**'s, and are the ruling's own condition on itself: once the chrome stops
