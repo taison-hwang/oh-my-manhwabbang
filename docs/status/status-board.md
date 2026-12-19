@@ -1,10 +1,10 @@
 # 상태판
 
-갱신: 2026-12-20T03:03:00+09:00 (JD-1 [완료] 받아들임 → [병합], OP-3 배정. IC-2 진행 중. 계약 12 OPS-6은 사용자 기동 대기 그대로)
+갱신: 2026-12-20T03:34:53+09:00 (JD-1 병합됨 main e5dc3cc. OP-3·IC-2 진행 중. 계약 12 OPS-6은 사용자 기동 대기 그대로)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| JD-1 | OP·IC | worker-1(t17d) | 리뷰 — [완료] d48fc8a 받아들임(12-20 03:03), [병합] 보냄 | 없음 | 검사 PASS d48fc8a, 문서 6개 +205/-12, 초안과 문구 대조 |
+| JD-1 | OP·IC | worker-1(t17d) | 병합됨 main e5dc3cc([병합완료] 12-20 03:34, 전체 검사 PASS e5dc3cc, d48fc8a와 range-diff 같음) | 없음 | decisions.md E-76·E-77, arch §7.14(A-26). 문서만이라 독립 검증 없음 |
 | OP-3 | OP | worker-1(t17d) | 진행(일반·독립 검증, 배정 12-20 03:03) — OPDS 설정·피드·쪽·표지(기준 1~10) | JD-1(그 브랜치 위에 쌓음) | handoff orchestrator-drafts/assign-OP-3-2026-12-20.txt |
 | IC-2 | IC | worker-2(t17f) | 진행(일반·독립 검증, 배정 12-20 02:28) — E-77 표시 보정 구현 | 병합은 JD-1 뒤 | work-plan 계약 13 2단계 |
 | OP-4 → OP-6 → OP-7 | OP | worker-1 예약 | 대기 — E-76 구현 | OP-3. OP-7은 IC-2도 | work-plan 계약 13 2단계 |
@@ -27,7 +27,6 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
-| JD-1 | 병합 worker-1(t17d) | 12-20 03:03 | [병합완료] JD-1 | 12-20 05:03 (예측 1h: rebase + 전체 검사 30분 + 대기열) | hc read로 확인 |
 | OP-3 | 세션 worker-1(t17d) [완료] | 12-20 03:03 | [완료] OP-3 | 12-20 11:03 (예측 4~5h: 구현·검사·검증) | hc read로 확인 |
 | IC-2 | 세션 worker-2(t17f) [완료] | 12-20 02:28 | [완료] IC-2 | 12-20 11:28 (예측 4~6h: 구현·e2e·검사·검증) | hc read로 확인 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
