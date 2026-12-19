@@ -1,13 +1,14 @@
 # 상태판
 
-갱신: 2026-12-20T03:34:53+09:00 (JD-1 병합됨 main e5dc3cc. OP-3·IC-2 진행 중. 계약 12 OPS-6은 사용자 기동 대기 그대로)
+갱신: 2026-12-20T04:32:02+09:00 (IC-2 병합됨 main da1fdeb. OP-3 fa64acb 독립 검증 PASS, 전체 검사는 디스크 승인 대기. OP-4 c40bb55 구현됨, OP-3 병합 대기. 계약 12 OPS-6은 사용자 기동 대기 그대로)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | JD-1 | OP·IC | worker-1(t17d) | 병합됨 main e5dc3cc([병합완료] 12-20 03:34, 전체 검사 PASS e5dc3cc, d48fc8a와 range-diff 같음) | 없음 | decisions.md E-76·E-77, arch §7.14(A-26). 문서만이라 독립 검증 없음 |
-| OP-3 | OP | worker-1(t17d) | 진행(일반·독립 검증, 배정 12-20 03:03) — OPDS 설정·피드·쪽·표지(기준 1~10) | JD-1(그 브랜치 위에 쌓음) | handoff orchestrator-drafts/assign-OP-3-2026-12-20.txt |
-| IC-2 | IC | worker-2(t17f) | 진행(일반·독립 검증, 배정 12-20 02:28) — E-77 표시 보정 구현 | 병합은 JD-1 뒤 | work-plan 계약 13 2단계 |
-| OP-4 → OP-6 → OP-7 | OP | worker-1 예약 | 대기 — E-76 구현 | OP-3. OP-7은 IC-2도 | work-plan 계약 13 2단계 |
+| OP-3 | OP | worker-1(t17d) | 검사 대기 — fa64acb, 독립 검증 PASS(3회째), 전체 검사 보류(디스크) | 없음 | verify/OP-3-fa64acb979f7-3.md, 보고 초안 evidence/op-3/report.txt(기준 7 HV3 예외 명시 확인함). 배정 원문 handoff orchestrator-drafts/assign-OP-3-2026-12-20.txt |
+| IC-2 | IC | worker-2(t17f) | 병합됨 main da1fdeb([병합완료] 12-20 04:31, 전체 검사 PASS·독립 검증 PASS da1fdeb). worktree·브랜치 정리 | 없음 | docs/progress/2026-12-20T03-59-08+0900--image-display-correction-e77.md, verify/IC-2-da1fdebdbb93-1.md. 릴리스 33,931,426 B(4ff13f2). 기본 빌드가 MEASURED_DEFAULT 허용치에 닿아 OP-3·OP-4가 들어가면 make release가 재측정을 요구한다 — OP-4에서 처리 |
+| OP-4 | OP | worker-1(t17d) | 구현 커밋 c40bb55(work/op-3 위) — password 모드 Basic(기준 11~14). 남음: race·make release 크기(디스크 여유 뒤), 독립 검증·[완료](OP-3 병합·rebase 뒤) | 독립 검증·[완료]는 OP-3 병합 뒤 | 배정 원문 handoff orchestrator-drafts/assign-OP-4-2026-12-20.txt |
+| OP-6 → OP-7 | OP | worker-1 예약 | 대기 — E-76 2단계 구현 | OP-4. OP-7은 IC-2도 | OP-6 배정 원문 준비됨(handoff orchestrator-drafts/assign-OP-6-2026-12-20.txt, 미발송). OP-7에 더할 것: ui-spec의 보정 패널 '좁은 화면에서는' 문구를 모든 폭으로 고침 |
 | OP-1 | OP | worker-1(t17d) | 병합됨 main b9186d5([병합완료] 23:20, 전체 검사 PASS b9186d5, 판정 PASS 6dc742e — range-diff 같음). worktree·브랜치 정리 | 없음 | docs/progress/2026-12-19T21-59-02+0900--opds-e76-decision-draft.md, verify/OP-1-6dc742e82d07-3.md, evidence/op-1. 사용자 결정 D1~D4 대기(IC-1 뒤 [승인요청]) |
 | IC-1 | IC | worker-2(t17f) | 병합됨 main f9f3f4a([병합완료] 12-20 00:19, 전체 검사 PASS f9f3f4a, 판정 PASS 74d37fb — range-diff 같음). worktree·브랜치 정리 | 없음 | docs/progress/2026-12-19T22-13-00+0900--image-display-correction-e77-decision-draft.md, verify/IC-1-74d37fb4948f-3.md, evidence/IC-1. 사용자 결정 2건 대기 |
 | CFG-1 | 설정 | worker-1(t179, 끔) | 끝(21:21, 커밋 없음) — .agents/harness.env HERDR_VERIFIER_MODEL=gpt-6.3-astra(TOOL codex·EFFORT high 그대로, 대체 claude·fable·high 그대로). 미확인: 실제 codex 호출에서 모델 수락(다음 독립 검증 때 처음 확인). harness.env 커밋 여부는 사용자 결정 대기 | 없음 | grep·git diff 직접 확인(이번 차이 한 줄), 워커가 herdr_lib.source_env로 읽은 값 일치, ~/.codex/models_cache.json slug |
@@ -28,7 +29,8 @@
 | --- | --- | --- | --- | --- | --- |
 | OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
 | OP-3 | 세션 worker-1(t17d) [완료] | 12-20 03:03 | [완료] OP-3 | 12-20 11:03 (예측 4~5h: 구현·검사·검증) | hc read로 확인 |
-| IC-2 | 세션 worker-2(t17f) [완료] | 12-20 02:28 | [완료] IC-2 | 12-20 11:28 (예측 4~6h: 구현·e2e·검사·검증) | hc read로 확인 |
+| OP-4 | 세션 worker-1(t17d) [완료] | 12-20 04:11 | [완료] OP-4(OP-3 병합 뒤) | 12-20 12:30 (예측 4~5h: 구현·KOReader·검사·검증, 디스크 대기 별도) | hc read로 확인 |
+| OP-3 전체 검사 | 사용자 결정: 루트 디스크 확보([승인요청] 04:03 — 가 Go 빌드 캐시를 비우고 /mnt/data로 옮김(추천), 나 비우기만, 다 사용자가 직접 정리, 라 다른 프로젝트 하네스 캐시를 그쪽에서 herdr-clean. 04:28 여유 4,363MB로 감소) | 12-20 04:03 | / 여유가 5,120MB를 넘음 | 없음(사용자 결정) | 결정 없이 할 수 있는 일: OP-4 구현(끝남), OP-6 배정 원문. 풀리면 worker-1에 알려 fa64acb로 OP-3 [완료]를 먼저 보내게 함 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
