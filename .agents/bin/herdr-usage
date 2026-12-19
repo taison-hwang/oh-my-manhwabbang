@@ -16,6 +16,7 @@
 """
 import argparse
 import bisect
+import collections
 import datetime as dt
 import glob
 import json
@@ -77,9 +78,16 @@ def jsonl(path):
         return
 
 
+def with_subagents(path):
+    return [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
+
+
+def since_note(since):
+    return f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""
+
+
 def claude_records(path, seen):
-    files = [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
-    for f in files:
+    for f in with_subagents(path):
         for d in jsonl(f):
             msg = d.get("message") if d.get("type") == "assistant" else None
             usage = msg.get("usage") if isinstance(msg, dict) else None
@@ -144,6 +152,10 @@ def find_transcript(sess, codex_home):
     return None
 
 
+def is_codex(sess, path):
+    return sess.get("tool") == "codex" or "/.codex/" in path
+
+
 ERROR_HINT = re.compile(r"rror|FAIL|fatal|denied|not found|No such|cannot|refus|거부|실패|없|막")
 
 
@@ -167,7 +179,7 @@ def text_of(content):
 
 def claude_errors(path):
     """오류로 표시된 도구 결과마다 (시각, 도구 이름, 본문)을 낸다. 서브에이전트 기록도 읽는다."""
-    for f in [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl"))):
+    for f in with_subagents(path):
         names = {}
         for d in jsonl(f):
             content = (d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None
@@ -188,7 +200,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
             skipped["missing"] += 1
             continue
         # shortcut: Codex 기록은 도구 결과 형식이 버전마다 달라 세지 않는다. Codex 워커가 늘면 rollout 읽기를 더한다.
-        if sess.get("tool") == "codex" or "/.codex/" in path:
+        if is_codex(sess, path):
             skipped["codex"] += 1
             continue
         if path in paths:
@@ -208,8 +220,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
         for k, g in rows:
             print(f"{len(g['sessions'])}\t{g['errors']}\t{','.join(sorted(g['roles']))}\t{k}")
         return
-    print(f"세션 {min_sessions}개 이상에서 되풀이된 도구 오류: {len(rows)}가지"
-          + (f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""))
+    print(f"세션 {min_sessions}개 이상에서 되풀이된 도구 오류: {len(rows)}가지" + since_note(since))
     for k, g in rows:
         print(f"  세션 {len(g['sessions'])}개 · {g['errors']}번 · {','.join(sorted(g['roles']))}\n    {k}")
     if skipped["codex"] or skipped["missing"]:
@@ -219,6 +230,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
 
 
 AUDIT_KINDS = (("edit", "범위 밖 편집(코드·문서)"), ("check", "검사·테스트·빌드 실행"), ("git", "병합·이력 변경"))
+Event = collections.namedtuple("Event", "ts sid kind what")
 
 
 def load_role_rules():
@@ -289,8 +301,7 @@ def audit_report(by_sid, codex_home, since, role, tsv):
             continue
         seen.add(path)
         sessions.add(sid)
-        codex = sess.get("tool") == "codex" or "/.codex/" in path
-        for ts, tool, ti, cwd in (codex_tool_calls(path) if codex else claude_tool_calls(path)):
+        for ts, tool, ti, cwd in (codex_tool_calls(path) if is_codex(sess, path) else claude_tool_calls(path)):
             if since and (ts is None or ts < since):
                 continue
             calls += 1
@@ -299,20 +310,19 @@ def audit_report(by_sid, codex_home, since, role, tsv):
             found = rules.classify_edit(tool, ti, cwd)
             if not found and tool in ("Bash", "shell") and isinstance(ti.get("command"), str):
                 found = rules.classify_command(ti["command"], cwd)
-            for kind, what in found[:1]:
-                events.append((ts, sid, kind, what))
+            if found:
+                events.append(Event(ts, sid, *found[0]))
     if tsv:
         print("time\tsession\tkind\tdetail")
-        for ts, sid, kind, what in sorted(events, key=lambda e: e[0] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
-            print(f"{ts.isoformat(timespec='seconds') if ts else ''}\t{sid}\t{kind}\t{what}")
+        for e in sorted(events, key=lambda e: e.ts or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
+            print(f"{e.ts.isoformat(timespec='seconds') if e.ts else ''}\t{e.sid}\t{e.kind}\t{e.what}")
         return
-    print(f"{role} 역할 경계 측정: 세션 {len(sessions)}개 · 도구 호출 {calls}번"
-          + (f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""))
+    print(f"{role} 역할 경계 측정: 세션 {len(sessions)}개 · 도구 호출 {calls}번" + since_note(since))
     for kind, label in AUDIT_KINDS:
-        hit = [e for e in events if e[2] == kind]
-        print(f"  {label}: {len(hit)}번 · 세션 {len({e[1] for e in hit})}개")
-        for ts, sid, _, what in hit[-3:]:
-            print(f"    {ts.strftime('%m-%d %H:%M') if ts else '?'} {sid[:8]} {what[:120]}")
+        hit = [e for e in events if e.kind == kind]
+        print(f"  {label}: {len(hit)}번 · 세션 {len({e.sid for e in hit})}개")
+        for e in hit[-3:]:
+            print(f"    {e.ts.strftime('%m-%d %H:%M') if e.ts else '?'} {e.sid[:8]} {e.what[:120]}")
     print(f"  (참고) 코드 파일 직접 읽기: {sum(reads.values())}번 · 세션 {len(reads)}개 — 막지 않는다. 판단에 코드 확인이 필요하면 검색 서브에이전트를 쓴다")
     if events:
         print("위반은 role-guard hook이 막는다(HERDR_ROLE_GUARD=0이면 끔). hook 설치 전 기록이면 설치 뒤 기간(--since)으로 다시 잰다.")
@@ -330,12 +340,16 @@ def load_prices(path):
     return prices
 
 
+def new_group():
+    return {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)}
+
+
 def price_for(model, prices):
     hits = [p for p in prices if p and p in model]
     return prices[max(hits, key=len)] if hits else None
 
 
-def main():
+def parse_args():
     ap = argparse.ArgumentParser(description="하네스 세션의 토큰 사용량 집계")
     ap.add_argument("--project", help="프로젝트 이름(기본: HERDR_PROJECT 또는 메인 체크아웃 폴더 이름)")
     ap.add_argument("--by", default="role,model", help=f"묶기 기준, 쉼표로 여러 개: {', '.join(KEYS)}")
@@ -346,8 +360,107 @@ def main():
                     help="사용량 대신 그 역할(기본 orchestrator)의 역할 경계 위반을 role-guard hook 규칙으로 센다")
     ap.add_argument("--errors", nargs="?", const=3, type=int, metavar="N",
                     help="사용량 대신 도구 오류를 모양별로 세고, 세션 N개(기본 3) 이상에서 되풀이된 것만 낸다(Claude 기록만)")
-    a = ap.parse_args()
+    return ap.parse_args()
 
+
+def sessions_by_id(sessions):
+    """session_id → 그 세션의 첫 장부 줄. 뒤 줄(compact 등)에서는 빠진 transcript만 채운다."""
+    by_sid = {}
+    for s in sessions:
+        sid = s.get("session_id", "")
+        if not sid:
+            continue
+        cur = by_sid.setdefault(sid, dict(s))
+        if not cur.get("transcript") and s.get("transcript"):
+            cur["transcript"] = s["transcript"]
+    return by_sid
+
+
+def load_reports(handoff):
+    """session_id → 시각순 [(보고 epoch, 작업)]"""
+    reports = {}
+    for r in read_tsv(os.path.join(handoff, "reports.tsv")):
+        try:
+            reports.setdefault(r.get("session_id", ""), []).append((int(r["epoch"]), r.get("task") or "(작업 없음)"))
+        except (KeyError, ValueError):
+            continue
+    for v in reports.values():
+        v.sort()
+    return reports
+
+
+def aggregate(by_sid, reports, by, since, prices, codex_home):
+    """(묶음 키 → 합계, 기록이 없는 세션 이름들, 나온 모델들)"""
+    groups, missing, seen, models = {}, [], set(), set()
+    for sid, sess in by_sid.items():
+        path = find_transcript(sess, codex_home)
+        if not path:
+            missing.append(f"{sess.get('role', '?')}({sid[:8]})")
+            continue
+        records = codex_records(path, seen) if is_codex(sess, path) else claude_records(path, seen)
+        marks = reports.get(sid, [])
+        epochs = [e for e, _ in marks]
+        for ts, model, usage in records:
+            if since and ts < since:
+                continue
+            models.add(model or "?")
+            i = bisect.bisect_left(epochs, ts.timestamp())
+            values = {
+                "role": sess.get("role", ""), "tool": sess.get("tool", ""), "model": model or "?",
+                "task": marks[i][1] if i < len(marks) else NO_REPORT,
+                "day": ts.astimezone().strftime("%Y-%m-%d"), "session": sid,
+            }
+            g = groups.setdefault(tuple(values[k] for k in by), new_group())
+            g["responses"] += 1
+            for k in FIELDS:
+                g[k] += usage[k]
+            p = price_for(model, prices)
+            if p is None:
+                g["priced"] = False
+            else:
+                g["cost"] += sum(usage[k] * p[k] for k in FIELDS) / 1e6
+    return groups, missing, models
+
+
+def total(g):
+    return sum(g[k] for k in FIELDS)
+
+
+def print_tsv(by, rows, models, prices, prices_path):
+    unpriced = sorted({m for m in models if price_for(m, prices) is None})
+    print("# 비용(cost_usd)은 단가표 모델만 API 단가로 환산한 추정값이다. 구독 사용이면 실제 청구액이 아니다. "
+          f"단가표: {os.path.abspath(prices_path)}. 단가 없는 모델: {', '.join(unpriced) or '없음'} (그 몫은 cost_usd에 없고, 단가 없는 모델만 있는 줄은 빈칸)")
+    print("\t".join(by + ["responses", "input", "cache_write", "cache_read", "output", "cost_usd"]))
+    for key, g in rows:
+        cost = f"{g['cost']:.6f}" if g["priced"] else ""
+        print("\t".join(list(key) + [str(g["responses"]), str(g["input"]), str(g["cache_write_5m"] + g["cache_write_1h"]),
+                                      str(g["cache_read"]), str(g["output"]), cost]))
+
+
+def fmt(g):
+    cost = f"{g['cost']:.2f}" if g["priced"] else (f"{g['cost']:.2f}?" if g["cost"] else "-")
+    return [f"{g['responses']:,}", f"{g['input']:,}", f"{g['cache_write_5m'] + g['cache_write_1h']:,}",
+            f"{g['cache_read']:,}", f"{g['output']:,}", f"{total(g):,}", cost]
+
+
+def print_table(by, rows):
+    head = by + ["응답", "입력", "캐시 쓰기", "캐시 읽기", "출력", "합계", "비용(USD)"]
+    table = []
+    sums = new_group()
+    for key, g in rows:
+        for k in list(FIELDS) + ["responses", "cost"]:
+            sums[k] += g[k]
+        sums["priced"] &= g["priced"]
+        table.append(list(key) + fmt(g))
+    table.append(["합계"] + [""] * (len(by) - 1) + fmt(sums))
+    widths = [max(len(str(r[i])) for r in [head] + table) for i in range(len(head))]
+    for r in [head] + table:
+        print("  ".join(str(c).ljust(w) if i < len(by) else str(c).rjust(w) for i, (c, w) in enumerate(zip(r, widths))).rstrip())
+    print("비용은 단가표 모델만 API 단가로 환산한 값이다. '-'는 단가 없음, '?'는 단가 없는 모델이 섞여 그 몫이 빠진 값. 구독 사용이면 실제 청구액이 아니다.")
+
+
+def main():
+    a = parse_args()
     by = [k.strip() for k in a.by.split(",") if k.strip()]
     bad = [k for k in by if k not in KEYS]
     if bad or not by:
@@ -362,98 +475,24 @@ def main():
     sessions = read_tsv(os.path.join(handoff, "sessions.tsv"))
     if not sessions:
         die(f"세션 장부가 없다: {handoff}/sessions.tsv\n하네스 session-start hook이 세션을 시작할 때마다 남긴다. 하네스를 sync한 뒤 새로 띄운 세션부터 쌓인다.")
-    prices_path = a.prices or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "usage-prices.tsv")
-    prices = load_prices(prices_path)
+    by_sid = sessions_by_id(sessions)
     codex_home = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
-
-    by_sid = {}
-    for s in sessions:
-        sid = s.get("session_id", "")
-        if not sid:
-            continue
-        cur = by_sid.setdefault(sid, dict(s))
-        if not cur.get("transcript") and s.get("transcript"):
-            cur["transcript"] = s["transcript"]
     if a.errors is not None:
         return errors_report(by_sid, codex_home, since, a.errors, a.tsv)
     if a.audit:
         return audit_report(by_sid, codex_home, since, a.audit, a.tsv)
-    reports = {}
-    for r in read_tsv(os.path.join(handoff, "reports.tsv")):
-        try:
-            reports.setdefault(r.get("session_id", ""), []).append((int(r["epoch"]), r.get("task") or "(작업 없음)"))
-        except (KeyError, ValueError):
-            continue
-    for v in reports.values():
-        v.sort()
 
-    groups, missing, seen, models = {}, [], set(), set()
-    for sid, sess in by_sid.items():
-        path = find_transcript(sess, codex_home)
-        if not path:
-            missing.append(f"{sess.get('role', '?')}({sid[:8]})")
-            continue
-        records = codex_records(path, seen) if sess.get("tool") == "codex" or "/.codex/" in path else claude_records(path, seen)
-        marks = reports.get(sid, [])
-        epochs = [e for e, _ in marks]
-        for ts, model, usage in records:
-            if since and ts < since:
-                continue
-            models.add(model or "?")
-            i = bisect.bisect_left(epochs, ts.timestamp())
-            values = {
-                "role": sess.get("role", ""), "tool": sess.get("tool", ""), "model": model or "?",
-                "task": marks[i][1] if i < len(marks) else NO_REPORT,
-                "day": ts.astimezone().strftime("%Y-%m-%d"), "session": sid,
-            }
-            g = groups.setdefault(tuple(values[k] for k in by), {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)})
-            g["responses"] += 1
-            for k in FIELDS:
-                g[k] += usage[k]
-            p = price_for(model, prices)
-            if p is None:
-                g["priced"] = False
-            else:
-                g["cost"] += sum(usage[k] * p[k] for k in FIELDS) / 1e6
-
-    def total(g):
-        return sum(g[k] for k in FIELDS)
-
+    prices_path = a.prices or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "usage-prices.tsv")
+    prices = load_prices(prices_path)
+    groups, missing, models = aggregate(by_sid, load_reports(handoff), by, since, prices, codex_home)
     rows = sorted(groups.items(), key=lambda kv: -total(kv[1]))
     if a.tsv:
-        unpriced = sorted({m for m in models if price_for(m, prices) is None})
-        print("# 비용(cost_usd)은 단가표 모델만 API 단가로 환산한 추정값이다. 구독 사용이면 실제 청구액이 아니다. "
-              f"단가표: {os.path.abspath(prices_path)}. 단가 없는 모델: {', '.join(unpriced) or '없음'} (그 몫은 cost_usd에 없고, 단가 없는 모델만 있는 줄은 빈칸)")
-        print("\t".join(by + ["responses", "input", "cache_write", "cache_read", "output", "cost_usd"]))
-        for key, g in rows:
-            cost = f"{g['cost']:.6f}" if g["priced"] else ""
-            print("\t".join(list(key) + [str(g["responses"]), str(g["input"]), str(g["cache_write_5m"] + g["cache_write_1h"]),
-                                          str(g["cache_read"]), str(g["output"]), cost]))
-        return
-
+        return print_tsv(by, rows, models, prices, prices_path)
     print(f"프로젝트 {project} · 세션 {len(by_sid)}개 중 기록 있음 {len(by_sid) - len(missing)}개"
           + (f" · 기록 없음 {len(missing)}개: {', '.join(missing)}" if missing else ""))
     if since:
         print(f"기간: {since.isoformat(timespec='minutes')} 이후")
-    head = [k for k in by] + ["응답", "입력", "캐시 쓰기", "캐시 읽기", "출력", "합계", "비용(USD)"]
-    table = []
-    sums = {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)}
-    for key, g in rows:
-        for k in list(FIELDS) + ["responses", "cost"]:
-            sums[k] += g[k]
-        sums["priced"] &= g["priced"]
-        table.append(list(key) + fmt(g, total(g)))
-    table.append(["합계"] + [""] * (len(by) - 1) + fmt(sums, total(sums)))
-    widths = [max(len(str(r[i])) for r in [head] + table) for i in range(len(head))]
-    for r in [head] + table:
-        print("  ".join(str(c).ljust(w) if i < len(by) else str(c).rjust(w) for i, (c, w) in enumerate(zip(r, widths))).rstrip())
-    print("비용은 단가표 모델만 API 단가로 환산한 값이다. '-'는 단가 없음, '?'는 단가 없는 모델이 섞여 그 몫이 빠진 값. 구독 사용이면 실제 청구액이 아니다.")
-
-
-def fmt(g, tot):
-    cost = f"{g['cost']:.2f}" if g["priced"] else (f"{g['cost']:.2f}?" if g["cost"] else "-")
-    return [f"{g['responses']:,}", f"{g['input']:,}", f"{g['cache_write_5m'] + g['cache_write_1h']:,}",
-            f"{g['cache_read']:,}", f"{g['output']:,}", f"{tot:,}", cost]
+    print_table(by, rows)
 
 
 if __name__ == "__main__":

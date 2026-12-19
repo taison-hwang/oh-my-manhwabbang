@@ -22,8 +22,14 @@ h.shell_stdio()
 
 TASK_END = re.compile(r"[,.:;—)(]")  # herdr-report가 [병합] 원문 파일을 찾을 때 같은 규칙으로 자른다
 NOTE = re.compile(r"(<hc[^>]*>)?\s*\[(판정|검사[^\]]*|검증 취소)\]\s+(\S+)")
-ORDER = re.compile(r"(^|\n|>)\s*\[(배정|병합)\]")
-ASSIGN = re.compile(r"\[(배정|병합)\]\s+(\S+)")
+# 지시는 메시지나 줄의 맨 앞(hc 꼬리표 바로 뒤 포함)에 온 말머리만이다. 본문에서 [병합]·[배정]을 언급한 글은 지시가 아니다
+ORDER = re.compile(r"(?:^|\n|>)\s*\[(배정|병합)\]")
+ASSIGN = re.compile(ORDER.pattern + r"\s+(\S+)")
+
+
+def turn_files(hd, role):
+    """(턴을 시작한 시각, 마지막으로 보고한 시각)을 적는 파일. 뒤의 것은 herdr-report도 쓴다"""
+    return os.path.join(hd, ".%s.turn-start" % role), os.path.join(hd, ".%s.reported" % role)
 
 
 def last_row(path, match):
@@ -40,55 +46,63 @@ def last_row(path, match):
     return found
 
 
-def start(full, role, d, start_file, reported_file):
-    os.makedirs(d, exist_ok=True)
-    h.write(start_file, "%d\n" % time.time())
-    # 원문을 자르지 않는다. 길이 상한을 두면 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
-    prompt = h.cut_bytes(full, 2000)
-    # [병합완료]를 보낸 작업에 늦게 온 하네스 알림([판정]·[검사 …]·[검증 취소])은 보고할 새 내용이 없다. 이 턴은 보고를 요구하지
-    # 않는다(root-kms-ingest R-05 2026-12-06: 알림마다 새 내용 없는 [진행]을 되풀이). 지시([배정]·[병합])나 다른 메시지(<hc 둘 이상)가
-    # 함께 왔거나, 병합 뒤 같은 작업을 다시 [배정]받았으면 면제하지 않는다
+def late_notice(full, prompt, role, hd):
+    """[병합완료]를 보낸 작업에 늦게 온 하네스 알림([판정]·[검사 …]·[검증 취소])인가. 보고할 새 내용이 없어 이 턴은 보고를 요구하지
+    않는다(root-kms-ingest R-05 2026-12-06: 알림마다 새 내용 없는 [진행]을 되풀이). 지시([배정]·[병합])나 다른 메시지(<hc 둘 이상)가
+    함께 왔거나, 병합 뒤 같은 작업을 다시 [배정]받았으면 면제하지 않는다"""
     m = NOTE.match(prompt)
-    if m and not ORDER.search(full) and full.count("<hc") <= 1:
-        t = m.group(3)
-        rep = last_row(os.path.join(d, "reports.tsv"), lambda c: len(c) > 5 and c[2] == role and c[5] == t)
-        merged = rep[0] if rep and rep[4] == "병합완료" else ""
-        got = last_row(os.path.join(d, "received.tsv"),
-                         lambda c: len(c) > 5 and c[2] == role and c[4] == "배정" and c[5] == t)
-        assigned = got[0] if got else "0"
-        try:
-            if merged and int(float(assigned or 0)) < int(merged):
-                h.write(reported_file, "%d\n" % time.time())
-        except ValueError:
-            pass
+    if not m or ORDER.search(full) or full.count("<hc") > 1:
+        return False
+    task = m.group(3)
+    rep = last_row(os.path.join(hd, "reports.tsv"), lambda c: len(c) > 5 and c[2] == role and c[5] == task)
+    merged = rep[0] if rep and rep[4] == "병합완료" else ""
+    got = last_row(os.path.join(hd, "received.tsv"), lambda c: len(c) > 5 and c[2] == role and c[4] == "배정" and c[5] == task)
+    assigned = got[0] if got else "0"
+    try:
+        return bool(merged) and int(float(assigned or 0)) < int(merged)
+    except ValueError:
+        return False
+
+
+def record_order(full, prompt, role, hd):
     m = ASSIGN.search(prompt)
     if not m:
         return
     tag, task = m.group(1), TASK_END.split(m.group(2))[0]
+    if not task:
+        return
     grade = "경량" if re.search(r"등급:\s*경량", prompt) else "일반"
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
         verify = "" if re.search(r"독립\s*검증\s*:\s*(없음|안\s*함|하지\s*않음|-)", full) else "필요"
-    tsv = os.path.join(d, "received.tsv")
-    with open(tsv, "a", encoding="utf-8") as f:
-        if f.tell() == 0:
-            f.write("epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n")
-        f.write("\t".join([str(int(time.time())), h.now_iso(), role, h.read(os.path.join(d, ".%s.session" % role)),
-                           tag, task, grade, verify]) + "\n")
-    adir = os.path.join(d, "assign", role)
+    h.ledger_append(hd, "received", [str(int(time.time())), h.now_iso(), role, h.read(os.path.join(hd, ".%s.session" % role)),
+                                     tag, task, grade, verify])
+    adir = os.path.join(hd, "assign", role)
+    os.makedirs(adir, exist_ok=True)
     if tag == "병합":  # approve 방식의 [병합완료] 관문이 승인 줄을 본다
-        os.makedirs(adir, exist_ok=True)
         h.write(os.path.join(adir, h.safe(task) + ".merge.txt"), full + "\n")
+        return
+    assignment = os.path.join(adir, h.safe(task) + ".txt")
+    if h.nonempty(assignment):
+        h.append(assignment, "\n\n--- 보완 배정 (%s) ---\n%s\n" % (h.now_iso(), full))
     else:
-        os.makedirs(adir, exist_ok=True)
-        assignment = os.path.join(adir, h.safe(task) + ".txt")
-        if os.path.isfile(assignment) and os.path.getsize(assignment) > 0:
-            h.append(assignment, "\n\n--- 보완 배정 (%s) ---\n%s\n" % (h.now_iso(), full))
-        else:
-            h.write(assignment, full + "\n")
+        h.write(assignment, full + "\n")
 
 
-def stop(d, role, project, start_file, reported_file, active):
+def start(full, role, hd):
+    os.makedirs(hd, exist_ok=True)
+    start_file, reported_file = turn_files(hd, role)
+    h.write(start_file, "%d\n" % time.time())
+    # 말머리·작업 ID·등급은 앞 2000바이트에서 찾고, 독립 검증 항목과 남기는 원문은 자르지 않은 full을 쓴다. 원문에 길이 상한을 두면
+    # 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
+    prompt = h.cut_bytes(full, 2000)
+    if late_notice(full, prompt, role, hd):
+        h.write(reported_file, "%d\n" % time.time())
+    record_order(full, prompt, role, hd)
+
+
+def stop(role, project, hd, active):
+    start_file, reported_file = turn_files(hd, role)
     if not os.path.isfile(start_file):
         return
     try:
@@ -118,19 +132,14 @@ def main():
     if role in ("", "commander", "orchestrator") or not project:
         return
     sys.stderr = open(os.devnull, "w")
-    d = h.hook_input()
+    data = h.hook_input()
     hd = h.handoff(project)
-    start_file, reported_file = os.path.join(hd, ".%s.turn-start" % role), os.path.join(hd, ".%s.reported" % role)
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "start":
-        start(h.jq_text(d.get("prompt")), role, hd, start_file, reported_file)
+        start(h.jq_text(data.get("prompt")), role, hd)
     elif cmd == "stop":
-        stop(hd, role, project, start_file, reported_file, h.jq_text(h.jq_alt(d.get("stop_hook_active"), False)) == "true")
+        stop(role, project, hd, h.jq_text(h.jq_alt(data.get("stop_hook_active"), False)) == "true")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)

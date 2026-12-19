@@ -40,6 +40,7 @@
 # 같은 역할의 검사는 검사 폴더 하나를 같이 쓰므로 잠금(herdr_lib.lock, mkdir — flock 없는 맥에서도 걸림)으로 차례로 돈다.
 # 메인 체크아웃에서 보내는 워커의 [완료]는 커밋된 HEAD만 본다. 다른 세션의 변경이 섞여 있으므로 그 자리에서 검사하지 않고,
 # PASS 기록이 없으면 --bg처럼 깨끗한 검사용 worktree에서 검사한다.
+import collections
 import hashlib
 import os
 import re
@@ -64,18 +65,6 @@ def err(msg):
     h.say(msg, err=True)
 
 
-def run(args, quiet_err=False, **kw):
-    """$(명령): (끝 코드, 끝 줄바꿈을 뗀 표준 출력). quiet_err면 2>/dev/null"""
-    h.flush()
-    try:
-        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
-    except OSError as e:
-        if not quiet_err:
-            err("%s: %s" % (args[0], e.strerror))
-        return 127, ""
-    return h.rc_of(p.returncode), h.chomp(p.stdout.decode("utf-8", "surrogateescape"))
-
-
 def piped(args, quiet_err=False):
     """명령 | jq 의 jq 입력(끝 줄바꿈을 떼지 않은 표준 출력)"""
     h.flush()
@@ -87,37 +76,16 @@ def piped(args, quiet_err=False):
         return b""
 
 
-def call(args, quiet_err=False, quiet_out=False, **kw):
-    """명령을 앞에서 돌린 끝 코드(출력은 그대로)"""
-    h.flush()
-    kw.setdefault("stdout", subprocess.DEVNULL if quiet_out else None)
-    try:
-        p = subprocess.run(args, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
-    except OSError as e:
-        if not quiet_err:
-            err("%s: %s" % (args[0], e.strerror))
-        return 127
-    return h.rc_of(p.returncode)
-
-
-def git(*args, quiet_err=False):
-    """$(git …): 실패하면 None"""
-    rc, o = run(["git"] + list(args), quiet_err=quiet_err)
-    return o if rc == 0 else None
-
-
 def hc_send(target, msg):
-    return call(["hc", "send", target, msg], quiet_out=True) == 0
+    return h.call(["hc", "send", target, msg], quiet_out=True) == 0
 
 
-def append_text(path, text):
-    with open(path, "ab") as f:
-        f.write(text.encode("utf-8", "surrogateescape"))
-
-
-def write_text(path, text):
-    with open(path, "wb") as f:
-        f.write(text.encode("utf-8", "surrogateescape"))
+def remove(path):
+    """rm -f"""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def epoch():
@@ -127,6 +95,22 @@ def epoch():
 def upto_bracket(m):
     """${message%%\\]*}] : 첫 ] 앞까지와 ]"""
     return m.split("]", 1)[0] + "]"
+
+
+class Job(collections.namedtuple("Job", "message task sha")):
+    """관문을 거치는 보고 하나: 보낼 글, 작업 ID, 검사할 커밋"""
+    __slots__ = ()
+
+    @property
+    def short(self):
+        return self.sha[:12]
+
+    @property
+    def kind(self):
+        return upto_bracket(self.message)
+
+    def plus(self, label):
+        return self._replace(message="%s · %s" % (self.message, label))
 
 
 # --- 인자
@@ -153,21 +137,16 @@ HC = os.environ.get("HC_TERMINAL_ID", "")
 raw = h.jq_raw
 
 
-def jq_r_lines(text, fn):
-    """$(… | jq -r '<식>'): 값마다 식을 돌린 출력 줄. jq의 오류 문구는 stderr로 간다"""
-    return h.jq_lines(text, fn)
-
-
 def find_role(role):
     """같은 역할이 둘 이상이면(교체 중) 가장 최근에 띄운 세션"""
     text = piped(["hc", "ls", "--json", "--label", "project=" + PROJECT, "--label", "role=" + role])
-    every = "\n".join(jq_r_lines(text, lambda v: (raw(h.jq_index(t, "address")) for t in h.jq_iter(h.jq_index(v, "terminals")))))
+    every = "\n".join(h.jq_lines(text, lambda v: (raw(h.jq_index(t, "address")) for t in h.jq_iter(h.jq_index(v, "terminals")))))
     if sum(1 for x in every.split("\n") if x) <= 1:
         return every
     best, bestms = "", -1
     for t in every.split():
         o = piped(["hc", "get", t, "--json"], quiet_err=True)
-        ms = "\n".join(jq_r_lines(o, lambda v: [raw(h.jq_alt(h.jq_index(v, "created_ms"), h.Num("0")))])) or "0"
+        ms = "\n".join(h.jq_lines(o, lambda v: [raw(h.jq_alt(h.jq_index(v, "created_ms"), h.Num("0")))])) or "0"
         if h.bash_cmp(ms, "gt", bestms):
             best, bestms = t, ms
     return best
@@ -187,30 +166,39 @@ except OSError as e:
 check = BIN + "/herdr-check"
 ENV = h.load_env({"HERDR_LIGHT_MAX_LINES": "150", "HERDR_LIGHT_DENY_PATHS": "", "HERDR_NOTIFY_TAGS": "승인요청 차단 완료",
                   "HERDR_VERIFY_CODE": "1"}, flags="-uo pipefail")
-sent_to = ""
 
 
 def tag_of(m):
     return m[1:].split("]", 1)[0] if m.startswith("[") and "]" in m[1:] else ""
 
 
-def send(message):
-    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 셸 판처럼 마지막 "보냄:" 줄을 쓰지 못하면(echo의 끝 코드) 거짓"""
-    global sent_to
+def task_of(m):
+    t = m.split("] ", 1)[1] if "] " in m else m
+    return t.split(" ", 1)[0]
+
+
+def trunc_div(a, b):
+    """bash $((a / b)): 0 쪽으로 버린다"""
+    return abs(a) // b * (1 if a >= 0 else -1)
+
+
+def report_target(message):
+    """보고 대상의 터미널과 보낼 글. 대상 역할이 없으면 이 터미널의 부모에게, 워커는 그것도 없으면 Commander에게 [차단]으로 보낸다"""
     target = find_role(want)
     if not target:
         o = piped(["hc", "get", HC], quiet_err=True)
-        parent = "\n".join(jq_r_lines(o, lambda v: [] if h.jq_alt(h.jq_index(v, "parent")) is None else [raw(h.jq_index(v, "parent"))]))
+        parent = "\n".join(h.jq_lines(o, lambda v: [] if h.jq_alt(h.jq_index(v, "parent")) is None else [raw(h.jq_index(v, "parent"))]))
         if parent:
             target = parent
     if not target and want == "orchestrator":
         target = find_role("commander")
         if target:
             message = "[차단] Orchestrator 없음. 원래 보고: " + message
-    if not target and want != "commander":
-        err("보고 대상(%s)을 찾지 못했다." % want)
-        return False
+    return target, message
 
+
+def session_meta():
+    """보고 끝에 붙이는 이 세션의 역할·터미널·맥락 크기·compact 횟수·시각"""
     tokens = h.cat("%s/.%s.ctx" % (dir_, ROLE))
     try:
         with open("%s/.%s.compacts" % (dir_, ROLE), "rb") as f:
@@ -219,42 +207,38 @@ def send(message):
         compacts = "0"
     meta = "%s %s" % (ROLE, HC)
     if tokens:
-        t = h.bash_int(tokens)
-        meta += " · ctx %dk" % (abs(t) // 1000 * (1 if t >= 0 else -1))
-    meta += " · compact %s · %s" % (compacts, time.strftime("%m-%d %H:%M"))
+        meta += " · ctx %dk" % trunc_div(h.bash_int(tokens), 1000)
+    return meta + " · compact %s · %s" % (compacts, time.strftime("%m-%d %H:%M"))
 
-    tag = tag_of(message)
-    if target and hc_send(target, "%s (%s)" % (message, meta)):
-        sent_to = "%s(%s)" % (want, target)
-        if want == "commander" and tag and (tag in ("승인요청", "병합대기") or " %s " % tag in " %s " % ENV["HERDR_NOTIFY_TAGS"]):
-            call([BIN + "/herdr-notify", "[%s]" % tag, message[:300]], quiet_err=True, quiet_out=True)
-    elif want == "commander":
-        # Commander가 없다. 결정 요청이 화면 안에서 사라지지 않게 파일에 남기고 사용자에게 알린다(ohmystock 2026-11-11, 27시간 정지)
-        try:
-            append_text(dir_ + "/pending-decisions.md", "- %s %s (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), message.replace("\n", " "), meta))
-        except OSError as e:
-            err("%s: %s" % (dir_ + "/pending-decisions.md", e.strerror))
-        call([BIN + "/herdr-notify", "Commander 없음: [%s]" % (tag or "보고"),
-              message[:300] + " — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다"],
-             quiet_err=True, quiet_out=True)
-        call([BIN + "/herdr-watch", "--ensure"], quiet_err=True, quiet_out=True)
-        sent_to = "pending-decisions.md(Commander 없음, 사용자에게 알림)"
-        err("Commander가 없어 %s/pending-decisions.md에 남기고 사용자에게 알렸다. 답을 기다리는 동안 그 결정과 무관한 일을 계속한다." % dir_)
-    else:
-        err("%s 에 보내지 못했다." % target)
-        return False
+
+def leave_for_commander(message, meta, tag):
+    # Commander가 없다. 결정 요청이 화면 안에서 사라지지 않게 파일에 남기고 사용자에게 알린다(ohmystock 2026-11-11, 27시간 정지)
+    try:
+        h.append(dir_ + "/pending-decisions.md", "- %s %s (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), message.replace("\n", " "), meta))
+    except OSError as e:
+        err("%s: %s" % (dir_ + "/pending-decisions.md", e.strerror))
+    h.call([BIN + "/herdr-notify", "Commander 없음: [%s]" % (tag or "보고"),
+          message[:300] + " — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다"],
+         quiet_err=True, quiet_out=True)
+    h.call([BIN + "/herdr-watch", "--ensure"], quiet_err=True, quiet_out=True)
+    err("Commander가 없어 %s/pending-decisions.md에 남기고 사용자에게 알렸다. 답을 기다리는 동안 그 결정과 무관한 일을 계속한다." % dir_)
+
+
+def mark_reported(tag):
     try:
         if ROLE == "orchestrator" and tag == "CLEAR 요청":
-            write_text(dir_ + "/.orchestrator.clear-request", epoch() + "\n")
+            h.write(dir_ + "/.orchestrator.clear-request", epoch() + "\n")
         # 턴 종료 hook이 이 턴의 보고로 센다. 뒤에서 도는 검사의 자동 보고는 세지 않는다(그사이 세션이 하던 턴의 보고가 아니다)
         if mode != "run":
-            write_text("%s/.%s.reported" % (dir_, ROLE), epoch() + "\n")
+            h.write("%s/.%s.reported" % (dir_, ROLE), epoch() + "\n")
     except OSError as e:
         err(str(e.strerror))
-    # 사용량 집계(herdr-usage)가 사용량을 작업에 붙이도록 보낸 보고의 경계를 남긴다. 실패해도 보고는 이미 갔다.
+
+
+def log_report(message, tag):
+    """사용량 집계(herdr-usage)가 사용량을 작업에 붙이도록 보낸 보고의 경계를 남긴다. 실패해도 보고는 이미 갔다"""
     try:
-        task = message.split("] ", 1)[1] if "] " in message else message
-        task = task.split(" ", 1)[0]
+        task = task_of(message)
         if not (message.startswith("[") and "] " in message[1:]):
             tag, task = "", ""
         tag, task = tag.replace("\t", " "), task.replace("\t", " ").split("\n", 1)[0]
@@ -264,24 +248,33 @@ def send(message):
         if tag == "병합완료" and not sha and m:
             sha = m.group(1)
         result = "PASS" if re.search(r"독립 검증 (PASS)", message) else ""
-        tsv = dir_ + "/reports.tsv"
-        try:
-            empty = os.stat(tsv).st_size == 0
-        except OSError:
-            empty = True
-        if empty:
-            write_text(tsv, "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n")
         summary = message.replace("\t", " ").replace("\n", " ").replace("\r", " ")
-        append_text(tsv, "\t".join([epoch(), h.now_iso(), ROLE, h.cat("%s/.%s.session" % (dir_, ROLE)), tag, task, sha, result,
-                                    summary[:300], ""]) + "\n")
+        h.ledger_append(dir_, "reports", [epoch(), h.now_iso(), ROLE, h.cat("%s/.%s.session" % (dir_, ROLE)), tag, task, sha, result,
+                                          summary[:300], ""])
     except OSError:
         pass
+
+
+def send(message):
+    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 마지막 "보냄:" 줄을 쓰지 못하면 거짓"""
+    target, message = report_target(message)
+    if not target and want != "commander":
+        err("보고 대상(%s)을 찾지 못했다." % want)
+        return False
+    meta, tag = session_meta(), tag_of(message)
+    if target and hc_send(target, "%s (%s)" % (message, meta)):
+        sent_to = "%s(%s)" % (want, target)
+        if want == "commander" and tag and (tag in ("승인요청", "병합대기") or " %s " % tag in " %s " % ENV["HERDR_NOTIFY_TAGS"]):
+            h.call([BIN + "/herdr-notify", "[%s]" % tag, message[:300]], quiet_err=True, quiet_out=True)
+    elif want == "commander":
+        leave_for_commander(message, meta, tag)
+        sent_to = "pending-decisions.md(Commander 없음, 사용자에게 알림)"
+    else:
+        err("%s 에 보내지 못했다." % target)
+        return False
+    mark_reported(tag)
+    log_report(message, tag)
     return say("보냄: %s" % sent_to)
-
-
-def task_of(m):
-    t = m.split("] ", 1)[1] if "] " in m else m
-    return t.split(" ", 1)[0]
 
 
 def state_label(s):
@@ -293,25 +286,21 @@ def state_label(s):
     return "검사 PASS %s" % (s[len("PASS "):] if s.startswith("PASS ") else s)
 
 
-def after_merge(sha):
-    """병합한 SHA. 기본 브랜치의 전체 검사를 뒤에서 돌린다"""
-    call([BIN + "/herdr-detach", "%s/.%s.merged-%s.out" % (dir_, ROLE, sha[:12]), BIN + "/herdr-report", "--bg-run", sha, message],
+def after_merge(job):
+    """병합한 SHA의 보고. 기본 브랜치의 전체 검사를 뒤에서 돌린다"""
+    h.call([BIN + "/herdr-detach", "%s/.%s.merged-%s.out" % (dir_, ROLE, job.short), BIN + "/herdr-report", "--bg-run", job.sha, job.message],
          quiet_out=True, env=dict(os.environ, HERDR_BG_AFTER_MERGE="1"))
 
 
-def received_last(task, col):
-    """이 역할이 받은 그 작업의 마지막 [배정]의 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
+def received_last(task, n):
+    """이 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
     v = ""
     r_, t = h.awk_v(ROLE), h.awk_v(task)
     for r in h.awk_rows(dir_ + "/received.tsv") or []:
         f = r.split("\t")
-        if h.awk_eq(col_of(f, 3), r_) and col_of(f, 5) == "배정" and h.awk_eq(col_of(f, 6), t):
-            v = col_of(f, col)
+        if h.awk_eq(h.col(f, 3), r_) and h.col(f, 5) == "배정" and h.awk_eq(h.col(f, 6), t):
+            v = h.col(f, n)
     return v
-
-
-def col_of(f, i):
-    return f[i - 1] if len(f) >= i else ""
 
 
 def verify_of(task):
@@ -326,13 +315,23 @@ def verify_label(st):
     return "독립 검증 PASS %s %s" % (sha[:12], rest.split(" ", 1)[1] if " " in rest else rest)
 
 
+def verdict_of(vstate):
+    """herdr-verify --status 결과("PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE) → 판정. 판정이 없으면 빈 값"""
+    result = vstate.split(" ", 1)[0]
+    return result if " " in vstate and result in ("PASS", "ISSUES", "BLOCKED") else ""
+
+
+def record_of(vstate):
+    return vstate.rsplit(" ", 1)[-1]
+
+
 def grade_of(task):
     """작업 ID → 이 역할이 받은 마지막 [배정]의 등급(경량|일반)"""
     return received_last(task, 7) or "일반"
 
 
 def changed_files(mb):
-    _, o = run(["git", "diff", "--no-renames", "--name-only", mb, "HEAD"])
+    _, o = h.capture(["git", "diff", "--no-renames", "--name-only", mb, "HEAD"])
     return [x for x in o.split("\n")] if o else []
 
 
@@ -375,10 +374,10 @@ def bash_pattern(glob):
 
 def light_over(base):
     """기준 커밋. 경량 기준을 넘으면 이유를 낸다"""
-    mb = git("merge-base", base, "HEAD")
+    mb = h.capture_git("merge-base", base, "HEAD")
     if mb is None:
         return "기준과 갈라진 곳을 찾지 못함"
-    _, o = run(["git", "diff", "--numstat", mb, "HEAD"])
+    _, o = h.capture(["git", "diff", "--numstat", mb, "HEAD"])
     lines = 0.0
     for x in o.split("\n") if o else []:
         f = x.split()
@@ -400,7 +399,7 @@ def light_over(base):
 def code_changed(base):
     """기준 커밋. 갈라진 뒤 문서 밖의 파일을 바꿨으면 참"""
     # shortcut: docs/*와 *.md만 문서로 본다. 상태·지침 파일이 다른 경로에 있는 프로젝트가 생기면 경로를 harness.env 설정으로 뺀다
-    mb = git("merge-base", base, "HEAD")
+    mb = h.capture_git("merge-base", base, "HEAD")
     if mb is None:
         return True
     return any(not (f.startswith("docs/") or f.endswith(".md")) for f in changed_files(mb))
@@ -413,7 +412,7 @@ def code_verify(task, base):
     return not (grade_of(task) == "경량" and not light_over(base))
 
 
-def predict_from(path, keep, value, unit):
+def predict_from(path, keep, value):
     rows = h.awk_rows(path)
     if rows is None:
         return None
@@ -424,13 +423,9 @@ def predict_from(path, keep, value, unit):
     return max(0.0, max(win)), len(win)
 
 
-def col(f, i):
-    return f[i - 1] if len(f) >= i else ""
-
-
 def predict():
     """지난 실제 검사(PASS) 시간으로 예상을 만든다"""
-    p = predict_from(dir_ + "/checks.tsv", lambda f: col(f, 6) == "PASS" and h.awk_num(col(f, 7)) > 0, lambda f: h.awk_num(col(f, 7)), 0)
+    p = predict_from(dir_ + "/checks.tsv", lambda f: h.col(f, 6) == "PASS" and h.awk_num(h.col(f, 7)) > 0, lambda f: h.awk_num(h.col(f, 7)))
     if p is None:
         return "미상(지난 검사 기록 없음)"
     return "최대 %dm(지난 PASS %d회 중)" % (int((p[0] + 59) / 60), p[1])
@@ -438,8 +433,8 @@ def predict():
 
 def predict_verify():
     """지난 독립 검증 판정(ERROR 빼고) 시간으로 예상을 만든다. 검사 예상과 섞지 않는다(검사는 몇십 초, 검증은 몇 분~몇십 분)"""
-    p = predict_from(dir_ + "/verdicts.tsv", lambda f: col(f, 8) != "ERROR" and re.fullmatch(r"[0-9]+", col(f, 13)),
-                     lambda f: h.awk_num(col(f, 13)), 0)
+    p = predict_from(dir_ + "/verdicts.tsv", lambda f: h.col(f, 8) != "ERROR" and re.fullmatch(r"[0-9]+", h.col(f, 13)),
+                     lambda f: h.awk_num(h.col(f, 13)))
     if p is None:
         return "미상(지난 판정 기록 없음)"
     return "최대 %dm(지난 판정 %d회 중)" % (max(int((p[0] + 59) / 60), 1), p[1])
@@ -454,10 +449,10 @@ def task_key(t):
     return "%s-%s" % (h.safe(t), hashlib.sha1(t.encode("utf-8", "surrogateescape")).hexdigest()[:8])
 
 
-def run_mark(task, sha):
-    """작업 SHA → 표지 경로"""
-    kind = "m" if message.startswith("[병합완료]") else "w" if message.startswith("[병합대기]") else "c"
-    return "%s/.%s.bg-%s-%s-%s.run" % (dir_, ROLE, kind, task_key(task), sha[:12])
+def run_mark(job):
+    """보고 → 표지 경로"""
+    kind = "m" if job.message.startswith("[병합완료]") else "w" if job.message.startswith("[병합대기]") else "c"
+    return "%s/.%s.bg-%s-%s-%s.run" % (dir_, ROLE, kind, task_key(job.task), job.short)
 
 
 def run_state(m):
@@ -501,8 +496,8 @@ def claim_run(m):
             shutil.rmtree(stale, ignore_errors=True)
         except OSError:
             pass
-    write_text(m + "/owner", "%d\n" % os.getpid())
-    write_text(m + "/started", epoch() + "\n")
+    h.write(m + "/owner", "%d\n" % os.getpid())
+    h.write(m + "/started", epoch() + "\n")
     return True
 
 
@@ -518,11 +513,11 @@ def first_fields(text):
     return "\n".join(x.split(" ", 1)[0] for x in text.split("\n")) if text else ""
 
 
-def running_note(m, task, sha):
-    """표지 작업 SHA → 앞 실행의 상태를 이 세션에 찍고 Orchestrator에 [진행]을 한 번 보낸다([완료]는 보내지 않는다)"""
+def running_note(m, job):
+    """표지 보고 → 앞 실행의 상태를 이 세션에 찍고 Orchestrator에 [진행]을 한 번 보낸다([완료]는 보내지 않는다)"""
     started, now = h.cat(m + "/started"), int(time.time())
     started = started or str(now)
-    st = run([check, "--status-of", sha], quiet_err=True)[1]
+    st = h.capture([check, "--status-of", job.sha], quiet_err=True)[1]
     if not os.path.isfile(m + "/checked"):
         st = ""  # 이 실행의 검사가 아직이면 같은 SHA의 앞 기록(실패 뒤 재시도의 FAIL 등)을 쓰지 않는다
     if st.startswith(("PASS ", "AFFECTED ", "LIGHT ")):
@@ -536,7 +531,7 @@ def running_note(m, task, sha):
     vpid, vst = h.cat(m + "/vpid"), ""
     if vpid and h.alive(vpid):
         # herdr-verify의 작업 잠금(같은 역할·작업의 검증은 하나씩)을 이 검증이 쥐었는지로 실행과 차례 대기를 가른다
-        vlk = "%s/herdr/verify/%s/%s-%s.lockd" % (h.cache_home(), PROJECT, ROLE, h.safe(task))
+        vlk = "%s/herdr/verify/%s/%s-%s.lockd" % (h.cache_home(), PROJECT, ROLE, h.safe(job.task))
         holder = h.cat(vlk + "/pid")
         if holder == vpid:
             vst = " · 독립 검증 실행 중(PID %s)" % vpid
@@ -545,35 +540,32 @@ def running_note(m, task, sha):
     elif not vpid and "독립" in h.cat(m + "/what"):
         vst = " · 독립 검증 시작 전"
     elif vpid:
-        vst = " · 독립 검증 끝(%s)" % first_fields(run([BIN + "/herdr-verify", "--status", "--sha", sha, task], quiet_err=True)[1])
+        vst = " · 독립 검증 끝(%s)" % first_fields(verify_status(job.sha, job.task))
         vst += ", 검사 기다림" if st == "검사 끝나지 않음" else ", 결과를 보내는 중"
-    d = now - h.bash_int(started)
-    mins = abs(d) // 60 * (1 if d >= 0 else -1)
-    state = "%s 시작, %d분째 · %s%s" % (hhmm(started), mins, st, vst)
-    say("같은 보고(%s %s)가 이미 뒤에서 돌고 있어 새로 띄우지 않았다: %s. 결과는 앞 실행이 한 번 보낸다." % (task, sha[:12], state))
-    return send("[진행] %s 커밋 %s 같은 보고가 이미 뒤에서 돌고 있어 새로 띄우지 않았다(%s). 결과는 앞 실행이 한 번 보낸다" % (task, sha[:12], state))
+    state = "%s 시작, %d분째 · %s%s" % (hhmm(started), trunc_div(now - h.bash_int(started), 60), st, vst)
+    say("같은 보고(%s %s)가 이미 뒤에서 돌고 있어 새로 띄우지 않았다: %s. 결과는 앞 실행이 한 번 보낸다." % (job.task, job.short, state))
+    return send("[진행] %s 커밋 %s 같은 보고가 이미 뒤에서 돌고 있어 새로 띄우지 않았다(%s). 결과는 앞 실행이 한 번 보낸다" % (job.task, job.short, state))
 
 
 def prepare_wt(wt, sha):
     """경로 SHA. 이 저장소의 검사용 worktree를 그 SHA로 맞춘다. 다른 저장소의 것이 남아 있으면 새로 만든다"""
-    mine = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
-    call(["git", "worktree", "prune"], quiet_err=True)
-    if os.path.exists(wt + "/.git") and (git("-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir", quiet_err=True) or "") == mine:
-        return call(["git", "-C", wt, "checkout", "-q", "--force", "--detach", sha]) == 0 and \
-            call(["git", "-C", wt, "clean", "-fdq"]) == 0
+    mine = h.capture_git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+    h.call(["git", "worktree", "prune"], quiet_err=True)
+    if os.path.exists(wt + "/.git") and (h.capture_git("-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir", quiet_err=True) or "") == mine:
+        return h.call(["git", "-C", wt, "checkout", "-q", "--force", "--detach", sha]) == 0 and \
+            h.call(["git", "-C", wt, "clean", "-fdq"]) == 0
     if os.path.isdir(wt) and not os.path.islink(wt):
         shutil.rmtree(wt, ignore_errors=True)
     elif os.path.lexists(wt):
-        try:
-            os.unlink(wt)
-        except OSError:
-            pass
+        remove(wt)
     if os.path.lexists(wt):
         return False
-    return call(["git", "worktree", "add", "-q", "--detach", wt, sha]) == 0
+    return h.call(["git", "worktree", "add", "-q", "--detach", wt, sha]) == 0
 
 
-task, short = "", ""
+# tell_author_once는 tests/smoke.sh가 이 함수만 떼어 제 이름 공간에서 돌린다("[H-07] 쥔 쪽이 보내고 끝난 뒤에는 …"):
+# 인자는 둘이고, 모듈의 task·bg_sha와 그 시험이 주는 이름(HC·ROLE·dir_·h·hashlib·os·time·open·hc_send)만 쓴다
+task = task_of(message)
 
 
 def tell_author_once(state, msg):
@@ -602,7 +594,7 @@ def tell_author_once(state, msg):
             os.write(fd, b"%d\n" % os.getpid())
             os.close(fd)
             if hc_send(HC, msg):
-                append_text(f, "sent\n")
+                h.append(f, "sent\n")
                 return True
             try:
                 os.unlink(f)
@@ -627,27 +619,27 @@ def tell_author_once(state, msg):
         time.sleep(0.2)
 
 
-def tell_verdict(vstate):
+def tell_verdict(job, vstate):
     """"ISSUES|BLOCKED <SHA> <기록>" → 작성 세션에 [판정], Orchestrator 에 [진행] 한 번"""
-    vres, vrec = vstate.split(" ", 1)[0], vstate.rsplit(" ", 1)[-1]
+    vres, vrec = verdict_of(vstate), record_of(vstate)
     if vres == "ISSUES":
         note = "기록의 차단 지적을 고쳐 커밋하고 herdr-report --bg로 다시 보낸다(지적 항목과 고친 부분만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘겨 다시 판정받는다. 이 커밋의 관문 검사는 거뒀다(실패 아님)."
     else:
         note = "검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시 보내고, 아니면 [차단]으로 올린다. 관문 검사는 끝까지 돈다."
-    tell_author_once(vstate, "[판정] %s %s %s %s — %s를 보내지 않았다. %s" % (task, vres, short, vrec, upto_bracket(message), note))
-    return send("[진행] %s 커밋 %s 독립 검증 %s, 작성 세션이 고치는 중" % (task, short, vres))
+    tell_author_once(vstate, "[판정] %s %s %s %s — %s를 보내지 않았다. %s" % (job.task, vres, job.short, vrec, job.kind, note))
+    return send("[진행] %s 커밋 %s 독립 검증 %s, 작성 세션이 고치는 중" % (job.task, job.short, vres))
 
 
-def tell_cancel():
+def tell_cancel(job):
     """herdr-verify --cancel로 끝난 검증(끝 코드 143): [완료]·"판정 없음" 대신 작성 세션에 한 번만 알린다.
     취소한 쪽(작성 세션 또는 Orchestrator)이 이미 알고 있으므로 Orchestrator에는 [진행]을 보내지 않는다"""
     if HC:
         hc_send(HC, "[검증 취소] %s 커밋 %s — 독립 검증이 취소돼(herdr-verify --cancel) %s를 보내지 않았다. 같은 보고를 다시 보내면 검증이 다시 뜬다. 검증을 빼기로 했으면 Orchestrator에 알린다: 경량 기준(HERDR_LIGHT_MAX_LINES·HERDR_LIGHT_DENY_PATHS) 안이면 사용자 승인을 받아 `등급: 경량`으로 다시 배정받은 뒤 보내고, 기준 밖이면 [승인요청]·[차단]으로 사용자 결정을 받는다. 작업 하나 때문에 HERDR_VERIFY_CODE(프로젝트 전체 설정)를 끄지 않는다."
-                % (task, short, upto_bracket(message)))
+                % (job.task, job.short, job.kind))
 
 
 def tree_pids(pid):
-    _, o = run(["ps", "-eo", "pid=,ppid="])
+    _, o = h.capture(["ps", "-eo", "pid=,ppid="])
     kids = {}
     for x in o.split("\n"):
         f = x.split()
@@ -662,7 +654,7 @@ def tree_pids(pid):
 
 
 def verify_status(sha, t):
-    return run([BIN + "/herdr-verify", "--status", "--sha", sha, t], quiet_err=True)[1]
+    return h.capture([BIN + "/herdr-verify", "--status", "--sha", sha, t], quiet_err=True)[1]
 
 
 def tail_words(path, n):
@@ -674,204 +666,247 @@ def tail_words(path, n):
         return ""
 
 
-def bg_run():
-    """뒤에서 도는 검사. 역할별 검사용 worktree를 그 SHA로 맞춰 검사하고 결과대로 보낸다"""
-    global task, short
-    h.ExitTrap.install()
-    wt = "%s/herdr/check/%s/%s" % (h.cache_home(), PROJECT, ROLE)
-    short, task = bg_sha[:12], task_of(message)
-    if os.environ.get("HERDR_BG_AFTER_MERGE"):
-        # 병합 뒤 전체 검사: 프로젝트에 하나씩, 차례가 오면 기본 브랜치 HEAD를 검사한다(그 사이 병합도 함께 덮는다)
-        wt = "%s/herdr/check/%s/_merged" % (h.cache_home(), PROJECT)
-        os.makedirs(os.path.dirname(wt), exist_ok=True)
-        h.lock(wt)
-        h.ExitTrap.set(lambda: h.unlock(wt))
-        main = os.path.dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir") or "")
-        head = git("-C", main, "rev-parse", "HEAD") or ""
-        if call(["git", "merge-base", "--is-ancestor", bg_sha, head]) != 0:
-            head = bg_sha  # 기본 브랜치가 되돌려졌으면 병합한 SHA를 본다
-        state = run([check, "--status-of", head], env=dict(os.environ, HERDR_ROLE="merged"))[1]
-        # 이미 전체 검사를 통과했거나, 병합 뒤 검사가 이미 실패를 알린 SHA면 다시 돌지 않는다
-        failed = any(len(f) >= 2 and f[0] == "FAIL" and h.awk_eq(f[1], head)
-                     for f in (re.split(r"[ \t]+", r.strip(" \t")) for r in h.awk_rows(dir_ + "/.merged.check") or []))
-        if state.startswith("PASS ") or failed:
-            say("병합 뒤 전체 검사 생략: %s에 이미 기록이 있다(%s)" % (head[:12], state))
-            sys.exit(0)
-        log = "%s/.merged.check-%s.log" % (dir_, head[:12])
-        os.environ["HERDR_CHECK_LOG"] = log
-        if prepare_wt(wt, head):
-            rc = call([check], cwd=wt, env=dict(os.environ, HERDR_ROLE="merged", PWD=wt))
-        else:
-            write_text(log, "검사용 worktree를 %s 로 맞추지 못했다\n" % head)
-            rc = 1
-        if rc in (0, 3):
-            say("병합 뒤 전체 검사 끝(%s, 끝 코드 %d)" % (head[:12], rc))
-        elif rc == 7:
-            say("병합 뒤 전체 검사 거둠(%s) — 이 커밋을 품는 뒤 커밋의 검사가 대신 돈다. 실패 아님" % head[:12])
-        elif rc == 5:
-            send("[진행] %s 병합 뒤 전체 검사를 돌리지 못했다(디스크 여유 부족, %s). 로그: %s" % (task, head[:12], log))
-        else:
-            send("[진행] %s 병합 뒤 전체 검사 FAIL %s(기본 브랜치, %s 포함). 기본 브랜치가 깨졌을 수 있다. 로그: %s" % (task, head[:12], short, log))
-        sys.exit(0)
-    log = "%s/.%s.check-%s.log" % (dir_, ROLE, short)
+Verify = collections.namedtuple("Verify", "proc out")  # 검사와 함께 도는 독립 검증: 프로세스와 출력 파일
+
+
+def bg_after_merge(job):
+    """병합 뒤 전체 검사: 프로젝트에 하나씩, 차례가 오면 기본 브랜치 HEAD를 검사한다(그 사이 병합도 함께 덮는다)"""
+    wt = "%s/herdr/check/%s/_merged" % (h.cache_home(), PROJECT)
+    os.makedirs(os.path.dirname(wt), exist_ok=True)
+    h.lock(wt)
+    h.ExitTrap.set(lambda: h.unlock(wt))
+    main = os.path.dirname(h.capture_git("rev-parse", "--path-format=absolute", "--git-common-dir") or "")
+    head = h.capture_git("-C", main, "rev-parse", "HEAD") or ""
+    if h.call(["git", "merge-base", "--is-ancestor", job.sha, head]) != 0:
+        head = job.sha  # 기본 브랜치가 되돌려졌으면 병합한 SHA를 본다
+    state = h.capture([check, "--status-of", head], env=dict(os.environ, HERDR_ROLE="merged"))[1]
+    # 이미 전체 검사를 통과했거나, 병합 뒤 검사가 이미 실패를 알린 SHA면 다시 돌지 않는다
+    failed = any(len(f) >= 2 and f[0] == "FAIL" and h.awk_eq(f[1], head)
+                 for f in (re.split(r"[ \t]+", r.strip(" \t")) for r in h.awk_rows(dir_ + "/.merged.check") or []))
+    if state.startswith("PASS ") or failed:
+        say("병합 뒤 전체 검사 생략: %s에 이미 기록이 있다(%s)" % (head[:12], state))
+        return
+    log = "%s/.merged.check-%s.log" % (dir_, head[:12])
     os.environ["HERDR_CHECK_LOG"] = log
-    mark = run_mark(task, bg_sha)
+    if prepare_wt(wt, head):
+        rc = h.call([check], cwd=wt, env=dict(os.environ, HERDR_ROLE="merged", PWD=wt))
+    else:
+        h.write(log, "검사용 worktree를 %s 로 맞추지 못했다\n" % head)
+        rc = 1
+    if rc in (0, 3):
+        say("병합 뒤 전체 검사 끝(%s, 끝 코드 %d)" % (head[:12], rc))
+    elif rc == 7:
+        say("병합 뒤 전체 검사 거둠(%s) — 이 커밋을 품는 뒤 커밋의 검사가 대신 돈다. 실패 아님" % head[:12])
+    elif rc == 5:
+        send("[진행] %s 병합 뒤 전체 검사를 돌리지 못했다(디스크 여유 부족, %s). 로그: %s" % (job.task, head[:12], log))
+    else:
+        send("[진행] %s 병합 뒤 전체 검사 FAIL %s(기본 브랜치, %s 포함). 기본 브랜치가 깨졌을 수 있다. 로그: %s" % (job.task, head[:12], job.short, log))
+
+
+def start_verify(job, mark):
+    """독립 검증 서브에이전트는 검사와 서로의 결과를 쓰지 않으므로 함께 돌린다. 검사가 실패해도 끝까지 돌려 판정을 남긴다"""
+    # 출력은 덧붙여 쓴다: 검사 FAIL 뒤 같은 작업·SHA를 다시 보내면 두 실행이 함께 돌 수 있다(덮어쓰면 서로의 출력을 지운다)
+    out = "%s/.%s.bg-%s-%s.verify.out" % (dir_, ROLE, task_key(job.task), job.short)
+    # 뒤에서 돈다고 표시한다: codex 실패로 내장 Agent에 넘어가면 요청을 만들지 않고 보류(끝 코드 7)한다(Agent는 작성 세션만 부른다)
+    h.flush()
+    with open(out, "ab") as fo, open(os.devnull, "rb") as fi:
+        proc = subprocess.Popen([BIN + "/herdr-verify", "--sha", job.sha, job.task], stdin=fi, stdout=fo, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, HERDR_VERIFY_DETACHED="1"), preexec_fn=h.bg_signals)
+    # 끝난 검증을 곧바로 거둔다: 좀비로 남으면 상태 조회의 kill -0이 아직 도는 것으로 본다
+    signal.signal(signal.SIGCHLD, lambda *_: proc.poll())
     if os.path.isdir(mark):
-        write_text(mark + "/pid", "%d\n" % os.getpid())
+        h.write(mark + "/vpid", "%d\n" % proc.pid)
+    return Verify(proc, out)
+
+
+def stop_check(job, cpid):
+    """ISSUES 가 난 커밋의 검사를 거둔다"""
+    h.call([BIN + "/herdr-queue", "drop", ROLE, "--sha", job.short, "--project", PROJECT, "--running"],
+         quiet_err=True, quiet_out=True)  # 줄에 있으면 실패 아닌 DROPPED
+    for _ in range(10):
+        if not child_running(cpid):
+            break
+        time.sleep(1)
+    if child_running(cpid):  # 아직 줄 밖(가벼운 단계·잠금 기다림)이면 그 검사의 프로세스만
+        for p in tree_pids(cpid):
+            try:
+                os.kill(int(p), signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def gate_check(job, wt, log, verify):
+    """검사를 자식 프로세스로 돌린다. 끝 코드(글자)와, 그사이 독립 검증이 먼저 끝났으면 본 것(seen|ISSUES|BLOCKED, 아니면 빈 값)을 낸다"""
+    # 끝 코드 파일은 작업마다 따로 둔다: 같은 SHA를 다른 작업이 함께 보내면 서로의 파일을 지워 PASS를 FAIL로 읽었다(H-07 시험)
+    rcf = "%s/.%s.check-%s-%s.rc" % (dir_, ROLE, task_key(job.task), job.short)
+    remove(rcf)
+    me = os.getpid()
+
+    def checker():
+        # 같은 역할의 검사는 검사 폴더 하나를 같이 쓴다. 뒤 검사는 앞 검사가 끝난 뒤에 폴더를 제 커밋으로 맞춘다.
+        # 잠금은 부모 번호로 쥐고 푼다: 이 프로세스가 끊겨도 부모가 끝날 때 풀린다
+        h.lock(wt, pid=me)
+        if prepare_wt(wt, job.sha):
+            # 작업 worktree의 [완료]는 기본 브랜치와 갈라진 뒤의 변경만 영향 검사한다(설정이 없으면 전체 검사)
+            base = os.environ.get("HERDR_BG_BASE", "")
+            c = h.call([check, "--affected", base] if base else [check], cwd=wt, env=dict(os.environ, PWD=wt))
+        else:
+            h.write(log, "검사용 worktree를 %s 로 맞추지 못했다\n" % job.sha)
+            c = 1
+        h.write(rcf, "%d\n" % c)
+        h.unlock(wt, pid=me)
+        return 0
+    cpid = fork(checker)
+    early = ""
+    # 독립 검증이 검사보다 먼저 ISSUES·BLOCKED 로 끝나면 기다리지 않고 바로 전한다. ISSUES 면 이 커밋의 검사는 어차피 다시 돌아야 하므로 거둔다
+    while child_running(cpid):
+        if verify and not early and verify.proc.poll() is not None:
+            early, vstate = "seen", verify_status(job.sha, job.task)
+            if verdict_of(vstate) in ("ISSUES", "BLOCKED"):
+                early = verdict_of(vstate)
+                tell_verdict(job, vstate)
+            if early == "ISSUES":
+                stop_check(job, cpid)
+        time.sleep(2)
+    wait_child(cpid)
+    rc = h.cat(rcf) if os.path.isfile(rcf) else "1"
+    remove(rcf)
+    return rc, early
+
+
+def tell_no_verdict(job, vrc, verify):
+    """독립 검증이 취소가 아닌데 판정 없이 끝났다: 작성 세션에 이유를, Orchestrator에 [진행]을 보낸다"""
+    why = tail_words(verify.out, 3)
+    if vrc == 5:
+        why = "검증 횟수 초과. 남은 지적과 반박 근거를 적어 [차단]으로 올린다"
+    if vrc == 6:
+        why = "검증 도구가 판정을 남기지 못했다(하네스·도구 오류, 횟수에 세지 않음). %s 원인을 풀면 herdr-report --bg로 다시 보내고, 반복되면 [차단]" % why
+    if vrc == 7:
+        why = "%s — 검증을 띄우지 않았다(도구 한도 또는 도구 오류 반복, 횟수에 세지 않음). 풀 수 없으면 [차단]으로 올린다" % why
+    if HC:
+        hc_send(HC, "[판정] %s 없음 %s — %s를 보내지 않았다. 독립 검증이 판정을 남기지 못했다(끝 코드 %d): %s 출력: %s"
+                % (job.task, job.short, job.kind, vrc, why, verify.out))
+    send("[진행] %s 커밋 %s 독립 검증 실패(판정 없음), 작성 세션이 확인 중" % (job.task, job.short))
+
+
+def wait_verdict_label(job, verify):
+    """함께 돈 독립 검증이 끝나기를 기다린다. PASS면 보고에 붙일 표시를 내고, 아니면 그 결과를 알리고 None"""
+    vrc = h.rc_of(verify.proc.wait())
+    vstate = verify_status(job.sha, job.task)
+    if verdict_of(vstate) == "PASS":
+        return verify_label(vstate)
+    if verdict_of(vstate):
+        tell_verdict(job, vstate)
+    elif vrc == 143:
+        tell_cancel(job)
+    else:
+        tell_no_verdict(job, vrc, verify)
+    return None
+
+
+def merged_since(job, since):
+    """그 시각 뒤로 이 역할이 그 작업의 [병합완료]를 보냈으면 참"""
+    t = h.awk_v(job.task)
+    return any(h.awk_eq(h.col(f, 3), ROLE) and h.awk_eq(h.col(f, 6), t) and h.col(f, 5) == "병합완료" and h.awk_num(h.col(f, 1)) >= since
+               for f in (r.split("\t") for r in h.awk_rows(dir_ + "/reports.tsv") or []))
+
+
+def check_passed(job, label, mark, verify, early):
+    if verify:
+        if early == "BLOCKED":
+            return  # 판정은 이미 전했다
+        verdict = wait_verdict_label(job, verify)
+        if verdict is None:
+            return
+        label += " · " + verdict
+    if job.message.startswith("[완료]") and merged_since(job, h.awk_num(h.cat(mark + "/started"))):
+        say("이 실행이 도는 사이 %s 의 [병합완료]를 보냈다. [완료]를 다시 보내지 않는다(%s)." % (job.task, label))
+        return
+    send("%s · %s" % (job.message, label))
+
+
+def check_held(job, log, verify):
+    if verify:
+        try:
+            verify.proc.send_signal(signal.SIGTERM)
+        except OSError:
+            pass
+        verify.proc.wait()
+    if HC:
+        hc_send(HC, "[검사 보류] %s 커밋 %s — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: %s. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] %s 디스크 여유 부족 …\"로 올린다."
+                % (job.task, job.short, log, job.task))
+    send("[진행] %s 커밋 %s 디스크 여유 부족으로 검사 보류" % (job.task, job.short))
+
+
+def check_dropped(job, verify):
+    if HC:
+        hc_send(HC, "[검사 빠짐] %s 커밋 %s — 검사 줄이 대기열에서 빠졌다(herdr-queue drop, 실패 아님). %s는 보내지 않았다. 다시 보내려면 herdr-report --bg."
+                % (job.task, job.short, job.kind))
+    if verify:
+        verify.proc.wait()
+
+
+def check_failed(job, log, verify, early):
+    pending = verify is not None and early != "BLOCKED"
+    note = "[검사 FAIL] %s 커밋 %s — %s를 보내지 않았다. 로그: %s" % (job.task, job.short, job.kind, log)
+    note += ". 고친 뒤 커밋해 herdr-report --bg로 다시 보낸다. 이 커밋 위에 쌓은 작업이 있으면 worker.md의 '쌓은 작업 옮기기'를 따른다."
+    if pending:
+        note += " 같이 돌던 독립 검증은 끝까지 돌고 판정이 나오면 따로 알린다(같은 패치로 다시 보내면 그 판정을 그대로 쓴다)."
+    if HC:
+        hc_send(HC, note)
+    send("[진행] %s 커밋 %s 검사 FAIL, 작성 세션이 고치는 중" % (job.task, job.short))
+    if pending:  # 판정은 herdr-verify 가 verdicts.tsv 에 남긴다. 작성 세션에만 알린다(완료 보고는 보내지 않는다)
+        vrc = h.rc_of(verify.proc.wait())
+        vstate = verify_status(job.sha, job.task)
+        if vrc == 143 and not verdict_of(vstate):
+            tell_cancel(job)
+            return
+        tell_author_once(vstate, "[판정] %s %s — 검사 FAIL 뒤 끝난 독립 검증이다. 기록: %s 출력: %s"
+                         % (job.task, vstate or "없음(끝 코드 %d)" % vrc, record_of(vstate), verify.out))
+
+
+def bg_run(job):
+    """뒤에서 도는 검사. 역할별 검사용 worktree를 그 SHA로 맞춰 검사하고 결과대로 보낸다"""
+    h.ExitTrap.install()
+    if os.environ.get("HERDR_BG_AFTER_MERGE"):
+        bg_after_merge(job)
+        sys.exit(0)
+    wt = "%s/herdr/check/%s/%s" % (h.cache_home(), PROJECT, ROLE)
+    log = "%s/.%s.check-%s.log" % (dir_, ROLE, job.short)
+    os.environ["HERDR_CHECK_LOG"] = log
+    mark = run_mark(job)
+    if os.path.isdir(mark):
+        h.write(mark + "/pid", "%d\n" % os.getpid())
 
     def release_run():  # 다시 보내도 되는 결과를 알린 뒤·끝날 때
         if h.cat(mark + "/pid") == str(os.getpid()):
             shutil.rmtree(mark, ignore_errors=True)
     h.ExitTrap.set(release_run)
-    vproc, vout = None, ""
-    if os.environ.get("HERDR_BG_VERIFY"):
-        # 독립 검증 서브에이전트는 검사와 서로의 결과를 쓰지 않으므로 함께 돌린다. 검사가 실패해도 끝까지 돌려 판정을 남긴다
-        # 출력은 덧붙여 쓴다: 검사 FAIL 뒤 같은 작업·SHA를 다시 보내면 두 실행이 함께 돌 수 있다(덮어쓰면 서로의 출력을 지운다)
-        vout = "%s/.%s.bg-%s-%s.verify.out" % (dir_, ROLE, task_key(task), short)
-        # 뒤에서 돈다고 표시한다: codex 실패로 내장 Agent에 넘어가면 요청을 만들지 않고 보류(끝 코드 7)한다(Agent는 작성 세션만 부른다)
-        h.flush()
-        with open(vout, "ab") as fo, open(os.devnull, "rb") as fi:
-            vproc = subprocess.Popen([BIN + "/herdr-verify", "--sha", bg_sha, task], stdin=fi, stdout=fo, stderr=subprocess.STDOUT,
-                                     env=dict(os.environ, HERDR_VERIFY_DETACHED="1"), preexec_fn=h.bg_signals)
-        # bash처럼 끝난 검증을 곧바로 거둔다: 좀비로 남으면 상태 조회의 kill -0이 아직 도는 것으로 본다
-        signal.signal(signal.SIGCHLD, lambda *_: vproc.poll())
-        if os.path.isdir(mark):
-            write_text(mark + "/vpid", "%d\n" % vproc.pid)
+    verify = start_verify(job, mark) if os.environ.get("HERDR_BG_VERIFY") else None
     os.makedirs(os.path.dirname(wt), exist_ok=True)
-    me = os.getpid()
 
     def unlock_release():
         h.unlock(wt)
         release_run()
     h.ExitTrap.set(unlock_release)
-    # 끝 코드 파일은 작업마다 따로 둔다: 같은 SHA를 다른 작업이 함께 보내면 서로의 파일을 지워 PASS를 FAIL로 읽었다(H-07 시험)
-    rcf = "%s/.%s.check-%s-%s.rc" % (dir_, ROLE, task_key(task), short)
-    try:
-        os.unlink(rcf)
-    except OSError:
-        pass
-
-    def checker():
-        # 같은 역할의 검사는 검사 폴더 하나를 같이 쓴다. 뒤 검사는 앞 검사가 끝난 뒤에 폴더를 제 커밋으로 맞춘다.
-        # 셸 판의 ( … ) & 처럼 잠금은 부모 번호로 쥐고 푼다(이 프로세스가 끊겨도 부모가 끝날 때 푼다)
-        h.lock(wt, pid=me)
-        if prepare_wt(wt, bg_sha):
-            # 작업 worktree의 [완료]는 기본 브랜치와 갈라진 뒤의 변경만 영향 검사한다(설정이 없으면 전체 검사)
-            base = os.environ.get("HERDR_BG_BASE", "")
-            c = call([check, "--affected", base] if base else [check], cwd=wt, env=dict(os.environ, PWD=wt))
-        else:
-            write_text(log, "검사용 worktree를 %s 로 맞추지 못했다\n" % bg_sha)
-            c = 1
-        write_text(rcf, "%d\n" % c)
-        h.unlock(wt, pid=me)
-        return 0
-    cpid = fork(checker)
-    early, vstate = "", ""
-    # 독립 검증이 검사보다 먼저 ISSUES·BLOCKED 로 끝나면 기다리지 않고 바로 전한다. ISSUES 면 이 커밋의 검사는 어차피 다시 돌아야 하므로 거둔다
-    while child_running(cpid):
-        if vproc is not None and not early and vproc.poll() is not None:
-            early, vstate = "seen", verify_status(bg_sha, task)
-            if vstate.startswith(("ISSUES ", "BLOCKED ")):
-                early = vstate.split(" ", 1)[0]
-                tell_verdict(vstate)
-            if early == "ISSUES":
-                call([BIN + "/herdr-queue", "drop", ROLE, "--sha", short, "--project", PROJECT, "--running"],
-                     quiet_err=True, quiet_out=True)  # 줄에 있으면 실패 아닌 DROPPED
-                for _ in range(10):
-                    if not child_running(cpid):
-                        break
-                    time.sleep(1)
-                if child_running(cpid):  # 아직 줄 밖(가벼운 단계·잠금 기다림)이면 그 검사의 프로세스만
-                    for p in tree_pids(cpid):
-                        try:
-                            os.kill(int(p), signal.SIGTERM)
-                        except OSError:
-                            pass
-        time.sleep(2)
-    wait_child(cpid)
-    rc = h.cat(rcf) if os.path.isfile(rcf) else "1"
-    try:
-        os.unlink(rcf)
-    except OSError:
-        pass
+    rc, early = gate_check(job, wt, log, verify)
     if os.path.isdir(mark):
-        write_text(mark + "/checked", rc + "\n")  # 상태 조회가 이 실행의 검사가 끝났는지 본다(같은 SHA의 앞 FAIL 기록과 가른다)
+        h.write(mark + "/checked", rc + "\n")  # 상태 조회가 이 실행의 검사가 끝났는지 본다(같은 SHA의 앞 FAIL 기록과 가른다)
     if early == "ISSUES":
         say("독립 검증 ISSUES 로 관문 검사를 거뒀다(끝 코드 %s, 실패 아님)" % rc)
-        sys.exit(0)
-    if rc in ("0", "3"):
+    elif rc in ("0", "3"):
         # 검사 폴더는 잠금을 푼 뒤 다음 SHA의 검사로 넘어갔을 수 있다: 폴더가 아니라 이 SHA의 기록으로 표시를 만든다
-        label = state_label(run([check, "--status-of", bg_sha])[1]) if rc == "0" else "검사 미설정"
-        if vproc is not None:
-            if early == "BLOCKED":
-                sys.exit(0)  # 판정은 이미 전했다
-            vrc = h.rc_of(vproc.wait())
-            vstate = verify_status(bg_sha, task)
-            if vstate.startswith("PASS "):
-                label += " · " + verify_label(vstate)
-            elif vstate.startswith(("ISSUES ", "BLOCKED ")):
-                tell_verdict(vstate)
-                sys.exit(0)
-            else:
-                if vrc == 143:
-                    tell_cancel()
-                    sys.exit(0)
-                why = tail_words(vout, 3)
-                if vrc == 5:
-                    why = "검증 횟수 초과. 남은 지적과 반박 근거를 적어 [차단]으로 올린다"
-                if vrc == 6:
-                    why = "검증 도구가 판정을 남기지 못했다(하네스·도구 오류, 횟수에 세지 않음). %s 원인을 풀면 herdr-report --bg로 다시 보내고, 반복되면 [차단]" % why
-                if vrc == 7:
-                    why = "%s — 검증을 띄우지 않았다(도구 한도 또는 도구 오류 반복, 횟수에 세지 않음). 풀 수 없으면 [차단]으로 올린다" % why
-                if HC:
-                    hc_send(HC, "[판정] %s 없음 %s — %s를 보내지 않았다. 독립 검증이 판정을 남기지 못했다(끝 코드 %d): %s 출력: %s"
-                            % (task, short, upto_bracket(message), vrc, why, vout))
-                send("[진행] %s 커밋 %s 독립 검증 실패(판정 없음), 작성 세션이 확인 중" % (task, short))
-                sys.exit(0)
-        if message.startswith("[완료]"):
-            s = h.awk_num(h.cat(mark + "/started") if os.path.isfile(mark + "/started") else "0")
-            t = h.awk_v(task)
-            for r in h.awk_rows(dir_ + "/reports.tsv") or []:
-                f = r.split("\t")
-                if h.awk_eq(col(f, 3), ROLE) and h.awk_eq(col(f, 6), t) and col(f, 5) == "병합완료" and h.awk_num(col(f, 1)) >= s:
-                    say("이 실행이 도는 사이 %s 의 [병합완료]를 보냈다. [완료]를 다시 보내지 않는다(%s)." % (task, label))
-                    sys.exit(0)
-        send("%s · %s" % (message, label))
+        label = state_label(h.capture([check, "--status-of", job.sha])[1]) if rc == "0" else "검사 미설정"
+        check_passed(job, label, mark, verify, early)
     elif rc == "5":
-        if vproc is not None:
-            try:
-                vproc.send_signal(signal.SIGTERM)
-            except OSError:
-                pass
-            vproc.wait()
-        if HC:
-            hc_send(HC, "[검사 보류] %s 커밋 %s — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: %s. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] %s 디스크 여유 부족 …\"로 올린다."
-                    % (task, short, log, task))
-        send("[진행] %s 커밋 %s 디스크 여유 부족으로 검사 보류" % (task, short))
-    elif rc == "7":
-        release_run()  # 다시 보내면 새로 돈다. 알림을 받은 쪽이 곧바로 다시 보내도 되게 알리기 전에 걷는다
-        if HC:
-            hc_send(HC, "[검사 빠짐] %s 커밋 %s — 검사 줄이 대기열에서 빠졌다(herdr-queue drop, 실패 아님). %s는 보내지 않았다. 다시 보내려면 herdr-report --bg."
-                    % (task, short, upto_bracket(message)))
-        if vproc is not None:
-            vproc.wait()
+        check_held(job, log, verify)
     else:
-        release_run()  # 같은 패치로 다시 보내면 새로 돈다. 알림을 받은 쪽이 곧바로 다시 보내도 되게 알리기 전에 걷는다(H-07 1회째 지적 2)
-        note = "[검사 FAIL] %s 커밋 %s — %s를 보내지 않았다. 로그: %s" % (task, short, upto_bracket(message), log)
-        note += ". 고친 뒤 커밋해 herdr-report --bg로 다시 보낸다. 이 커밋 위에 쌓은 작업이 있으면 worker.md의 '쌓은 작업 옮기기'를 따른다."
-        if vproc is not None and early != "BLOCKED":
-            note += " 같이 돌던 독립 검증은 끝까지 돌고 판정이 나오면 따로 알린다(같은 패치로 다시 보내면 그 판정을 그대로 쓴다)."
-        if HC:
-            hc_send(HC, note)
-        send("[진행] %s 커밋 %s 검사 FAIL, 작성 세션이 고치는 중" % (task, short))
-        if vproc is not None and early != "BLOCKED":  # 판정은 herdr-verify 가 verdicts.tsv 에 남긴다. 작성 세션에만 알린다(완료 보고는 보내지 않는다)
-            vrc = h.rc_of(vproc.wait())
-            vstate = verify_status(bg_sha, task)
-            if vrc == 143 and not vstate.startswith(("PASS ", "ISSUES ", "BLOCKED ")):
-                tell_cancel()
-                sys.exit(0)
-            tell_author_once(vstate, "[판정] %s %s — 검사 FAIL 뒤 끝난 독립 검증이다. 기록: %s 출력: %s"
-                             % (task, vstate or "없음(끝 코드 %d)" % vrc, vstate.rsplit(" ", 1)[-1], vout))
+        # 같은 패치로 다시 보내면 새로 돈다. 알림을 받은 쪽이 곧바로 다시 보내도 되게 알리기 전에 걷는다(H-07 1회째 지적 2)
+        release_run()
+        if rc == "7":
+            check_dropped(job, verify)
+        else:
+            check_failed(job, log, verify, early)
     sys.exit(0)
 
 
@@ -923,31 +958,26 @@ def wait_child(pid):
             _reaped[pid] = 127
 
 
-if mode == "run":
-    bg_run()
-
-
-def start_bg(sha, base="", verify=""):
-    """SHA [영향 검사 기준] [verify]. 그 SHA를 뒤에서 검사(와 독립 검증)하고 결과대로 보낸다. 기준이 없으면 전체 검사"""
-    t = task_of(message)
-    mark = run_mark(t, sha)
+def start_bg(job, base="", verify=""):
+    """보고 [영향 검사 기준] [verify]. 그 커밋을 뒤에서 검사(와 독립 검증)하고 결과대로 보낸다. 기준이 없으면 전체 검사"""
+    mark = run_mark(job)
     if not claim_run(mark):  # 같은 보고가 이미 뒤에서 돈다
-        sys.exit(0 if running_note(mark, t, sha) else 1)
+        sys.exit(0 if running_note(mark, job) else 1)
     what, est = "검사", "예상 " + predict()
     if verify:
         what, est = "검사·독립 검증", "검사 예상 %s · 독립 검증 예상 %s" % (predict(), predict_verify())
-    write_text(mark + "/what", what + "\n")
-    qrc, ahead = run([BIN + "/herdr-queue", "ahead"], quiet_err=True)
+    h.write(mark + "/what", what + "\n")
+    qrc, ahead = h.capture([BIN + "/herdr-queue", "ahead"], quiet_err=True)
     if qrc != 0:
         ahead = h.chomp((ahead + "\n" if ahead else "") + "0")
-    if not send("[진행] %s 커밋 %s %s 중(뒤에서) %s · 대기열 %s건" % (t, sha[:12], what, est, ahead)):
+    if not send("[진행] %s 커밋 %s %s 중(뒤에서) %s · 대기열 %s건" % (job.task, job.short, what, est, ahead)):
         shutil.rmtree(mark, ignore_errors=True)
         sys.exit(1)
     h.flush()
     try:
         with open(mark + "/spawn", "wb") as fo:
-            rc = subprocess.run([BIN + "/herdr-detach", "--append", "%s/.%s.bg-%s-%s.out" % (dir_, ROLE, task_key(t), sha[:12]),
-                                 BIN + "/herdr-report", "--bg-run", sha, message], stdout=fo,
+            rc = subprocess.run([BIN + "/herdr-detach", "--append", "%s/.%s.bg-%s-%s.out" % (dir_, ROLE, task_key(job.task), job.short),
+                                 BIN + "/herdr-report", "--bg-run", job.sha, job.message], stdout=fo,
                                 env=dict(os.environ, HERDR_BG_BASE=base, HERDR_BG_VERIFY=verify)).returncode
     except OSError as e:
         err("%s: %s" % (BIN + "/herdr-detach", e.strerror))
@@ -955,202 +985,238 @@ def start_bg(sha, base="", verify=""):
     if rc != 0:
         shutil.rmtree(mark, ignore_errors=True)
         sys.exit(1)
-    say("%s를 뒤에서 돌린다(%s). 모두 PASS면 %s가 자동으로 가고, 아니면 이 세션에 알림이 온다." % (what, sha[:12], upto_bracket(message)))
+    say("%s를 뒤에서 돌린다(%s). 모두 PASS면 %s가 자동으로 가고, 아니면 이 세션에 알림이 온다." % (what, job.short, job.kind))
 
 
 def porcelain():
-    return run(["git", "status", "--porcelain"])[1]
+    return h.capture(["git", "status", "--porcelain"])[1]
 
 
-gated = (message.startswith(("[완료]", "[병합완료]", "[병합대기]"))) and ROLE != "orchestrator"
-if gated:
-    if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
-        err("%s는 작업한 git 저장소 안에서 보낸다." % upto_bracket(message))
+def refuse(code, msg):
+    err(msg)
+    sys.exit(code)
+
+
+def refuse_dirty(kind):
+    err("커밋 안 된 변경이 있어 %s를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:" % kind)
+    h.call(["git", "status", "--short"], stdout=2)
+    sys.exit(1)
+
+
+def must_send(message):
+    if not send(message):
         sys.exit(1)
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
-    own = git("-C", BIN + "/../..", "rev-parse", "--path-format=absolute", "--git-common-dir", quiet_err=True) or ""
+
+
+def yield_to_running(job):
+    """같은 보고의 뒤 실행이 아직 돌면(판정이 막 기록돼 결과를 보내기 전 포함) 따로 보내지 않고 끝낸다. 결과는 그 실행이 한 번 보낸다"""
+    mark = run_mark(job)
+    if run_busy(mark):
+        sys.exit(0 if running_note(mark, job) else 1)
+
+
+def main_head_of(common):
+    return h.capture_git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
+
+
+def gate_repo(kind):
+    """보고하는 자리가 이 하네스가 맡은 저장소인지 보고 그 저장소의 공용 .git 경로를 낸다"""
+    if h.call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
+        refuse(1, "%s는 작업한 git 저장소 안에서 보낸다." % kind)
+    common = h.capture_git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+    own = h.capture_git("-C", BIN + "/../..", "rev-parse", "--path-format=absolute", "--git-common-dir", quiet_err=True) or ""
     if own and own != common and os.path.isfile(os.path.dirname(common) + "/.agents/harness.env"):  # 하네스가 따로 깔린 저장소는 그 검사 명령을 쓴다
-        err("지금 저장소(%s)는 자기 하네스가 있는 다른 프로젝트다. 이 세션 프로젝트(%s)의 검사가 맞지 않아 %s를 보내지 않았다. 그 저장소의 .agents/bin/herdr-report로 다시 보낸다."
-            % (os.path.dirname(common), own[:-len("/.git")] if own.endswith("/.git") else own, upto_bracket(message)))
-        sys.exit(2)
-    linked = (git("rev-parse", "--path-format=absolute", "--git-dir") or "") != common
+        refuse(2, "지금 저장소(%s)는 자기 하네스가 있는 다른 프로젝트다. 이 세션 프로젝트(%s)의 검사가 맞지 않아 %s를 보내지 않았다. 그 저장소의 .agents/bin/herdr-report로 다시 보낸다."
+               % (os.path.dirname(common), own[:-len("/.git")] if own.endswith("/.git") else own, kind))
+    return common
+
+
+def merge_approved(message):
+    """받은 [병합]에 "승인:" 줄이 있으면 참"""
+    # worker-turn이 [병합]에서 작업 ID를 자르는 규칙과 같다(글자 단위)
+    t = re.split(r"[,.:;—)(]", task_of(message))[0]
+    try:
+        with open("%s/assign/%s/%s.merge.txt" % (dir_, ROLE, h.safe(t)), "rb") as f:
+            return "승인:".encode() in f.read()
+    except OSError:
+        return False
+
+
+def gate_merge_mode(message, kind, linked):
+    """병합 방식(HERDR_MERGE_MODE)이 받지 않는 보고면 끝낸다"""
     merge = h.merge_mode(BIN + "/../harness.env")
     if merge is None:
         sys.exit(2)
-    kind = upto_bracket(message)
     if merge == "user" and kind == "[병합완료]":
-        err("병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
-        sys.exit(2)
+        refuse(2, "병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
     if merge in ("user", "approve") and kind == "[완료]" and not linked:
-        err("병합 방식이 %s라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." % merge)
-        sys.exit(2)
-    if merge == "approve" and kind == "[병합완료]":
-        # worker-turn이 [병합]에서 작업 ID를 자르는 규칙과 같다(글자 단위)
-        t = re.split(r"[,.:;—)(]", task_of(message))[0]
-        try:
-            with open("%s/assign/%s/%s.merge.txt" % (dir_, ROLE, h.safe(t)), "rb") as f:
-                approved = "승인:".encode() in f.read()
-        except OSError:
-            approved = False
-        if not approved:
-            err("병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
-            sys.exit(2)
+        refuse(2, "병합 방식이 %s라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." % merge)
+    if merge == "approve" and kind == "[병합완료]" and not merge_approved(message):
+        refuse(2, "병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
     if merge in ("auto", "approve") and kind == "[병합대기]":
-        err("[병합대기]는 병합 방식 user에서만 쓴다. 지금은 %s다. [병합]을 받으면 병합하고 [병합완료]를 보낸다." % merge)
-        sys.exit(2)
-    if message.startswith("[병합대기]"):
-        # 사용자에게 넘기는 마지막 관문이다. 병합 뒤 전체 검사를 하네스가 돌릴 수 없으므로 여기서 전체 검사 PASS를 붙인다
-        if not linked:
-            err("[병합대기]는 작업 worktree(브랜치)에서 보낸다.")
-            sys.exit(2)
-        if porcelain():
-            err("커밋 안 된 변경이 있어 [병합대기]를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:")
-            call(["git", "status", "--short"], stdout=2)
-            sys.exit(1)
-        target_sha, task = git("rev-parse", "HEAD") or "", task_of(message)
-        if run(["git", "remote"])[1] and (git("rev-parse", "--verify", "--quiet", "@{u}") or "") != target_sha:
-            err("원격에 올린 브랜치가 HEAD(%s)와 다르다. git push -u origin %s 로 올리고 PR을 연 뒤 보낸다." % (target_sha[:12], run(["git", "branch", "--show-current"])[1]))
-            sys.exit(1)
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-        if verify_of(task) == "필요" or code_verify(task, main_head):
-            vstate = verify_status(target_sha, task)
-            if not vstate.startswith("PASS "):
-                err("이 패치(%s)는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." % target_sha[:12])
-                sys.exit(1)
-            message = "%s · %s" % (message, verify_label(vstate))
-        mark = run_mark(task, target_sha)
-        if run_busy(mark):
-            sys.exit(0 if running_note(mark, task, target_sha) else 1)
-        state = run([check, "--status-of", target_sha])[1]
-        if state.startswith("PASS "):
-            if not send("%s · %s" % (message, state_label(state))):
-                sys.exit(1)
-        elif state == "UNSET":
-            if not send(message + " · 검사 미설정"):
-                sys.exit(1)
-        else:
-            start_bg(target_sha, "")
-        sys.exit(0)
-    if not linked and message.startswith("[완료]") and not porcelain():
-        err("메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.")
-        sys.exit(2)
-    main_head = None
-    if message.startswith("[병합완료]"):
-        # 병합한 SHA가 메인 체크아웃의 HEAD에 들어갔는지 보고, 그 SHA의 검사 기록을 붙인다
-        rest = message[len("[병합완료] "):] if message.startswith("[병합완료] ") else message
-        rest = rest.split(" ", 1)[1] if " " in rest else rest
-        given = rest.split(" ", 1)[0]
-        if not re.fullmatch(r"[0-9a-f]{7,40}", given):
-            err('사용법: herdr-report "[병합완료] <작업 ID> <병합한 SHA> <요약>"')
-            sys.exit(2)
-        target_sha = git("rev-parse", "--verify", "--quiet", given + "^{commit}")
-        if target_sha is None:
-            err("커밋을 찾지 못했다: %s" % given)
-            sys.exit(1)
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-        if call(["git", "merge-base", "--is-ancestor", target_sha, main_head]) != 0:
-            err("%s 이 메인 체크아웃의 HEAD(%s)에 없다. 병합한 뒤 보낸다." % (given, main_head[:12]))
-            sys.exit(1)
-    else:
-        if linked and porcelain():
-            err("커밋 안 된 변경이 있어 [완료]를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:")
-            call(["git", "status", "--short"], stdout=2)
-            sys.exit(1)
-        target_sha = git("rev-parse", "HEAD") or ""
-        if not linked:
-            if porcelain():
-                err("메인 체크아웃의 커밋 안 된 변경은 검사와 보고에 들어가지 않는다. 커밋된 HEAD %s만 본다." % target_sha[:12])
-            if mode == "fg":
-                mode = "bg"  # 메인 체크아웃에서는 그 자리에서 검사하지 않는다
-    # 같은 보고의 뒤 실행이 아직 돌면(판정이 막 기록돼 결과를 보내기 전 포함) 여기서 따로 보내지 않는다. 결과는 그 실행이 한 번 보낸다
-    task = task_of(message)
-    mark = run_mark(task, target_sha)
-    if run_busy(mark):
-        sys.exit(0 if running_note(mark, task, target_sha) else 1)
-    if linked and message.startswith("[완료]"):
-        state = run([check, "--status"])[1]
-    else:
-        state = run([check, "--status-of", target_sha])[1]
-    grade = grade_of(task)
-    if not main_head:
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-    if message.startswith("[병합완료]") and state.startswith(("LIGHT ", "AFFECTED ")):
+        refuse(2, "[병합대기]는 병합 방식 user에서만 쓴다. 지금은 %s다. [병합]을 받으면 병합하고 [병합완료]를 보낸다." % merge)
+
+
+def gate_merge_wait(message, common, linked):
+    """[병합대기]: 사용자에게 넘기는 마지막 관문이다. 병합 뒤 전체 검사를 하네스가 돌릴 수 없으므로 여기서 전체 검사 PASS를 붙인다"""
+    if not linked:
+        refuse(2, "[병합대기]는 작업 worktree(브랜치)에서 보낸다.")
+    if porcelain():
+        refuse_dirty("[병합대기]")
+    job = Job(message, task_of(message), h.capture_git("rev-parse", "HEAD") or "")
+    if h.capture(["git", "remote"])[1] and (h.capture_git("rev-parse", "--verify", "--quiet", "@{u}") or "") != job.sha:
+        refuse(1, "원격에 올린 브랜치가 HEAD(%s)와 다르다. git push -u origin %s 로 올리고 PR을 연 뒤 보낸다." % (job.short, h.capture(["git", "branch", "--show-current"])[1]))
+    main_head = main_head_of(common)
+    if verify_of(job.task) == "필요" or code_verify(job.task, main_head):
+        vstate = verify_status(job.sha, job.task)
+        if verdict_of(vstate) != "PASS":
+            refuse(1, "이 패치(%s)는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." % job.short)
+        job = job.plus(verify_label(vstate))
+    yield_to_running(job)
+    state = h.capture([check, "--status-of", job.sha])[1]
+    if state.startswith("PASS "):
+        return job.plus(state_label(state)).message
+    if state == "UNSET":
+        return job.plus("검사 미설정").message
+    start_bg(job)
+    sys.exit(0)
+
+
+def gate_merged(message, common):
+    """[병합완료]: 병합한 SHA가 메인 체크아웃의 HEAD에 들어갔는지 보고, 그 SHA의 검사 기록을 붙인다"""
+    rest = message[len("[병합완료] "):] if message.startswith("[병합완료] ") else message
+    rest = rest.split(" ", 1)[1] if " " in rest else rest
+    given = rest.split(" ", 1)[0]
+    if not re.fullmatch(r"[0-9a-f]{7,40}", given):
+        refuse(2, '사용법: herdr-report "[병합완료] <작업 ID> <병합한 SHA> <요약>"')
+    sha = h.capture_git("rev-parse", "--verify", "--quiet", given + "^{commit}")
+    if sha is None:
+        refuse(1, "커밋을 찾지 못했다: %s" % given)
+    main_head = main_head_of(common)
+    if h.call(["git", "merge-base", "--is-ancestor", sha, main_head]) != 0:
+        refuse(1, "%s 이 메인 체크아웃의 HEAD(%s)에 없다. 병합한 뒤 보낸다." % (given, main_head[:12]))
+    job = Job(message, task_of(message), sha)
+    yield_to_running(job)
+    state = h.capture([check, "--status-of", sha])[1]
+    if state.startswith(("LIGHT ", "AFFECTED ")):
         # 영향·경량 검사만 거친 SHA는 병합을 막지 않는다. 기본 브랜치의 전체 검사를 뒤에서 돌린다
-        if not send("%s · %s · 전체 검사는 뒤에서" % (message, state_label(state))):
-            sys.exit(1)
-        after_merge(target_sha)
+        must_send("%s · %s · 전체 검사는 뒤에서" % (message, state_label(state)))
+        after_merge(job)
         sys.exit(0)
-    base = main_head if linked and message.startswith("[완료]") else ""
-    need_verify, light = False, ""
-    if message.startswith("[완료]"):
-        if verify_of(task) == "필요":
-            need_verify = True
-        elif linked and code_verify(task, main_head):
-            need_verify = True
-    if need_verify and not verify_status(target_sha, task).startswith(("PASS ", "ISSUES ", "BLOCKED ")):
-        if run([BIN + "/herdr-verify", "--probe", "--sha", target_sha, task], quiet_err=True)[1] == "agent":
+    if state == "UNSET":
+        return job.plus("검사 미설정").message
+    if state.startswith("PASS "):
+        return job.plus(state_label(state)).message
+    start_bg(job)
+    sys.exit(0)
+
+
+def light_label(state, main_head, sha):
+    """경량 작업의 바뀐 파일만 검사해(이미 통과했으면 돌리지 않는다) 보고에 붙일 표시를 낸다. 실패하면 끝낸다"""
+    rc = 0 if state.startswith("LIGHT ") else h.call([check, "--light", main_head])
+    if rc == 0:
+        return "가벼운 검사 PASS %s(경량)" % sha
+    if rc == 3:
+        return "가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
+    refuse(1, "경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
+
+
+def checked_label(base):
+    """검사를 이 자리에서 돌려 보고에 붙일 표시를 낸다. 통과하지 못하면 끝낸다"""
+    rc = h.call([check, "--affected", base] if base else [check])
+    if rc == 0:
+        return state_label(h.capture([check, "--status"])[1])
+    if rc == 3:
+        return "검사 미설정"
+    if rc == 5:
+        refuse(1, "디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다.")
+    refuse(1, "검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
+
+
+def gate_done(message, common, linked, bg):
+    """[완료]: 커밋 안 된 변경이 없고 지금 HEAD가 검사(와 필요하면 독립 검증)를 통과해야 보낸다"""
+    dirty = porcelain()
+    if not linked and not dirty:
+        refuse(2, "메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.")
+    if linked and dirty:
+        refuse_dirty("[완료]")
+    job = Job(message, task_of(message), h.capture_git("rev-parse", "HEAD") or "")
+    if not linked:
+        err("메인 체크아웃의 커밋 안 된 변경은 검사와 보고에 들어가지 않는다. 커밋된 HEAD %s만 본다." % job.short)
+        bg = True  # 메인 체크아웃에서는 그 자리에서 검사하지 않는다
+    yield_to_running(job)
+    state = h.capture([check, "--status"] if linked else [check, "--status-of", job.sha])[1]
+    grade = grade_of(job.task)
+    main_head = main_head_of(common)
+    base = main_head if linked else ""
+    need_verify = verify_of(job.task) == "필요" or (linked and code_verify(job.task, main_head))
+    if need_verify and not verdict_of(verify_status(job.sha, job.task)):
+        if h.capture([BIN + "/herdr-verify", "--probe", "--sha", job.sha, job.task], quiet_err=True)[1] == "agent":
             # 내장 Agent로 검증할 패치(워커 Claude Code + 검증 claude, 또는 codex 실패로 넘어간 요청이 열려 있음)인데 판정이 없다:
             # 경량 검사·전체 검사·검증을 어느 것도 시작하지 않는다(스크립트는 Agent를 부를 수 없다). 작성 세션이 먼저 검증을 받는다
-            say("이 패치(%s)는 독립 검증 판정이 없다. 내장 Agent(herdr-verifier)로 검증한다: 먼저 herdr-verify %s 를 부르고 안내대로 Agent를 부른 뒤, 판정이 PASS면 같은 보고를 다시 보낸다. %s는 보내지 않았다."
-                % (target_sha[:12], task, upto_bracket(message)))
+            say("이 패치(%s)는 독립 검증 판정이 없다. 내장 Agent(herdr-verifier)로 검증한다: 먼저 herdr-verify %s 를 부르고 안내대로 Agent를 부른 뒤, 판정이 PASS면 같은 보고를 다시 보낸다. [완료]는 보내지 않았다."
+                % (job.short, job.task))
             sys.exit(3)
-    if grade == "경량" and not state.startswith("PASS ") and state != "UNSET":
-        if message.startswith("[완료]") and linked:
-            over = light_over(main_head)
-            if not over:
-                rc = 0 if state.startswith("LIGHT ") else call([check, "--light", main_head])
-                if rc == 0:
-                    light = " · 가벼운 검사 PASS %s(경량)" % target_sha
-                elif rc == 3:
-                    light = " · 가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
-                else:
-                    err("경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
-                    sys.exit(1)
-                if not need_verify:
-                    sys.exit(0 if send(message + light) else 1)
-            else:
-                err("경량 기준을 넘어 일반 관문(전체 검사)으로 보낸다: %s" % over)
-                message = "%s · 경량 기준 초과(%s)" % (message, over)
+    light = ""
+    if grade == "경량" and linked and not state.startswith("PASS ") and state != "UNSET":
+        over = light_over(main_head)
+        if over:
+            err("경량 기준을 넘어 일반 관문(전체 검사)으로 보낸다: %s" % over)
+            job = job.plus("경량 기준 초과(%s)" % over)
+        else:
+            light = light_label(state, main_head, job.sha)
+            if not need_verify:
+                return job.plus(light).message
     if need_verify:
         # 독립 검증: 이 패치의 판정 PASS가 있어야 보낸다. 없으면 검사와 함께 뒤에서 검증 서브에이전트를 돌린다
         # shortcut: 판정 없는 경량은 뒤에서 가벼운 검사 대신 영향·전체 검사를 돈다. 경량이 잦아 느려지면 --bg-run에 경량 검사를 더한다
-        vstate = verify_status(target_sha, task)
-        if vstate.startswith("PASS "):
+        vstate = verify_status(job.sha, job.task)
+        if verdict_of(vstate) == "PASS":
             if light:
-                sys.exit(0 if send("%s%s · %s" % (message, light, verify_label(vstate))) else 1)
-            message = "%s · %s" % (message, verify_label(vstate))
-        elif vstate.startswith(("ISSUES ", "BLOCKED ")):
-            err("이 패치는 독립 검증 %s였다(기록 %s). 고쳐 커밋한 뒤 다시 보낸다. 지적이 틀렸다고 보면 herdr-verify --focus로 근거를 넘기고, 실행할 수 없으면 [차단]으로 올린다."
-                % (vstate.split(" ", 1)[0], vstate.rsplit(" ", 1)[-1]))
-            sys.exit(1)
+                return job.plus(light).plus(verify_label(vstate)).message
+            job = job.plus(verify_label(vstate))
+        elif verdict_of(vstate):
+            refuse(1, "이 패치는 독립 검증 %s였다(기록 %s). 고쳐 커밋한 뒤 다시 보낸다. 지적이 틀렸다고 보면 herdr-verify --focus로 근거를 넘기고, 실행할 수 없으면 [차단]으로 올린다."
+                   % (verdict_of(vstate), record_of(vstate)))
         else:
-            start_bg(target_sha, base, "verify")
+            start_bg(job, base, "verify")
             if linked:
                 say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
             sys.exit(0)
     if state == "UNSET":
-        message += " · 검사 미설정"
-    elif state.startswith(("PASS ", "AFFECTED ")):
-        message = "%s · %s" % (message, state_label(state))
-    else:
-        if mode == "bg" or message.startswith("[병합완료]"):
-            start_bg(target_sha, base)
-            if message.startswith("[완료]") and linked:
-                say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
-            sys.exit(0)
-        rc = call([check, "--affected", base] if base else [check])
-        if rc == 0:
-            message = "%s · %s" % (message, state_label(run([check, "--status"])[1]))
-        elif rc == 3:
-            message += " · 검사 미설정"
-        elif rc == 5:
-            err("디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다.")
-            sys.exit(1)
-        else:
-            err("검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
-            sys.exit(1)
-elif mode == "bg":
-    err("--bg는 워커의 [완료]에만 쓴다.")
-    sys.exit(2)
-if not send(message):
-    sys.exit(1)
+        return job.plus("검사 미설정").message
+    if state.startswith(("PASS ", "AFFECTED ")):
+        return job.plus(state_label(state)).message
+    if bg:
+        start_bg(job, base)
+        if linked:
+            say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
+        sys.exit(0)
+    return job.plus(checked_label(base)).message
+
+
+def gate(message, bg):
+    """워커의 [완료]·[병합완료]·[병합대기]가 보내기 전에 거치는 관문. 보낼 글을 낸다. 거절하거나 뒤 실행에 넘기면 여기서 끝낸다"""
+    kind = upto_bracket(message)
+    common = gate_repo(kind)
+    linked = (h.capture_git("rev-parse", "--path-format=absolute", "--git-dir") or "") != common
+    gate_merge_mode(message, kind, linked)
+    if kind == "[병합대기]":
+        return gate_merge_wait(message, common, linked)
+    if kind == "[병합완료]":
+        return gate_merged(message, common)
+    return gate_done(message, common, linked, bg)
+
+
+def main():
+    if mode == "run":
+        bg_run(Job(message, task, bg_sha))
+    report = message
+    if message.startswith(("[완료]", "[병합완료]", "[병합대기]")) and ROLE != "orchestrator":
+        report = gate(message, mode == "bg")
+    elif mode == "bg":
+        refuse(2, "--bg는 워커의 [완료]에만 쓴다.")
+    must_send(report)
+
+
+main()

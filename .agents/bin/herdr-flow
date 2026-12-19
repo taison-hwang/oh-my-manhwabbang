@@ -19,6 +19,7 @@
 판정 칸은 그 작업의 판정을 차례로 잇는다(ISSUES>PASS). 독립 검증 시간은 작업 구간 안에 들어 있고 따로도 보인다.
 """
 import argparse
+import collections
 import datetime as dt
 import os
 import subprocess
@@ -78,75 +79,84 @@ def clock(epoch):
     return dt.datetime.fromtimestamp(epoch).strftime("%m-%d %H:%M") if epoch else "-"
 
 
-def main():
-    ap = argparse.ArgumentParser(description="작업 흐름과 대기 측정")
-    ap.add_argument("--project", help="프로젝트 이름(기본: HERDR_PROJECT 또는 메인 체크아웃 폴더 이름)")
-    ap.add_argument("--since", help="이 시각 이후 기록만(ISO, 시간대가 없으면 현지 시각)")
-    ap.add_argument("--tsv", action="store_true", help="작업별 흐름을 탭 구분으로(초 단위, 머리글 포함)")
-    a = ap.parse_args()
+def to_int(text):
+    try:
+        return int(text or 0)
+    except ValueError:
+        return 0
 
-    since = None
-    if a.since:
-        try:
-            t = dt.datetime.fromisoformat(a.since.replace("Z", "+00:00"))
-        except ValueError:
-            sys.exit(f"--since 형식을 읽지 못했다: {a.since}")
-        since = int((t if t.tzinfo else t.astimezone()).timestamp())
-    project = a.project or project_name()
-    handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
-    received, reports, checks, verdicts = (read(handoff, n, since) for n in ("received", "reports", "checks", "verdicts"))
-    if not (received or reports or checks or verdicts):
-        sys.exit(f"기록이 없다: {handoff}/{{received,reports,checks}}.tsv\n하네스를 sync한 뒤 새로 띄운 세션부터 쌓인다.")
 
-    tasks, order, sha_task = {}, [], {}
+def span(start, end):
+    return end - start if start is not None and end is not None else None
 
-    def task(name):
-        if name not in tasks:
-            tasks[name] = {"assigned": None, "first_done": None, "merge_order": None, "last_done": None,
-                           "verdicts": [], "checks": 0, "check_s": 0, "merged": None, "verify_s": 0}
-            order.append(name)
-        return tasks[name]
 
+class Task:
+    def __init__(self):
+        self.assigned = self.first_done = self.merge_order = self.last_done = self.merged = None
+        self.verdicts, self.checks, self.check_s, self.verify_s = [], 0, 0, 0
+
+    def spans(self):
+        """작업, 관문 대기, 병합 구간(초). 기록이 없는 구간은 None"""
+        return (span(self.assigned, self.first_done), span(self.first_done, self.merge_order),
+                span(self.merge_order, self.merged or self.last_done))
+
+
+def since_epoch(text):
+    if not text:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        sys.exit(f"--since 형식을 읽지 못했다: {text}")
+    return int((t if t.tzinfo else t.astimezone()).timestamp())
+
+
+def read_orders(tasks, received):
     for r in received:
         if not r["task"]:
             continue
-        t = task(r["task"])
-        if r["tag"] == "배정" and t["assigned"] is None:
-            t["assigned"] = r["epoch"]
-        elif r["tag"] == "병합" and t["merge_order"] is None:
-            t["merge_order"] = r["epoch"]
+        t = tasks[r["task"]]
+        if r["tag"] == "배정" and t.assigned is None:
+            t.assigned = r["epoch"]
+        elif r["tag"] == "병합" and t.merge_order is None:
+            t.merge_order = r["epoch"]
+
+
+def read_reports(tasks, sha_task, reports):
     for r in reports:
         if not r["task"] or r["tag"] not in ("완료", "판정", "병합완료", "병합대기"):
             continue
-        t = task(r["task"])
+        t = tasks[r["task"]]
         if r["sha"]:
             sha_task.setdefault(r["sha"], r["task"])
         if r["tag"] == "판정":
             if r["result"]:
-                t["verdicts"].append(r["result"])
+                t.verdicts.append(r["result"])
             continue
         if r["role"].startswith("verifier"):
             continue
         if r["tag"] in ("병합완료", "병합대기"):  # 병합대기: 사용자가 병합하는 방식(user)에서 하네스의 몫이 끝난 때
-            t["merged"] = r["epoch"]
+            t.merged = r["epoch"]
             continue
-        if t["first_done"] is None:
-            t["first_done"] = r["epoch"]
-        if t["merge_order"] is not None and r["epoch"] >= t["merge_order"]:
-            t["last_done"] = r["epoch"]
+        if t.first_done is None:
+            t.first_done = r["epoch"]
+        if t.merge_order is not None and r["epoch"] >= t.merge_order:
+            t.last_done = r["epoch"]
 
+
+def read_verdicts(tasks, sha_task, verdicts):
     for v in verdicts:
         if not v["task"]:
             continue
-        t = task(v["task"])
-        t["verdicts"].append(v["result"])
-        try:
-            t["verify_s"] += int(v["seconds"] or 0)
-        except ValueError:
-            pass
+        t = tasks[v["task"]]
+        t.verdicts.append(v["result"])
+        t.verify_s += to_int(v["seconds"])
         if v["sha"]:
             sha_task.setdefault(v["sha"], v["task"])
 
+
+def count_checks(checks, tasks, sha_task):
+    """검사를 SHA로 작업에 붙이고 역할별로 센다. (역할별 합계, 작업에 붙이지 못한 검사 수)"""
     def owner(sha):
         for known, name in sha_task.items():
             if sha and (known.startswith(sha) or sha.startswith(known)):
@@ -155,69 +165,95 @@ def main():
 
     by_role, unmatched = {}, 0
     for c in checks:
-        try:
-            secs = int(c["seconds"] or 0)
-        except ValueError:
-            secs = 0
-        try:
-            queued = int(c["queue_s"] or 0)
-        except ValueError:
-            queued = 0
+        secs = to_int(c["seconds"])
         s = by_role.setdefault(c["role"], {"n": 0, "PASS": 0, "FAIL": 0, "INHERIT": 0, "LIGHT": 0, "total": 0, "max": 0, "queue": 0})
-        s["queue"] += queued
+        s["queue"] += to_int(c["queue_s"])
         s["n"] += 1
         s[c["result"]] = s.get(c["result"], 0) + 1
         s["total"] += secs
         s["max"] = max(s["max"], secs)
         name = owner(c["sha"])
         if name:
-            tasks[name]["checks"] += 1
-            tasks[name]["check_s"] += secs
+            tasks[name].checks += 1
+            tasks[name].check_s += secs
         else:
             unmatched += 1
+    return by_role, unmatched
 
-    def span(x, y):
-        return y - x if x is not None and y is not None else None
 
-    rows = []
-    for name in order:
-        t = tasks[name]
-        rows.append((name, t, span(t["assigned"], t["first_done"]), span(t["first_done"], t["merge_order"]),
-                     span(t["merge_order"], t["merged"] or t["last_done"])))
+def print_tsv(tasks):
+    print("task\twork_s\tgate_wait_s\tmerge_s\tchecks\tcheck_s\tverdicts\tverify_s")
+    for name, t in tasks.items():
+        print("\t".join([name] + ["" if v is None else str(v) for v in t.spans()]
+                        + [str(t.checks), str(t.check_s), ">".join(t.verdicts), str(t.verify_s)]))
 
-    if a.tsv:
-        print("task\twork_s\tgate_wait_s\tmerge_s\tchecks\tcheck_s\tverdicts\tverify_s")
-        for name, t, work, gate, merge in rows:
-            print("\t".join([name] + ["" if v is None else str(v) for v in (work, gate, merge)]
-                            + [str(t["checks"]), str(t["check_s"]), ">".join(t["verdicts"]), str(t["verify_s"])]))
-        return
 
-    print(f"프로젝트 {project} · 작업 {len(rows)}개 · 보고 {len(reports)}건 · 받은 지시 {len(received)}건 · 검사 {len(checks)}회")
+def print_tasks(tasks):
     head = ["작업", "배정", "첫 완료", "병합 지시", "작업", "관문 대기", "병합", "검사", "검사 시간", "판정", "검증 시간"]
-    table = [[name, clock(t["assigned"]), clock(t["first_done"]), clock(t["merge_order"]), dur(work), dur(gate), dur(merge),
-              str(t["checks"]), dur(t["check_s"]), ">".join(t["verdicts"]) or "-", dur(t["verify_s"]) if t["verify_s"] else "-"]
-             for name, t, work, gate, merge in rows]
+    table = [[name, clock(t.assigned), clock(t.first_done), clock(t.merge_order)] + [dur(s) for s in t.spans()]
+             + [str(t.checks), dur(t.check_s), ">".join(t.verdicts) or "-", dur(t.verify_s) if t.verify_s else "-"]
+             for name, t in tasks.items()]
     show(head, table, left=1)
-    gates = [g for _, _, _, g, _ in rows if g is not None]
+    gates = [gate for _, gate, _ in (t.spans() for t in tasks.values()) if gate is not None]
     if gates:
         print(f"관문 대기 합계 {dur(sum(gates))} · 평균 {dur(sum(gates) / len(gates))} · 최대 {dur(max(gates))} ({len(gates)}개 작업)")
-    if verdicts:
-        secs = [int(v["seconds"] or 0) for v in verdicts if (v["seconds"] or "0").isdigit()]
-        n_issue = sum(1 for v in verdicts if v["result"] != "PASS")
-        print(f"독립 검증 {len(verdicts)}회 · PASS 아님 {n_issue}회 · 합계 {dur(sum(secs))} · 평균 {dur(sum(secs) / max(len(secs), 1))}")
-    print()
+
+
+def print_verify_summary(verdicts):
+    if not verdicts:
+        return
+    secs = [int(v["seconds"] or 0) for v in verdicts if (v["seconds"] or "0").isdigit()]
+    n_issue = sum(1 for v in verdicts if v["result"] != "PASS")
+    print(f"독립 검증 {len(verdicts)}회 · PASS 아님 {n_issue}회 · 합계 {dur(sum(secs))} · 평균 {dur(sum(secs) / max(len(secs), 1))}")
+
+
+def print_roles(by_role):
     head = ["역할", "검사", "PASS", "FAIL", "이어받음", "경량", "합계", "평균", "최대", "대기열"]
     table = [[role, str(s["n"]), str(s["PASS"]), str(s["FAIL"]), str(s["INHERIT"]), str(s["LIGHT"]), dur(s["total"]),
               dur(s["total"] / max(s["n"] - s["INHERIT"], 1)), dur(s["max"]), dur(s["queue"])]
              for role, s in sorted(by_role.items())]
     if table:
         show(head, table, left=1)
+
+
+def print_notes(unmatched):
     notes = ["'-'는 기록이 없는 구간이다. [배정]·[병합] 수신은 이 기능이 들어간 하네스로 띄운 워커부터 남는다.",
              "검사 시간은 실행 시간이고 평균은 이어받음을 뺀 실제 실행의 평균이다. 공용 대기열(herdr-queue)에서 기다린 시간은 '대기열'에 따로 센다.",
              "프로젝트 검사 명령 안에서 직접 잡는 잠금의 대기는 검사 시간에 들어 있다."]
     if unmatched:
         notes.append(f"작업에 붙이지 못한 검사 {unmatched}회(그 SHA로 보낸 [완료]·[판정]이 없다).")
     print("\n".join(notes))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="작업 흐름과 대기 측정")
+    ap.add_argument("--project", help="프로젝트 이름(기본: HERDR_PROJECT 또는 메인 체크아웃 폴더 이름)")
+    ap.add_argument("--since", help="이 시각 이후 기록만(ISO, 시간대가 없으면 현지 시각)")
+    ap.add_argument("--tsv", action="store_true", help="작업별 흐름을 탭 구분으로(초 단위, 머리글 포함)")
+    a = ap.parse_args()
+
+    since = since_epoch(a.since)
+    project = a.project or project_name()
+    handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    received, reports, checks, verdicts = (read(handoff, n, since) for n in ("received", "reports", "checks", "verdicts"))
+    if not (received or reports or checks or verdicts):
+        sys.exit(f"기록이 없다: {handoff}/{{received,reports,checks}}.tsv\n하네스를 sync한 뒤 새로 띄운 세션부터 쌓인다.")
+
+    tasks, sha_task = collections.defaultdict(Task), {}  # 작업은 처음 나온 순서로 보인다
+    read_orders(tasks, received)
+    read_reports(tasks, sha_task, reports)
+    read_verdicts(tasks, sha_task, verdicts)
+    by_role, unmatched = count_checks(checks, tasks, sha_task)
+
+    if a.tsv:
+        print_tsv(tasks)
+        return
+    print(f"프로젝트 {project} · 작업 {len(tasks)}개 · 보고 {len(reports)}건 · 받은 지시 {len(received)}건 · 검사 {len(checks)}회")
+    print_tasks(tasks)
+    print_verify_summary(verdicts)
+    print()
+    print_roles(by_role)
+    print_notes(unmatched)
 
 
 def show(head, table, left):

@@ -27,17 +27,8 @@ def head(path, n=None, nbytes=None):
     return "".join(x + "\n" for x in s.split("\n")[:n])[:len(s)] if n else s
 
 
-def main():
-    role, project = os.environ.get("HERDR_ROLE", ""), os.environ.get("HERDR_PROJECT", "")
-    if not role or not project:
-        return
-    d = h.hook_input()
-    source = h.jq_text(d.get("source"))
-    dirp = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
-    try:
-        os.makedirs(dirp, exist_ok=True)
-    except OSError:
-        pass
+def count_compacts(dirp, role, source):
+    """새 세션과 /clear는 compact 횟수와 맥락 크기 기록을 지우고, 재개(resume)는 그대로 둔다"""
     compacts = os.path.join(dirp, ".%s.compacts" % role)
     if source == "compact":
         try:
@@ -50,34 +41,52 @@ def main():
         except OSError:
             pass
     elif source != "resume":
-        for f in (compacts, os.path.join(dirp, ".%s.ctx" % role)):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        h.rm(compacts, os.path.join(dirp, ".%s.ctx" % role))
 
-    # 사용량 집계(herdr-usage)가 세션을 역할에 잇도록 세션 장부를 남긴다. /clear마다 session_id가 바뀌므로
-    # 시작·clear·compact 때마다 한 줄씩 쓴다. 메타데이터만 쓰고, 실패해도 역할 주입은 계속한다.
-    # 끝 칸은 터미널이다: 같은 역할의 세션이 둘일 때 herdr-clear가 /clear를 친 터미널의 줄만 가린다(/clear 전후로 같은 것은 터미널뿐이다).
-    sid = h.jq_text(d.get("session_id"))
-    if re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
-        try:
-            transcript, model = h.jq_text(d.get("transcript_path")), h.jq_text(d.get("model"))
-            tool = os.environ.get("HERDR_TOOL", "")
-            if not tool:
-                tool = "codex" if "/.codex/" in transcript else ("claude" if transcript else "")
-            ledger = os.path.join(dirp, "sessions.tsv")
-            row = "\t".join([str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
-                             transcript, os.environ.get("HC_TERMINAL_ID", "")]).replace("\r", "") + "\n"
-            with open(ledger, "a", encoding="utf-8") as f:
-                if f.tell() == 0:
-                    f.write("epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n")
-                f.write(row)
-            with open(os.path.join(dirp, ".%s.session" % role), "w") as f:
-                f.write(sid + "\n")
-        except OSError:
-            pass
 
+def log_session(dirp, role, source, data):
+    """사용량 집계(herdr-usage)가 세션을 역할에 잇도록 세션 장부를 남긴다. /clear마다 session_id가 바뀌므로
+    시작·clear·compact 때마다 한 줄씩 쓴다. 메타데이터만 쓰고, 실패해도 역할 주입은 계속한다.
+    끝 칸은 터미널이다: 같은 역할의 세션이 둘일 때 herdr-clear가 /clear를 친 터미널의 줄만 가린다(/clear 전후로 같은 것은 터미널뿐이다)."""
+    sid = h.jq_text(data.get("session_id"))
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
+        return
+    try:
+        transcript, model = h.jq_text(data.get("transcript_path")), h.jq_text(data.get("model"))
+        tool = os.environ.get("HERDR_TOOL", "")
+        if not tool:
+            tool = "codex" if "/.codex/" in transcript else ("claude" if transcript else "")
+        row = [str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
+               transcript, os.environ.get("HC_TERMINAL_ID", "")]
+        h.ledger_append(dirp, "sessions", [cell.replace("\r", "") for cell in row])
+        with open(os.path.join(dirp, ".%s.session" % role), "w") as f:
+            f.write(sid + "\n")
+    except OSError:
+        pass
+
+
+def commander_notes(dirp):
+    out = []
+    pending = os.path.join(dirp, "pending-decisions.md")
+    if h.nonempty(pending):
+        n = sum(1 for x in head(pending).split("\n") if x.startswith("- "))
+        out.append("[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 %d 건 있다(%s)." % (n, pending))
+        out.append("먼저 그 파일을 읽어 [승인요청]을 사용자에게 전하고, [차단]은 실제 진행 불가로 구분해 알린다. 전한 줄은 "
+                   "pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다).")
+    update = os.path.join(dirp, "harness-update.md")
+    if h.nonempty(update):
+        out.append("[하네스 수정판] 이 프로젝트가 보고한 하네스 고장을 원본에서 고쳤다(%s). 읽고 Orchestrator에 그 파일 경로와 함께 "
+                   "작업 경계에서 harness sync를 하라고 전한다." % update)
+    if os.path.isfile(os.path.join(dirp, "watch", "poll")):
+        goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200).rstrip("\n")
+        out.append("[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: %s). 받으면 상태판과 hc ls로 읽고 "
+                   "사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다." % goal)
+        out.append("Orchestrator의 최종 [완료]를 시작 계약 전체로 확인하면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 끝낸다. "
+                   "상태: .agents/bin/herdr-watch --poll status")
+    return out
+
+
+def role_notes(role, project, dirp):
     role_file = role if role in ("commander", "orchestrator") else "worker"
     home = os.environ.get("HERDR_HOME") or "."
     skill = home + "/.agents/skills/running-herdr-autopilot"
@@ -86,42 +95,48 @@ def main():
            "\"작업별 호출\" 표의 명령으로만 한다." % (skill, skill, role_file),
            "같은 일을 다루는 전역 스킬(~/.agents/skills/operating-herdr-sessions, 다른 터미널·에이전트 관리 도구의 스킬)은 이 "
            "프로젝트에 적용되지 않으므로 목록에 보여도 쓰지 않는다. 표에 없는 herdr·hc 명령은 --help로 인자와 출력 형식을 확인한 뒤 부른다."]
-    pdir = home + "/.agents/project"
-    notes = "".join(" %s/%s.md" % (pdir, f) for f in ("instructions", role_file)
-                    if os.path.isfile("%s/%s.md" % (pdir, f)) and os.path.getsize("%s/%s.md" % (pdir, f)) > 0)
+    files = ["%s/.agents/project/%s.md" % (home, f) for f in ("instructions", role_file)]
+    notes = "".join(" " + f for f in files if h.nonempty(f))
     if notes:
         out.append("[프로젝트 지침] 이 프로젝트에만 해당하는 지침이다. 역할 문서 다음에 읽고 따른다:%s . 하네스 규칙과 다르면 진행 방식은 "
                    "하네스 규칙을, 도메인·코드 규약과 검사 명령은 이 지침을 따른다." % notes)
-    pending = os.path.join(dirp, "pending-decisions.md")
-    if role == "commander" and os.path.isfile(pending) and os.path.getsize(pending) > 0:
-        n = sum(1 for x in head(pending).split("\n") if x.startswith("- "))
-        out.append("[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 %d 건 있다(%s)." % (n, pending))
-        out.append("먼저 그 파일을 읽어 [승인요청]을 사용자에게 전하고, [차단]은 실제 진행 불가로 구분해 알린다. 전한 줄은 "
-                   "pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다).")
-    update = os.path.join(dirp, "harness-update.md")
-    if role == "commander" and os.path.isfile(update) and os.path.getsize(update) > 0:
-        out.append("[하네스 수정판] 이 프로젝트가 보고한 하네스 고장을 원본에서 고쳤다(%s). 읽고 Orchestrator에 그 파일 경로와 함께 "
-                   "작업 경계에서 harness sync를 하라고 전한다." % update)
-    if role == "commander" and os.path.isfile(os.path.join(dirp, "watch", "poll")):
-        goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200).rstrip("\n")
-        out.append("[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: %s). 받으면 상태판과 hc ls로 읽고 "
-                   "사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다." % goal)
-        out.append("Orchestrator의 최종 [완료]를 시작 계약 전체로 확인하면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 끝낸다. "
-                   "상태: .agents/bin/herdr-watch --poll status")
+    if role == "commander":
+        out += commander_notes(dirp)
     if role_file == "worker":
         out.append('모든 턴은 herdr-report "[완료] <내용>" 로 끝낸다. 화면에 쓴 글은 아무도 읽지 않는다.')
-    body = "".join(x + "\n" for x in out)
+    return out
+
+
+def recovery_notes(role, dirp):
+    body = ("[compact 복구] 아래로 위치를 확인하고 수용 기준을 다시 읽은 뒤 이어 간다. 기억나지 않는 결정은 추측하지 말고 파일과 "
+            "커밋에서 확인한다. 규칙: managing-session-context 스킬.\n")
+    state = os.path.join(dirp, role + ".md")
+    if os.path.isfile(state):
+        body += "--- 작업 상태(%s)\n" % state + head(state, 40)
+    else:
+        body += "--- 작업 상태 파일 없음. Orchestrator는 상태판과 세션 장부를 읽고, 워커는 상태 파일을 지금 만든다.\n"
+    snap = os.path.join(dirp, role + ".snapshot.md")
+    if os.path.isfile(snap):
+        body += "--- compact 직전 스냅샷\n" + head(snap, 40)
+    return body
+
+
+def main():
+    role, project = os.environ.get("HERDR_ROLE", ""), os.environ.get("HERDR_PROJECT", "")
+    if not role or not project:
+        return
+    data = h.hook_input()
+    source = h.jq_text(data.get("source"))
+    dirp = h.handoff(project)
+    try:
+        os.makedirs(dirp, exist_ok=True)
+    except OSError:
+        pass
+    count_compacts(dirp, role, source)
+    log_session(dirp, role, source, data)
+    body = "".join(x + "\n" for x in role_notes(role, project, dirp))
     if source == "compact":
-        body += ("[compact 복구] 아래로 위치를 확인하고 수용 기준을 다시 읽은 뒤 이어 간다. 기억나지 않는 결정은 추측하지 말고 파일과 "
-                 "커밋에서 확인한다. 규칙: managing-session-context 스킬.\n")
-        state = os.path.join(dirp, role + ".md")
-        if os.path.isfile(state):
-            body += "--- 작업 상태(%s)\n" % state + head(state, 40)
-        else:
-            body += "--- 작업 상태 파일 없음. Orchestrator는 상태판과 세션 장부를 읽고, 워커는 상태 파일을 지금 만든다.\n"
-        snap = os.path.join(dirp, role + ".snapshot.md")
-        if os.path.isfile(snap):
-            body += "--- compact 직전 스냅샷\n" + head(snap, 40)
+        body += recovery_notes(role, dirp)
     with h.external():
         print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
 

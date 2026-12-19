@@ -108,40 +108,35 @@ def refused(terminal, timeout):
     return None if code != 0 else "is disabled" in "\n".join(screen.splitlines()[-30:])
 
 
-def clear(role, message, idle_only, idle_wait, confirm_wait):
-    def fail(code, why):
-        print(why, file=sys.stderr)
-        return code
+def fail(code, why):
+    print(why, file=sys.stderr)
+    return code
 
-    project = project_name()
-    if not project:
-        return fail(2, "프로젝트를 정하지 못했다")
-    handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
-    terminal, born = latest_terminal(project, role)
-    if not terminal:
-        return fail(1, f"{project}의 {role} 세션을 찾지 못했다")
-    who = f"{role}({terminal})"
 
+def wait_until_resting(terminal, idle_wait):
     # hc wait는 제한 시간(기본 180초)이 지나거나 메시지가 와도 돌아온다. 일하는 중에 친 /clear는 적용되지 않는다
-    if not idle_only:
-        deadline = time.time() + idle_wait
-        while status_of(terminal)[1] not in RESTING and time.time() < deadline:
-            hc("wait", terminal, "--timeout", str(max(1, int(deadline - time.time()))))
-            time.sleep(1)
-    app, state = status_of(terminal)
-    if state not in RESTING:
-        return fail(3, f"{who}이 쉬고 있지 않아(상태 {state or '모름'}) 정리하지 않았다")
+    deadline = time.time() + idle_wait
+    while status_of(terminal)[1] not in RESTING and time.time() < deadline:
+        hc("wait", terminal, "--timeout", str(max(1, int(deadline - time.time()))))
+        time.sleep(1)
 
-    # Claude Code는 /clear가 적용될 때 SessionStart hook을 불러 장부에 source=clear 줄이 남는다. Codex는 /clear 뒤 첫 메시지를
-    # 받을 때에야 hook을 불러(2026-11~12 장부와 rollout 시각으로 확인) 메시지를 보내기 전에는 그 줄이 없다. 근거를 얻을 수 없는
-    # 세션은 화면의 거부 문구만 본다. Claude Code인지는 hc가 아는 앱으로 가린다: 장부의 줄로 가리면 터미널 칸을 쓰기 전 판의
-    # hook으로 뜬 Claude Code 세션이 기록 없는 세션으로 읽혀, 적용되지 않은 /clear를 정리로 본다(hook은 불릴 때마다 디스크에서
-    # 읽히므로 그런 세션의 /clear도 지금 판의 hook이 터미널 칸을 채운 줄을 남긴다)
+
+def leaves_clear_record(app, handoff, role, terminal, born):
+    """/clear가 적용되면 세션 장부에 source=clear 줄이 남는 세션(Claude Code)인가.
+    Claude Code는 /clear가 적용될 때 SessionStart hook을 불러 그 줄이 남는다. Codex는 /clear 뒤 첫 메시지를 받을 때에야 hook을
+    불러(2026-11~12 장부와 rollout 시각으로 확인) 메시지를 보내기 전에는 그 줄이 없다. 근거를 얻을 수 없는 세션은 화면의 거부 문구만
+    본다. Claude Code인지는 hc가 아는 앱으로 가린다: 장부의 줄로 가리면 터미널 칸을 쓰기 전 판의 hook으로 뜬 Claude Code 세션이 기록
+    없는 세션으로 읽혀, 적용되지 않은 /clear를 정리로 본다(hook은 불릴 때마다 디스크에서 읽히므로 그런 세션의 /clear도 지금 판의
+    hook이 터미널 칸을 채운 줄을 남긴다)"""
     if app:
-        confirmable = app == "claude-code"
-    else:
-        tools = [tool for at, tool, _ in ledger_rows(handoff, role, terminal) if at >= born]
-        confirmable = bool(tools) and tools[-1] == "claude"
+        return app == "claude-code"
+    tools = [tool for at, tool, _ in ledger_rows(handoff, role, terminal) if at >= born]
+    return bool(tools) and tools[-1] == "claude"
+
+
+def type_clear(handoff, role, terminal, confirmable, confirm_wait):
+    """/clear를 치고 confirm_wait 초 안에 정리됐는지 본다. 정리됐으면 0, 아니면 이유를 알리고 그 끝 코드."""
+    who = f"{role}({terminal})"
     before = clear_count(handoff, role, terminal)
     deadline = time.monotonic() + confirm_wait
 
@@ -158,23 +153,46 @@ def clear(role, message, idle_only, idle_wait, confirm_wait):
         if not left():
             return fail(3, f"{who}에 /clear를 쳤지만 {confirm_wait}초 안에 정리됐는지 확인하지 못했다(세션 장부에 그 안에 생긴 정리 기록이 없다). 메시지를 보내지 않았다. 세션이 쉬는지 보고 다시 실행한다")
         if cleared:
-            break
+            return 0
         denied = refused(terminal, left())
         if denied:
             return fail(3, f"{who}이 /clear를 거부했다(작업 중). 끝나기를 기다렸다가 다시 한다")
         if denied is False and not confirmable:
             print(f"{who}은 정리된 기록을 남기지 않는 세션(Codex, 또는 hc가 앱을 알려 주지 않고 세션 장부에도 이 터미널의 기록 없음)이라 정리됐는지 확인하지 못했다. 화면에 거부 문구가 없어 정리한 것으로 본다", file=sys.stderr)
-            break
+            return 0
         time.sleep(min(1, left()))
 
-    if hc("send", terminal, message)[0] != 0:
-        return fail(1, f"{terminal} 에 '{message}'를 보내지 못했다")
+
+def remove_marks(handoff, role):
     marks = [f".{role}.ctx", f".{role}.compacts"] + ([".orchestrator.clear-request"] if role == "orchestrator" else [])
     for name in marks:
         try:
             os.remove(os.path.join(handoff, name))
         except OSError:
             pass
+
+
+def clear(role, message, idle_only, idle_wait, confirm_wait):
+    project = project_name()
+    if not project:
+        return fail(2, "프로젝트를 정하지 못했다")
+    handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    terminal, born = latest_terminal(project, role)
+    if not terminal:
+        return fail(1, f"{project}의 {role} 세션을 찾지 못했다")
+    who = f"{role}({terminal})"
+
+    if not idle_only:
+        wait_until_resting(terminal, idle_wait)
+    app, state = status_of(terminal)
+    if state not in RESTING:
+        return fail(3, f"{who}이 쉬고 있지 않아(상태 {state or '모름'}) 정리하지 않았다")
+    code = type_clear(handoff, role, terminal, leaves_clear_record(app, handoff, role, terminal, born), confirm_wait)
+    if code:
+        return code
+    if hc("send", terminal, message)[0] != 0:
+        return fail(1, f"{terminal} 에 '{message}'를 보내지 못했다")
+    remove_marks(handoff, role)
     print(f"정리함: {who}, 보냄: {message[:60]}")
     return 0
 

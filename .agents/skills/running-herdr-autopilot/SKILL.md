@@ -115,7 +115,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업(경량 기준 안의 경량은 `독립 검증:` 줄이 있을 때만)이면 `독립 검증 PASS <SHA> <기록>`을 붙인다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[병합대기]` | 워커 → Orchestrator, Orchestrator → Commander | 병합 방식 user에서만. 작업 ID, PR 주소 또는 브랜치. `herdr-report`가 원격에 올린 HEAD인지 보고 검사·판정 PASS를 붙인다. 병합은 사용자가 한다 |
-| `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건 |
+| `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건. 커밋이 없는 조사·확인 작업은 확인 결과와 다음 조치 |
 | `[답변]` | 워커 → Orchestrator, Orchestrator → Commander | Orchestrator가 물은 것에 대한 답. Orchestrator는 `[알림 요청]`이 풀렸을 때 `[답변] 알림: <작업 ID> 병합 <SHA>`를 보낸다. 작업 상태를 바꾸지 않는다 |
 | `[알림 요청]` | Commander → Orchestrator | 사용자가 끝나면 알려 달라고 한 작업 ID 또는 조건 |
 | `[승인요청]` | 워커 → Orchestrator, Orchestrator → Commander | 승인할 행동과 영향, 선택지, 추천안, 답을 기다리는 단계. 기다리는 동안 가능한 일은 계속한다 |

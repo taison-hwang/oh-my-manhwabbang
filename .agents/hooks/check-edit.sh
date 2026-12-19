@@ -55,8 +55,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        rc = main()
-    except Exception:  # hook 자체가 실패하면 조용히 넘어간다
-        rc = 0
-    sys.exit(rc)
+    h.fail_open(main)

@@ -25,7 +25,6 @@ import herdr_lib as h  # noqa: E402
 
 h.shell_stdio()
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 SP = " \t\r\f\v"
 
 
@@ -166,11 +165,27 @@ def heavy_guard_on():
         return False
     if os.environ.get("HERDR_HEAVY_GUARD"):
         return os.environ["HERDR_HEAVY_GUARD"] != "0"
-    try:
-        with open(os.path.join(HERE, "..", "harness.env"), encoding="utf-8", errors="replace") as f:
-            return not any(re.match(r"^HERDR_HEAVY_GUARD=['\"]?0['\"]?[" + SP + "]*$", x.rstrip("\n")) for x in f)
-    except OSError:
-        return True
+    return not h.env_file_zero("HERDR_HEAVY_GUARD")
+
+
+def heavy_run(plain, cwd):
+    """무거운 실행이 있으면 그것을 가리키는 말("이 명령", "스크립트 <이름>"), 없으면 빈 값. 실행할 스크립트 파일은 앞 300줄만 본다"""
+    if is_heavy(plain):
+        return "이 명령"
+    scripts = [SCRIPT_HEAD.sub("", m.group(0), count=1) for line in plain.split("\n") for m in SCRIPT.finditer(line)]
+    for s in scripts:
+        if not s.startswith("/"):
+            s = (cwd or h.pwd()) + "/" + s
+        if not os.path.isfile(s):
+            continue
+        try:
+            with open(s, encoding="utf-8", errors="replace") as f:
+                body = "\n".join(line.rstrip("\n").split("#")[0] for _, line in zip(range(300), f))
+        except OSError:
+            continue
+        if "herdr-queue" not in body and is_heavy(body):
+            return "스크립트 " + os.path.basename(s)
+    return ""
 
 
 def main():
@@ -209,27 +224,7 @@ def main():
              "hc get <t> --json, herdr pane get·process-info --pane <ID>(JSON)를 쓴다. 인자와 출력 형식은 <명령> --help로 확인한다.")
 
     if heavy_guard_on() and "herdr-queue" not in plain:
-        hit = ""
-        if is_heavy(plain):
-            hit = "이 명령"
-        else:
-            cwd = h.jq_text(d.get("cwd"))
-            scripts = [SCRIPT_HEAD.sub("", m.group(0), count=1) for line in plain.split("\n") for m in SCRIPT.finditer(line)]
-            for s in scripts:
-                if not s.startswith("/"):
-                    s = (cwd or h.pwd()) + "/" + s
-                if not os.path.isfile(s):
-                    continue
-                try:
-                    with open(s, encoding="utf-8", errors="replace") as f:
-                        body = "\n".join(line.rstrip("\n").split("#")[0] for _, line in zip(range(300), f))
-                except OSError:
-                    continue
-                if "herdr-queue" in body:
-                    continue
-                if is_heavy(body):
-                    hit = "스크립트 " + os.path.basename(s)
-                    break
+        hit = heavy_run(plain, h.jq_text(d.get("cwd")))
         if hit:
             deny(hit + "은(는) 무거운 실행(브라우저 e2e, 전체 테스트·빌드·검사)이다. 공용 대기열로 돌린다: herdr-queue run --role "
                  "\"${HERDR_ROLE:-$HERDR_PROJECT-verify}\" -- <명령>. 대기열 밖에서 돌리면 같은 기계의 다른 세션 실행과 겹쳐 메모리 부족으로 "
@@ -247,8 +242,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # 명령을 읽지 못하면 막지 않는다
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # 명령을 읽지 못하면 막지 않는다

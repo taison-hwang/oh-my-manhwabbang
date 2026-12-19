@@ -1,42 +1,93 @@
-#!/usr/bin/env perl
+#!/usr/bin/env python3
 # 명령을 시간 제한 안에서 돌린다. 제한을 넘으면 그 명령의 프로세스 묶음 전체에 TERM, 5초 뒤에도 남으면 KILL을 보내고 끝 코드 124로 끝난다.
 #   herdr-timeout <초>[s|m|h|d] <명령> [인자...]   0이면 제한 없이 돈다
 # 제한 안에 끝나면 명령의 끝 코드(신호로 죽었으면 128+신호)를 낸다. 이 프로세스가 TERM·INT·HUP을 받으면 묶음에 넘긴다.
 # macOS 기본 환경에는 timeout(coreutils) 명령이 없다. 있는 기계와 없는 기계가 같은 동작을 하도록 늘 이것을 쓴다.
-use strict;
-use warnings;
-use POSIX ();
+# 검사마다 불리므로 herdr_lib를 가져오지 않는다(가져오면 시작이 세 배 느리다).
+import os
+import re
+import signal
+import sys
+import time
 
+sys.dont_write_bytecode = True
+from herdr_exec import complain, exec_or_exit, restore_default_signals  # noqa: E402
+
+USAGE = "사용법: herdr-timeout <초>[s|m|h|d] <명령> [인자...]\n"
 # 제한 값은 coreutils timeout과 같이 읽는다: 단위(s·m·h·d)를 붙일 수 있고 0은 제한 없음이다
-my %unit = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
-if (@ARGV < 2 || $ARGV[0] !~ /^([0-9]+)([smhd]?)$/) { print STDERR "사용법: herdr-timeout <초>[s|m|h|d] <명령> [인자...]\n"; exit 2; }
-my $limit = $1 * $unit{$2};
-shift @ARGV;
+UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+EXIT_TIMED_OUT = 124
+KILL_GRACE_POLLS = 50
+POLL_SECONDS = 0.1
 
-my $pid = fork() // die "fork: $!";
-if (!$pid) {
-    setpgrp(0, 0);
-    exec { $ARGV[0] } @ARGV or do { print STDERR "실행하지 못했다: $ARGV[0]: $!\n"; POSIX::_exit(127); };
-}
-setpgrp($pid, $pid); # 자식이 exec 전에 묶음을 만들기 전에 신호를 보내도 묶음에 닿게 부모도 한 번 정한다
 
-sub reap_group { # 묶음에 TERM을 보내고, 5초 안에 다 끝나지 않으면 KILL
-    kill 'TERM', -$pid;
-    for (1 .. 50) { waitpid($pid, POSIX::WNOHANG()); last unless kill 0, -$pid; select(undef, undef, undef, 0.1); }
-    kill 'KILL', -$pid if kill 0, -$pid;
-}
-for my $sig (qw(TERM INT HUP)) { $SIG{$sig} = sub { kill $sig, -$pid; }; }
+def parse_limit(text):
+    """제한(초). 읽을 수 없으면 None"""
+    m = re.match(r"([0-9]+)([smhd]?)$", text)
+    return int(m.group(1)) * UNIT_SECONDS[m.group(2)] if m else None
 
-my $deadline = time + $limit;
-my $status;
-while (1) {
-    my $r = waitpid($pid, POSIX::WNOHANG());
-    if ($r == $pid) { $status = $?; last; }
-    if ($r == -1) { $status = 0; last; }
-    if ($limit && time >= $deadline) {
-        reap_group();
-        exit 124;
-    }
-    select(undef, undef, undef, 0.1);
-}
-exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+
+def signal_group(pgid, sig):
+    """묶음에 신호를 보낸다. 묶음에 남은 프로세스가 없으면 False"""
+    try:
+        os.killpg(pgid, sig)
+    except OSError:
+        return False
+    return True
+
+
+def poll_status(pid):
+    """끝났으면 wait 상태, 아직 돌면 None. 이미 거둔 자식은 0으로 본다"""
+    try:
+        done, status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return 0
+    return status if done == pid else None
+
+
+def stop_group(leader):
+    """묶음의 우두머리 PID가 곧 묶음 번호다"""
+    pgid = leader
+    signal_group(pgid, signal.SIGTERM)
+    for _ in range(KILL_GRACE_POLLS):
+        poll_status(leader)
+        if not signal_group(pgid, 0):
+            return
+        time.sleep(POLL_SECONDS)
+    signal_group(pgid, signal.SIGKILL)
+
+
+def exit_code_of(status):
+    return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+
+
+def main(argv):
+    limit = parse_limit(argv[0]) if len(argv) >= 2 else None
+    if limit is None:
+        complain(USAGE)
+        return 2
+    restore_default_signals()
+    pid = os.fork()
+    if pid == 0:
+        os.setpgid(0, 0)
+        exec_or_exit(argv[1:])
+    try:
+        os.setpgid(pid, pid)  # 자식이 묶음을 만들기 전에 신호를 받아도 묶음에 닿게 부모도 한 번 정한다
+    except OSError:
+        pass
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda received, _frame: signal_group(pid, received))
+
+    deadline = time.monotonic() + limit
+    while True:
+        status = poll_status(pid)
+        if status is not None:
+            return exit_code_of(status)
+        if limit and time.monotonic() >= deadline:
+            stop_group(pid)
+            return EXIT_TIMED_OUT
+        time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -20,6 +20,7 @@
 #   herdr-view <기준 패널 ID> <hc 주소> <role>   그 세션의 보기 패널을 연다(herdr-session이 띄울 때 부른다)
 #   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 열고 다시 놓는다.
 #                                               기준 패널은 HERDR_VIEW_ANCHOR, 없으면 지금 패널(HERDR_PANE_ID)
+import collections
 import json
 import math
 import os
@@ -39,10 +40,90 @@ USAGE = "사용: herdr-view <기준 패널 ID> <hc 주소> <role> | herdr-view -
 SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 BIN = os.path.realpath(os.path.dirname(SELF))
 PREFIX = "hc:"
+MARK = re.compile(r"^herdr-view:(?P<r>[^/]+)/hc$")
+
+
+def mark(role):
+    """이 실행기가 연 보기 패널의 hc attach가 갖는 argv[0]"""
+    return "herdr-view:%s/hc" % role
 
 
 def say(msg):
     sys.stderr.write("보기 패널: %s\n" % msg)
+
+
+def box(o):
+    return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
+
+
+def counts(n):
+    """n칸 바둑판의 행별 칸 수"""
+    cols = math.ceil(n / math.ceil(math.sqrt(n)))
+    return [min(cols, n - i) for i in range(0, n, cols)]
+
+
+def rows_of(boxes):
+    rows = {}
+    for b in sorted(boxes, key=lambda b: (b[1], b[0])):
+        rows.setdefault(b[1], []).append(b)
+    return list(rows.values())
+
+
+def near(v):
+    return max(v) - min(v) <= 2
+
+
+def is_grid(boxes, tight):
+    """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
+    rows = rows_of(boxes)
+    if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
+        return False
+    if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
+        return False
+    return not tight or (
+        all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
+        and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
+        and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
+    )
+
+
+def inside(a, b):
+    return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
+
+
+def cut(start, size, n):
+    """size를 n으로 고르게 나눈 (시작, 길이)들"""
+    out = []
+    for i in range(n, 0, -1):
+        k = int(size / i + 0.5)
+        out.append((start, k))
+        start, size = start + k, size - k
+    return out
+
+
+def cells(b, shape):
+    return [(x, y, w, ht) for (y, ht), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
+
+
+def compositions(n):
+    if n == 0:
+        yield []
+    for i in range(1, n + 1):
+        for rest in compositions(n - i):
+            yield [i] + rest
+
+
+def split_at(at, v, d, k):
+    """배치 at의 칸 v를 d 방향으로 반 나눠 k번째 새 패널(+k)을 둔 배치"""
+    x, y, w, ht = at[v]
+    at = dict(at)
+    if d == "right":
+        (x, a), (x2, b) = cut(x, w, 2)
+        at[v], at[f"+{k}"] = (x, y, a, ht), (x2, y, b, ht)
+    else:
+        (y, a), (y2, b) = cut(y, ht, 2)
+        at[v], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+    return at
 
 
 def grid(view_ids, extra, keep, fixed, layout):
@@ -56,49 +137,8 @@ def grid(view_ids, extra, keep, fixed, layout):
     fixed = set(fixed)
     ids = set(view_ids) | fixed
     layout = layout["result"]["layout"]
-
-
-    def box(o):
-        return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
-
-
     panes = {p["pane_id"]: box(p) for p in layout["panes"]}
     views = sorted((p for p in panes if p in ids), key=lambda p: (panes[p][1], panes[p][0]))
-
-
-    def counts(n):
-        cols = math.ceil(n / math.ceil(math.sqrt(n)))
-        return [min(cols, n - i) for i in range(0, n, cols)]
-
-
-    def rows_of(boxes):
-        rows = {}
-        for b in sorted(boxes, key=lambda b: (b[1], b[0])):
-            rows.setdefault(b[1], []).append(b)
-        return list(rows.values())
-
-
-    def near(v):
-        return max(v) - min(v) <= 2
-
-
-    def is_grid(boxes, tight):
-        """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
-        rows = rows_of(boxes)
-        if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
-            return False
-        if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
-            return False
-        return not tight or (
-            all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
-            and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
-            and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
-        )
-
-
-    def inside(a, b):
-        return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
-
 
     def regions():
         """보기 패널만 담은 가장 큰 나누기들. 그 안에 하나라도 남기면 안을 바꿔도 바깥 패널은 그대로다."""
@@ -108,28 +148,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             if held and all(p in ids for p in held):
                 found[b] = [v for v in views if v in held]
         return [(b, v) for b, v in found.items() if not any(b != o and inside(b, o) for o in found)]
-
-
-    def cut(start, size, n):
-        out = []
-        for i in range(n, 0, -1):
-            k = int(size / i + 0.5)
-            out.append((start, k))
-            start, size = start + k, size - k
-        return out
-
-
-    def cells(b, shape):
-        return [(x, y, w, h) for (y, h), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
-
-
-    def compositions(n):
-        if n == 0:
-            yield []
-        for i in range(1, n + 1):
-            for rest in compositions(n - i):
-                yield [i] + rest
-
 
     def shapes(regs, n):
         """구역마다 행별 칸 수를 고르는 모든 방법(구역마다 한 칸 이상)"""
@@ -141,7 +159,6 @@ def grid(view_ids, extra, keep, fixed, layout):
                 for rest in shapes(regs[1:], n - k):
                     yield [c] + rest
 
-
     def search(tight):
         total = len(views) + extra
         if len(all_regs) > total or (len(all_regs) > 1 and total > 12):
@@ -150,7 +167,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             if is_grid([c for (b, _), shape in zip(all_regs, s) for c in cells(b, shape)], tight):
                 return s
         return None
-
 
     def rebuild(chosen):
         """구역마다 패널 하나를 남기고 다시 나누는 순서. 포커스된 패널을 닫으면 포커스가 넘어가 입력이 새므로 그 패널은 남긴다."""
@@ -172,7 +188,6 @@ def grid(view_ids, extra, keep, fixed, layout):
                     k += 1
         return closing, out
 
-
     def grow():
         """지금 배치에 새 패널을 차례로 나눠 붙인다. (결과 배치, 순서)"""
         at, out = {v: panes[v] for v in views}, []
@@ -180,31 +195,14 @@ def grid(view_ids, extra, keep, fixed, layout):
             # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
             rows, want = rows_of(at.values()), counts(len(at) + 1)
             short = next((r for r, n in zip(rows, want) if len(r) < n), None)
-            x, y, w, h = cell = short[-1] if short else rows[-1][-1]
+            cell = short[-1] if short else rows[-1][-1]
             target = next(v for v in at if at[v] == cell)
             if target in fixed:
                 return around()
-            out.append(f"split {target} {'right' if short else 'down'} 0.5")
-            if short:
-                (x, a), (x2, b) = cut(x, w, 2)
-                at[target], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
-            else:
-                (y, a), (y2, b) = cut(y, h, 2)
-                at[target], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+            direction = "right" if short else "down"
+            out.append(f"split {target} {direction} 0.5")
+            at = split_at(at, target, direction, k)
         return list(at.values()), out
-
-
-    def split_at(at, v, d, k):
-        x, y, w, h = at[v]
-        at = dict(at)
-        if d == "right":
-            (x, a), (x2, b) = cut(x, w, 2)
-            at[v], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
-        else:
-            (y, a), (y2, b) = cut(y, h, 2)
-            at[v], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
-        return at
-
 
     def around():
         """앞에서 고른 칸이 고정 패널이면, 고정 패널이 아닌 칸을 반으로 나누는 모든 순서에서 빈틈없는 바둑판이 되는 것을 찾는다(새 패널 3개까지)"""
@@ -225,7 +223,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             return None
 
         return dfs({v: panes[v] for v in views}, 0, []) or (None, None)
-
 
     if views:
         grown, plan = grow()
@@ -287,15 +284,7 @@ def pane_rows(panes_text):
         rows = None
     if rows is None:
         return []
-    return list(rows.values()) if isinstance(rows, dict) else rows if isinstance(rows, list) else []
-
-
-def field(row, key):
-    if row is None:
-        return None
-    if not isinstance(row, dict):
-        raise ValueError("Cannot index")
-    return row.get(key)
+    return h.jq_iter_try(rows)
 
 
 def select_ids(panes_text, keep):
@@ -304,8 +293,8 @@ def select_ids(panes_text, keep):
     try:
         for row in pane_rows(panes_text):
             if keep(row):
-                out += h.jq_text(field(row, "pane_id")).split() if field(row, "pane_id") is not None else ["null"]
-    except (ValueError, TypeError, AttributeError):
+                out += h.jq_text(h.jq_index(row, "pane_id")).split() if h.jq_index(row, "pane_id") is not None else ["null"]
+    except (ValueError, TypeError, AttributeError, h.JqError):
         pass
     return out
 
@@ -313,10 +302,10 @@ def select_ids(panes_text, keep):
 def labelled(panes_text):
     """기준 탭의 hc: 라벨 패널 ID. 기준 패널은 라벨과 상관없이 뺀다"""
     def keep(r):
-        label = h.jq_alt(field(r, "label"), "")
+        label = h.jq_alt(h.jq_index(r, "label"), "")
         if not isinstance(label, str):
             raise ValueError
-        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and label.startswith(PREFIX)
+        return h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "pane_id") != ANCHOR and label.startswith(PREFIX)
     return select_ids(panes_text, keep)
 
 
@@ -328,9 +317,7 @@ def foreground(pane):
     d = parse(out)
     try:
         return True, d["result"]["process_info"]["foreground_processes"] if d is not None else None
-    except (KeyError, TypeError):
-        return True, None
-    except IndexError:
+    except (KeyError, TypeError, IndexError):
         return True, None
 
 
@@ -341,13 +328,13 @@ def marked(pane, role):
         return 2
     try:
         if isinstance(run, list) and len(run) == 1:
-            argv = field(run[0], "argv")
-            if isinstance(argv, list) and len(argv) == 3 and argv[0] == "herdr-view:%s/hc" % role and argv[1] == "attach":
+            argv = h.jq_index(run[0], "argv")
+            if isinstance(argv, list) and len(argv) == 3 and argv[0] == mark(role) and argv[1] == "attach":
                 if not isinstance(argv[2], str):
                     return 1
                 if re.match(r"^[^-]", argv[2]):
                     return 0
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         pass
     return 1
 
@@ -359,7 +346,7 @@ def watching(pane):
         return 2
     try:
         for p in run if isinstance(run, list) else run.values():
-            argv = field(p, "argv")
+            argv = h.jq_index(p, "argv")
             n = len(argv) if isinstance(argv, (list, str, dict)) else 0 if argv is None else None
             if n is None or n < 3:
                 continue
@@ -367,7 +354,7 @@ def watching(pane):
                 return 1
             if argv[0].split("/")[-1] == "hc" and argv[1] == "attach":
                 return 0
-    except (ValueError, TypeError, AttributeError, KeyError):
+    except (ValueError, TypeError, AttributeError, KeyError, h.JqError):
         pass
     return 1
 
@@ -383,7 +370,7 @@ def adopt():
         return False
 
     def keep(r):
-        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and h.jq_alt(field(r, "label"), "") == ""
+        return h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "pane_id") != ANCHOR and h.jq_alt(h.jq_index(r, "label"), "") == ""
     for p in select_ids(panes, keep):
         ok, run = foreground(p)
         if not ok:
@@ -395,9 +382,9 @@ def adopt():
                 name = get_argv(run[0], 0)
             if not isinstance(name, str):
                 continue
-            m = re.match(r"^herdr-view:(?P<r>[^/]+)/hc$", name)
+            m = MARK.match(name)
             role = m.group("r") if m else ""
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, h.JqError):
             continue
         if role and quiet_rc(["herdr", "pane", "rename", p, PREFIX + role]) != 0:
             return False
@@ -405,7 +392,7 @@ def adopt():
 
 
 def get_argv(proc, i):
-    argv = field(proc, "argv")
+    argv = h.jq_index(proc, "argv")
     if argv is None:
         return None
     if not isinstance(argv, list):
@@ -413,13 +400,12 @@ def get_argv(proc, i):
     return argv[i] if i < len(argv) else None
 
 
-NEW = ""
 OPENED = ""
 
 
 def open_at(target, direction, ratio, addr, role):
-    """나눠 열고 새 패널 ID를 NEW에 둔다. 0, 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2"""
-    global NEW, OPENED
+    """나눠 연다. (끝 코드, 새 패널 ID). 끝 코드는 0, 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2"""
+    global OPENED
     hc = shutil.which("hc") or "hc"
     args = ["herdr", "pane", "split", target, "--direction", direction] + (["--ratio", ratio] if ratio else []) + [
         "--no-focus", "--env", "ZDOTDIR=" + ZDIR, "--env", "HOME=" + ZDIR, "--env", "HERDR_VIEW_HOME=" + HOME,
@@ -427,37 +413,37 @@ def open_at(target, direction, ratio, addr, role):
     rc, out = cmd(args)
     d = parse(out)
     try:
-        NEW = h.jq_text(h.jq_alt(d["result"]["pane"]["pane_id"])) if d is not None and rc == 0 else ""
+        new = h.jq_text(h.jq_alt(d["result"]["pane"]["pane_id"])) if d is not None and rc == 0 else ""
     except (KeyError, TypeError):
-        NEW = ""
-    if not NEW:
+        new = ""
+    if not new:
         say("패널을 나누지 못했다(%s%s)" % (PREFIX, role))
-        return 1
-    if quiet_rc(["herdr", "pane", "rename", NEW, PREFIX + role]) != 0:
-        say("%s 의 이름을 붙이지 못했다(%s%s)" % (NEW, PREFIX, role))
-        return 2
-    OPENED += " " + NEW
+        return 1, ""
+    if quiet_rc(["herdr", "pane", "rename", new, PREFIX + role]) != 0:
+        say("%s 의 이름을 붙이지 못했다(%s%s)" % (new, PREFIX, role))
+        return 2, new
+    OPENED += " " + new
     for _ in range(30):
-        w = watching(NEW)
+        w = watching(new)
         if w == 0:
-            say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
-            return 0
+            say("%s (%s%s → %s)" % (new, PREFIX, role, addr))
+            return 0, new
         if w != 1:
             break
         time.sleep(0.1)
     # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다. HOME은 작은따옴표로 감싸고 안의 작은따옴표는 '\''로 바꾼다(sh에서도 읽힘)
-    ok, run = foreground(NEW)
+    ok, run = foreground(new)
     shell = False
     try:
         shell = ok and isinstance(run, list) and len(run) == 1 and isinstance(get_argv(run[0], 0), str) and \
             re.search(r"(^|[-/])(bash|sh|dash|ksh|fish)$", get_argv(run[0], 0)) is not None
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         shell = False
-    if shell and quiet_rc(["herdr", "pane", "run", NEW, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
-        say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
-        return 0
-    say("%s 에 붙었는지 확인하지 못했다(%s%s → %s)" % (NEW, PREFIX, role, addr))
-    return 2
+    if shell and quiet_rc(["herdr", "pane", "run", new, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
+        say("%s (%s%s → %s)" % (new, PREFIX, role, addr))
+        return 0, new
+    say("%s 에 붙었는지 확인하지 못했다(%s%s → %s)" % (new, PREFIX, role, addr))
+    return 2, new
 
 
 def tab_panes(layout_text):
@@ -480,10 +466,11 @@ def close_check(pane):
     layout = ask("layout", "--pane", ANCHOR)["layout"]
     run = ask("process-info", "--pane", pane)["process_info"]["foreground_processes"]
     label, argv = info.get("label") or "", run[0]["argv"] if len(run) == 1 else []
-    if (info["tab_id"] == TAB and pane != ANCHOR and label.startswith("hc:") and layout["focused_pane_id"] != pane
+    role = label[len(PREFIX):]
+    if (info["tab_id"] == TAB and pane != ANCHOR and label.startswith(PREFIX) and layout["focused_pane_id"] != pane
             and sorted(p["pane_id"] for p in layout["panes"]) == EXPECT.split()
-            and len(argv) == 3 and argv[0] == "herdr-view:%s/hc" % label[3:] and argv[1] == "attach" and not argv[2].startswith("-")):
-        return "%s %s" % (argv[2], label[3:]), int(run[0]["pid"]), " ".join(argv)
+            and len(argv) == 3 and argv[0] == mark(role) and argv[1] == "attach" and not argv[2].startswith("-")):
+        return "%s %s" % (argv[2], role), int(run[0]["pid"]), " ".join(argv)
     return None
 
 
@@ -517,58 +504,52 @@ def close_pane(pane):
     return 1, ""
 
 
-CLOSED = ""
 EXPECT = ""
 
 
 def close_view(pane):
-    """확인하고 닫는다. 다시 열 "주소 role"을 CLOSED에 둔다"""
-    global CLOSED, EXPECT
-    rc, CLOSED = close_pane(pane)
-    if rc != 0:
-        return rc
-    EXPECT = " ".join(x for x in EXPECT.split(" ") if x != pane)
-    return 0
+    """확인하고 닫는다. (끝 코드, 다시 열 "주소 role")"""
+    global EXPECT
+    rc, found = close_pane(pane)
+    if rc == 0:
+        EXPECT = " ".join(x for x in EXPECT.split(" ") if x != pane)
+    return rc, found
 
 
-VIEWS = DOUBT = PLAN = ""
+Plan = collections.namedtuple("Plan", "views doubt steps")
 
 
-def plan(extra, no_close):
-    """기준 탭의 배치에서 할 일을 정한다. VIEWS에 확인된 보기 패널, PLAN에 할 일을 둔다. 실패면 False"""
-    global VIEWS, DOUBT, PLAN, EXPECT
-    VIEWS = DOUBT = ""
+def make_plan(extra, no_close):
+    """기준 탭의 배치에서 할 일을 정한다: 확인된 보기 패널, 표지 없는 hc: 패널, 할 일(낱말로 나눈 grid의 줄들). 실패면 None"""
+    global EXPECT
+    views, doubt = [], []
     rc, panes = cmd(["herdr", "pane", "list"])
     if rc != 0:
-        return False
+        return None
     rows = pane_rows(panes)
     for p in labelled(panes):
         got = 0
         if not in_list(p, OPENED):
             label = next((h.jq_alt(r.get("label")) for r in rows if isinstance(r, dict) and r.get("pane_id") == p), None)
-            got = marked(p, label[3:] if isinstance(label, str) else "")
+            got = marked(p, label[len(PREFIX):] if isinstance(label, str) else "")
         if got == 0:
-            VIEWS += " " + p
+            views.append(p)
         elif got == 1:
-            DOUBT += " " + p
+            doubt.append(p)
         else:
-            return False
+            return None
     rc, layout = cmd(["herdr", "pane", "layout", "--pane", ANCHOR])
     if rc != 0:
-        return False
+        return None
     EXPECT = tab_panes(layout)
     try:
-        PLAN = grid(VIEWS.split(), extra, bool(DOUBT or no_close), DOUBT.split(), json.loads(layout))
+        todo = grid(views, extra, bool(doubt or no_close), doubt, json.loads(layout))
     except Exception:  # 배치를 읽지 못함(셸 판은 python3 오류를 내고 실패했다)
-        return False
-    return True
+        return None
+    return Plan(views, doubt, [x.split() for x in todo.split("\n")])
 
 
 QUEUE = []
-
-
-def plan_lines():
-    return [x.split() for x in PLAN.split("\n")]
 
 
 def arrange():
@@ -576,35 +557,37 @@ def arrange():
     global QUEUE, OPENED
     rc, fallback = 0, False
     OPENED = ""
-    if not plan(len(QUEUE), ""):
+    plan = make_plan(len(QUEUE), False)
+    if plan is None:
         say("배치를 읽지 못했다")
         return 1
     # 첫 보기만 기준 오른쪽에 연다. 표지 없는 hc: 패널이 있으면 그것도 보기 칸으로 세어 첫 보기로 보지 않는다
-    if not VIEWS and not DOUBT and QUEUE:
-        r = open_at(ANCHOR, "right", "", *QUEUE[0].split())
+    if not plan.views and not plan.doubt and QUEUE:
+        r, _ = open_at(ANCHOR, "right", "", *QUEUE[0].split())
         if r != 0:
             if r != 2:
                 return 1
             rc = 1
         QUEUE = QUEUE[1:]
-        if not plan(len(QUEUE), ""):
+        plan = make_plan(len(QUEUE), False)
+        if plan is None:
             say("배치를 읽지 못했다")
             return 1
-    if "mixed" in PLAN.split("\n"):
-        if DOUBT:
+    if ["mixed"] in plan.steps:
+        if plan.doubt:
             # 표지 없는 hc: 패널이 있으면 닫기나 그 패널 나누기가 필요한 재배치를 하지 않는다. 그 자리의 패널이 바뀌지 않게 새 패널도 열지 않는다
             say("이 실행기가 열지 않은 hc: 패널(%s — 직접 붙인 hc attach, 표지 없는 옛 보기 패널, 이름만 남은 셸)이 있어 어느 패널도 닫거나 열지 않고 "
                 "다시 놓지 않는다%s. 그 패널들을 닫고 herdr-view --all로 다시 열면 바둑판으로 놓인다"
-                % (DOUBT, "(열지 못한 세션 %d개)" % len(QUEUE) if QUEUE and QUEUE[0] else ""))
+                % ("".join(" " + p for p in plan.doubt), "(열지 못한 세션 %d개)" % len(QUEUE) if QUEUE and QUEUE[0] else ""))
             return rc
         say("다른 패널의 자리를 지키면서는 바둑판이 되지 않아 다시 놓지 않는다")
     todo = []
-    for line in plan_lines():
-        if (line[0] if line else "") != "close":
+    for line in plan.steps:
+        if line[:1] != ["close"]:
             continue
-        r = close_view(line[1])
+        r, found = close_view(line[1])
         if r == 0:
-            todo.append(CLOSED)
+            todo.append(found)
             continue
         if r != 1:
             rc = 1
@@ -615,8 +598,8 @@ def arrange():
         QUEUE = todo + QUEUE
     made, i = [], 0
     if not fallback:
-        for line in plan_lines():
-            if (line[0] if line else "") != "split":
+        for line in plan.steps:
+            if line[:1] != ["split"]:
                 continue
             item = line[1]
             if item.startswith("+"):
@@ -624,28 +607,29 @@ def arrange():
             if i >= len(QUEUE):
                 sys.stderr.write("%s: QUEUE[%d]: unbound variable\n" % (SELF, i))
                 sys.exit(1)
-            r = open_at(item, line[2], line[3], *QUEUE[i].split())
+            r, new = open_at(item, line[2], line[3], *QUEUE[i].split())
             if r != 0:
                 if r != 2:
                     return 1
                 i += 1
                 rc = 1
                 break
-            made.append(NEW)
+            made.append(new)
             i += 1
     # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
     while i < len(QUEUE):
-        if not plan(1, "1"):
+        plan = make_plan(1, True)
+        if plan is None:
             say("배치를 읽지 못했다")
             return 1
-        line = next((x.split() for x in PLAN.split("\n") if x.startswith("split")), [])
+        line = next((x for x in plan.steps if x[:1] == ["split"]), [])
         if len(line) < 2 or not line[1]:
             # 나눌 보기 칸이 없다: 보기도 표지 없는 hc: 패널도 없을 때만 기준 오른쪽에 연다
-            if VIEWS + DOUBT:
+            if plan.views or plan.doubt:
                 say("나눌 수 있는 보기 패널이 없어 남은 세션 %d개는 열지 않는다. herdr-view --all로 다시 연다" % (len(QUEUE) - i))
                 break
             line = ["split", ANCHOR, "right", ""]
-        r = open_at(line[1], line[2], line[3] if len(line) > 3 else "", *QUEUE[i].split())
+        r, _ = open_at(line[1], line[2], line[3] if len(line) > 3 else "", *QUEUE[i].split())
         if r != 0:
             if r != 2:
                 return 1
@@ -664,7 +648,7 @@ def want(addr, role):
         if item.split(" ", 1)[-1] == role:
             say("이미 있다(%s%s)" % (PREFIX, role))
             return 0
-    for p in select_ids(PANES, lambda r: field(r, "tab_id") == TAB and field(r, "label") == PREFIX + role):
+    for p in select_ids(PANES, lambda r: h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "label") == PREFIX + role):
         got = watching(p)
         if got == 2:
             say("%s 를 확인하지 못해 새로 열지 않는다(%s%s)" % (p, PREFIX, role))
@@ -727,63 +711,80 @@ def select_tab(panes_text):
     out = []
     try:
         for r in pane_rows(panes_text):
-            if field(r, "pane_id") == ANCHOR:
-                out.append(h.jq_text(field(r, "tab_id")) if field(r, "tab_id") is not None else "null")
-    except (ValueError, TypeError):
+            if h.jq_index(r, "pane_id") == ANCHOR:
+                out.append(h.jq_text(h.jq_index(r, "tab_id")) if h.jq_index(r, "tab_id") is not None else "null")
+    except (ValueError, TypeError, h.JqError):
         pass
     return "\n".join(out)
 
 
-def main(argv):
-    rc = 0
-    if argv == ["--all"]:
-        anchor = os.environ.get("HERDR_VIEW_ANCHOR") or os.environ.get("HERDR_PANE_ID") or ""
-        if not anchor:
-            say("기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다")
-            sys.exit(2)
-        project = os.environ.get("HERDR_PROJECT", "")
-        if not project:
-            common = h.out(["git", "-C", BIN, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-            if common is None:
-                sys.stderr.write("프로젝트를 정하지 못했다\n")
-                sys.exit(2)
-            project = os.path.basename(os.path.dirname(common))
-        r, listing = cmd(["hc", "ls", "--json", "--label", "project=" + project])
-        if r != 0:
-            say("hc ls 실패")
-            sys.exit(1)
-        prepare(anchor)
-        n = 0
-        d = parse(listing)
-        ts = d.get("terminals") if isinstance(d, dict) else None
-        addrs = []
-        for t in (ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []):
-            if t is None or isinstance(t, dict):
-                a = (t or {}).get("address")
-                addrs += (h.jq_text(a) if a is not None else "null").split()
-        for a in addrs:
-            r, got = cmd(["hc", "get", a, "--json"])
-            g = parse(got)
-            if r != 0 or (got.strip() and g is None):
-                rc = 1
-                continue
-            try:
-                role = h.jq_text(h.jq_alt(field(field(g, "labels"), "role")))
-            except ValueError:
-                rc = 1
-                continue
-            if not role or role == "commander":
-                continue
-            if want(a, role) != 0:
-                rc = 1
-            n += 1
-        if arrange() != 0:
+def project_name():
+    project = h.project_of_bin(BIN)
+    if not project:
+        sys.stderr.write("프로젝트를 정하지 못했다\n")
+        sys.exit(2)
+    return project
+
+
+def addresses(listing):
+    """hc ls --json 출력의 터미널 주소들"""
+    d = parse(listing)
+    ts = d.get("terminals") if isinstance(d, dict) else None
+    addrs = []
+    for t in h.jq_iter_try(ts):
+        if t is None or isinstance(t, dict):
+            a = (t or {}).get("address")
+            addrs += (h.jq_text(a) if a is not None else "null").split()
+    return addrs
+
+
+def role_of(addr):
+    """그 세션의 role 라벨(없으면 빈 글). 읽지 못하면 None"""
+    r, got = cmd(["hc", "get", addr, "--json"])
+    g = parse(got)
+    if r != 0 or (got.strip() and g is None):
+        return None
+    try:
+        return h.jq_text(h.jq_alt(h.jq_index(h.jq_index(g, "labels"), "role")))
+    except (ValueError, h.JqError):
+        return None
+
+
+def view_all():
+    anchor = os.environ.get("HERDR_VIEW_ANCHOR") or os.environ.get("HERDR_PANE_ID") or ""
+    if not anchor:
+        say("기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다")
+        sys.exit(2)
+    project = project_name()
+    r, listing = cmd(["hc", "ls", "--json", "--label", "project=" + project])
+    if r != 0:
+        say("hc ls 실패")
+        sys.exit(1)
+    prepare(anchor)
+    rc, n = 0, 0
+    for a in addresses(listing):
+        role = role_of(a)
+        if role is None:
             rc = 1
-        say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
-        sys.exit(rc)
+            continue
+        if not role or role == "commander":
+            continue
+        if want(a, role) != 0:
+            rc = 1
+        n += 1
+    if arrange() != 0:
+        rc = 1
+    say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
+    sys.exit(rc)
+
+
+def main(argv):
+    if argv == ["--all"]:
+        view_all()
     if len(argv) != 3:
         sys.exit(2 if h.say(USAGE, err=True) else 1)  # 셸 판은 set -e라 사용법을 쓰지 못하면 1로 끝났다
     prepare(argv[0])
+    rc = 0
     if want(argv[1], argv[2]) != 0:
         rc = 1
     if arrange() != 0:

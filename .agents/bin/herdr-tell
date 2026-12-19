@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-# Commander가 Orchestrator(또는 다른 역할)에 메시지를 보낸다. 보낸 시각을 하네스가 붙인다.
-#   herdr-tell "<메시지>"                Orchestrator에 보낸다
-#   herdr-tell --to <역할> "<메시지>"    그 역할의 세션에 보낸다
-#   herdr-tell --project <연동 프로젝트> --to commander "<메시지>"
+# 연동 프로젝트의 Commander에 보낼 때: herdr-tell --project <연동 프로젝트> --to commander "<메시지>"
 # 시각은 하네스가 보내는 순간의 시계로 붙인다. 메시지 안에 시각을 추측해 적지 않는다(ohmystock 2026-11-12: 결정 시각을
 # 추측해 "03:1x"로 적었지만 실제 전달은 10:14였다). 실행기 밖에서 연 세션에서도 쓸 수 있다(프로젝트는 이 파일 위치로 정한다).
 import os
@@ -12,6 +9,12 @@ import time
 
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+Commander가 Orchestrator(또는 다른 역할)에 메시지를 보낸다. 보낸 시각을 하네스가 붙인다.
+herdr-tell "<메시지>"                Orchestrator에 보낸다
+herdr-tell --to <역할> "<메시지>"    그 역할의 세션에 보낸다
+"""
 
 h.shell_stdio()
 
@@ -32,13 +35,10 @@ def main(argv):
             destination = argv[1]
         argv = argv[2:]
     if len(argv) != 1 or not argv[0]:
-        h.usage(__file__, 2, 4)
-    source_project = os.environ.get("HERDR_PROJECT", "")
+        h.show_usage(USAGE)
+    source_project = h.project_of_bin()
     if not source_project:
-        c = h.common_dir(h.BIN)
-        if c is None:
-            fail("프로젝트를 정하지 못했다", 2)
-        source_project = os.path.basename(os.path.dirname(c))
+        fail("프로젝트를 정하지 못했다", 2)
     project = destination or source_project
     if project != source_project:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", project):

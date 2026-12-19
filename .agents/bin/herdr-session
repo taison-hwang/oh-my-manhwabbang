@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # herdr 세션 실행기: role·project 라벨, 모델·effort, 컨텍스트 설정을 맞춰 Codex·Claude 세션을 띄운다.
 # 값은 .agents/harness.env에서 읽는다. 세션의 모델 표는 이 파일이 원본이다.
+import collections
 import fnmatch
 import io
 import json
@@ -47,8 +48,7 @@ SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.
 BIN = h.logical_dir(SELF)
 SELF_ROOT = os.path.normpath(os.path.join(BIN, "..", ".."))
 # worktree에서 실행해도 프로젝트 이름과 시작 위치는 메인 체크아웃으로 맞춘다.
-_common = h.out(["git", "-C", SELF_ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-ROOT = os.path.dirname(_common) if _common is not None else SELF_ROOT
+ROOT = h.main_root(SELF_ROOT) or SELF_ROOT
 PROJECT = os.path.basename(ROOT)
 
 ROLE_VARS = ["HERDR_%s_%s" % (k, f) for k in ("COMMANDER", "ORCHESTRATOR", "WORKER") for f in ("TOOL", "MODEL", "EFFORT")]
@@ -73,6 +73,14 @@ E = h.source_env(os.path.join(SELF_ROOT, ".agents", "harness.env"), DEFAULTS,
                         "HC_TERMINAL_ID", "HERDR_PANE_ID"), flags="-euo pipefail")
 if env_watch:
     os.environ["HERDR_WATCH"] = env_watch
+HAS_HC = shutil.which("hc", path=E["PATH"]) is not None
+WATCH = BIN + "/herdr-watch"
+# hc 세션은 hc 서버의 환경을 물려받는다. 서버를 Claude Code 안에서 띄웠으면 그 세션의 표지가 따라와
+# claude가 자신을 하위 세션으로 알고 대화 기록을 저장하지 않는다("Transcript saving is off"). 다른 세션의
+# 메시지 소켓과 낡은 HERDR_PANE_ID도 함께 오므로 띄우기 전에 지운다.
+INHERITED = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
+             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+             "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT", "HERDR_PANE_ID")
 
 
 def die(msg, code):
@@ -83,10 +91,6 @@ def die(msg, code):
 def usage():
     sys.stderr.write(USAGE)
     sys.exit(2)
-
-
-class JqErr(Exception):
-    pass
 
 
 def jq_each(text, fn, err):
@@ -106,24 +110,16 @@ def jq_each(text, fn, err):
         try:
             outs += fn(v)
             rc = 0
-        except JqErr as e:
+        except h.JqError as e:
             err.write("jq: error (at <stdin>:%d): %s\n" % (text.count("\n", 0, i) + ("\n" in text[i:]), e))
             rc = 5
 
 
-def jq_field(v, key):
-    """jq의 .key: 객체·null이 아니면 오류"""
-    if v is not None and not isinstance(v, dict):
-        kind = {list: "array", str: "string", bool: "boolean"}.get(type(v), "number")
-        raise JqErr('Cannot index %s with string "%s"' % (kind, key))
-    return (v or {}).get(key)
-
-
 def hc_missing():
-    if shutil.which("hc", path=E["PATH"]) is None:
-        sys.stderr.write("%s: hc: command not found\n" % sys.argv[0])
-        return True
-    return False
+    if HAS_HC:
+        return False
+    sys.stderr.write("%s: hc: command not found\n" % sys.argv[0])
+    return True
 
 
 def jq_address(args):
@@ -134,7 +130,7 @@ def jq_address(args):
     p = subprocess.run(args, stdout=subprocess.PIPE)
 
     def address(v):
-        a = h.jq_alt(jq_field(v, "address"))
+        a = h.jq_alt(h.jq_index(v, "address"))
         return [] if a is None else [h.jq_text(a)]
     addrs, rc = jq_each(p.stdout.decode("utf-8", "surrogateescape"), address, sys.stderr)
     if rc or p.returncode:
@@ -162,9 +158,9 @@ def count_terminals(*labels, quiet=False):
                      stderr=subprocess.DEVNULL if quiet else None)
 
     def length(v):
-        t = jq_field(v, "terminals")
+        t = h.jq_index(v, "terminals")
         if isinstance(t, bool):
-            raise JqErr("boolean (%s) has no length" % json.dumps(t))
+            raise h.JqError("boolean (%s) has no length" % json.dumps(t))
         if isinstance(t, (int, float)):
             n = abs(float(t))
             return [str(int(n)) if n.is_integer() and n < 1e17 else repr(n)]
@@ -185,6 +181,61 @@ def commander_missing():
     except ValueError as e:
         sys.stderr.write("%s: [[: %s\n" % (sys.argv[0], e))
         return False
+
+
+def codex_agent(model, effort, slim):
+    """(더할 환경 변수, 실행할 명령)"""
+    # hc는 herdr 서버에 연결해야 하므로 Codex는 어느 쪽이든 샌드박스 없이 띄운다.
+    if E["HERDR_AUTONOMOUS"] == "1":
+        # 신뢰 승인 전의 hook은 조용히 건너뛰므로 자율 모드에서는 승인 절차를 생략한다.
+        perm = ["--yolo", "--dangerously-bypass-hook-trust"]
+    else:
+        perm = ["--sandbox", "danger-full-access", "--ask-for-approval", "on-request"]
+    # --no-daemon이 없으면 공유 백그라운드 서버가 명령을 실행해 hc 터미널 밖에서 돈다(hc --skill).
+    return [], ["codex", "--no-daemon"] + perm + ["-m", model, "-c", 'model_reasoning_effort="%s"' % effort,
+                                                  "-c", "model_auto_compact_token_limit=" + E["HERDR_COMPACT_TOKENS"]]
+
+
+def claude_agent(model, effort, slim):
+    """(더할 환경 변수, 실행할 명령). slim이면 맥락을 줄인다(claude.ai 커넥터·Chrome·플러그인 끔)"""
+    envs = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + E["HERDR_COMPACT_TOKENS"]]
+    agent = ["claude"] + (["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else [])
+    agent += ["--model", model, "--effort", effort]
+    if slim:
+        envs.append("ENABLE_CLAUDEAI_MCP_SERVERS=false")
+        agent += ["--no-chrome", "--settings", SELF_ROOT + "/.agents/config/claude-slim-settings.json"]
+    return envs, agent
+
+
+# models: 역할 종류별 기본 (모델, effort). step_down: Orchestrator 기본 모델이 한도에 가까울 때 내려 띄울 모델.
+# floor: Orchestrator로 받는 모델 이름 패턴(Claude는 Opus 이상, Codex는 Sol 이상). 알려지지 않은 별칭은 허용하지 않는다.
+Tool = collections.namedtuple("Tool", "models step_down used_pct floor agent")
+TOOLS = {
+    "codex": Tool({"commander": ("gpt-6.1-sol", "high"), "orchestrator": ("gpt-6.2-astra", "medium"), "worker": ("gpt-6.1-sol", "high")},
+                  "gpt-6.2-sol", h.codex_used_pct, ("gpt-*-sol", "gpt-*-astra"), codex_agent),
+    "claude": Tool({"commander": ("sonnet", "medium"), "orchestrator": ("fable", "medium"), "worker": ("opus", "medium")},
+                   "opus", h.claude_used_pct, ("fable", "opus", "claude-fable-*", "claude-opus-*"), claude_agent),
+}
+
+
+def worker_count():
+    """워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
+    셸 판은 산술 오류가 나면 정원 확인만 버리고 다음 명령(hc run)으로 갔고(None), 산술이 되면 set -e라 마지막 $()의 끝 코드로 끝났다"""
+    counts = [count_terminals(*x) for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
+                                              ("--label", "kind=verifier"))]
+    try:
+        count = bash_arith(" - ".join(c[0] for c in counts))
+    except ValueError as e:
+        sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
+        return None
+    if counts[-1][1]:
+        sys.exit(counts[-1][1])
+    return count
+
+
+def locked(role, name, value, arg, var):
+    die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
+        "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
 
 
 def bash_arith(expr):
@@ -244,9 +295,15 @@ def bash_arith(expr):
     return v
 
 
-def main(argv):
+# model·effort는 인자로 받은 값(없으면 빈 값)이다
+Opts = collections.namedtuple("Opts", "here dry full no_commander task model role tool effort")
+# requested_*는 인자나 harness.env가 정한 값(없으면 빈 값), model·effort는 실제로 띄울 값이다
+Pick = collections.namedtuple("Pick", "kind tool model effort requested_model requested_effort")
+
+
+def parse_args(argv):
     here = dry = full = no_commander = False
-    task = model_override = ""
+    task = model = ""
     while argv and argv[0].startswith("--"):
         a = argv.pop(0)
         if a == "--here":
@@ -266,7 +323,7 @@ def main(argv):
             if a == "--task":
                 task = v
             else:
-                model_override = v
+                model = v
         else:
             usage()
     if not 1 <= len(argv) <= 3:
@@ -278,17 +335,22 @@ def main(argv):
         sys.stderr.write("검증 세션은 띄우지 않는다. 독립 검증은 작업한 워커가 herdr-verify로 검증 서브에이전트를 띄워 맡긴다.\n"
                          "Orchestrator는 [배정]에 '독립 검증: <확인 항목>'을 적는다(references/orchestrator.md 5절).\n")
         sys.exit(2)
-    tool = effort_override = ""
-    if argv and argv[0] in ("codex", "claude"):
+    tool = effort = ""
+    if argv and argv[0] in TOOLS:
         tool = argv.pop(0)
     if argv:
-        effort_override = argv.pop(0)
+        effort = argv.pop(0)
     if argv:
         usage()
+    return Opts(here, dry, full, no_commander, task, model, role, tool, effort)
 
-    kind = role if role in ("commander", "orchestrator") else "worker"
+
+def resolve(o):
+    """인자와 harness.env로 도구·모델·effort를 정한다. 설정과 다른 인자, 모르는 도구, Orchestrator 하한 미달 모델은 거부한다"""
+    kind = o.role if o.role in ("commander", "orchestrator") else "worker"
     tool_var, model_var, effort_var = ("HERDR_%s_%s" % (kind.upper(), f) for f in ("TOOL", "MODEL", "EFFORT"))
     env_tool = E[tool_var]
+    tool = o.tool
     if not tool:
         if not env_tool:
             die("도구를 정하지 못했다. 인자로 codex|claude를 주거나 .agents/harness.env에 %s를 둔다" % tool_var, 2)
@@ -301,44 +363,42 @@ def main(argv):
         env_effort = E[effort_var]
 
     # harness.env에 적힌 모델·effort는 사용자가 정한 값이다. 띄우는 세션이 인자로 바꾸지 못한다.
-    def locked(name, value, arg, var):
-        die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
-            "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
-    if model_override and env_model and model_override != env_model:
-        locked("모델", env_model, "--model " + model_override, model_var)
-    if effort_override and env_effort and effort_override != env_effort:
-        locked("effort", env_effort, effort_override, effort_var)
-    table = {"codex:commander": ("gpt-6.1-sol", "high"), "codex:orchestrator": ("gpt-6.2-astra", "medium"),
-             "codex:worker": ("gpt-6.1-sol", "high"), "claude:commander": ("sonnet", "medium"),
-             "claude:orchestrator": ("fable", "medium"), "claude:worker": ("opus", "medium")}
-    if tool + ":" + kind not in table:
+    if o.model and env_model and o.model != env_model:
+        locked(o.role, "모델", env_model, "--model " + o.model, model_var)
+    if o.effort and env_effort and o.effort != env_effort:
+        locked(o.role, "effort", env_effort, o.effort, effort_var)
+    if tool not in TOOLS:
         sys.stderr.write("알 수 없는 도구: %s\n" % tool)
         usage()
-    model, effort = table[tool + ":" + kind]
-    requested_model, requested_effort = model_override or env_model, effort_override or env_effort
+    spec = TOOLS[tool]
+    model, effort = spec.models[kind]
+    requested_model, requested_effort = o.model or env_model, o.effort or env_effort
     model, effort = requested_model or model, requested_effort or effort
     # 사용자 결정(2026-12-03): 기본 모델(codex Astra, claude Fable)이 한도에 가까우면 한 단계(Sol, Opus)만 내려 high로 띄운다.
     # 그보다 아래로는 내리지 않고(하한 검사), 사용자가 정한 모델은 바꾸지 않는다.
     if kind == "orchestrator" and not requested_model:
-        step_down, got = ("gpt-6.2-sol", h.codex_used_pct()) if tool == "codex" else ("opus", h.claude_used_pct())
+        got = spec.used_pct()
         limit = E["HERDR_ORCHESTRATOR_LIMIT_PCT"] or "95"
         if not re.fullmatch(r"[0-9]+", limit):
             limit = "95"
         if got and got[0] >= int(limit):
             sys.stderr.write("%s 한도 %d%%(재설정 %s) ≥ %s%%라 Orchestrator를 %s 대신 %s/%s로 띄운다.\n"
-                             % (tool, got[0], got[1], limit, model, step_down, requested_effort or "high"))
-            model, effort = step_down, requested_effort or "high"
+                             % (tool, got[0], got[1], limit, model, spec.step_down, requested_effort or "high"))
+            model, effort = spec.step_down, requested_effort or "high"
 
-    # Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다. 알려지지 않은 별칭은 허용하지 않는다.
-    if kind == "orchestrator" and not any(fnmatch.fnmatchcase(tool + ":" + model, p) for p in (
-            "claude:fable", "claude:opus", "claude:claude-fable-*", "claude:claude-opus-*", "codex:gpt-*-sol", "codex:gpt-*-astra")):
+    # Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다.
+    if kind == "orchestrator" and not any(fnmatch.fnmatchcase(model, p) for p in spec.floor):
         die("[차단] Orchestrator 모델 %s/%s 거부: Claude는 Opus 이상, Codex는 Sol 이상이어야 한다.\n"
             "사용 가능한 상위 모델의 한도를 확인하고 .agents/harness.env 또는 명시 인자로 지정한다. 하한 미달 모델로 자동 대체하지 않는다."
             % (tool, model), 4)
+    return Pick(kind, tool, model, effort, requested_model, requested_effort)
 
+
+def session_envs(o, pick):
+    """(세션에 넘길 환경 변수들, 보기 패널의 기준 패널)"""
     # 전역 herdr-context-guard는 비율 기준의 정리 알림을 보내므로 끄고, 프로젝트 hook의 소프트 신호만 쓴다.
-    envs = ["HERDR_ROLE=" + role, "HERDR_TOOL=" + tool, "HERDR_PROJECT=" + PROJECT, "HERDR_HOME=" + ROOT,
-            "HERDR_REQUESTED_MODEL=" + requested_model, "HERDR_REQUESTED_EFFORT=" + requested_effort,
+    envs = ["HERDR_ROLE=" + o.role, "HERDR_TOOL=" + pick.tool, "HERDR_PROJECT=" + PROJECT, "HERDR_HOME=" + ROOT,
+            "HERDR_REQUESTED_MODEL=" + pick.requested_model, "HERDR_REQUESTED_EFFORT=" + pick.requested_effort,
             "PATH=%s/.agents/bin:%s" % (ROOT, E["PATH"]), "HERDR_SOFT_SIGNAL_TOKENS=" + E["HERDR_SOFT_SIGNAL_TOKENS"],
             "HERDR_CTX_GUARD_OFF=1"]
     # /tmp가 tmpfs면 그 안의 파일은 메모리를 차지한다. 강제 종료된 go test·build는 /tmp/go-build*를 남겨(한 기계 2GB)
@@ -357,120 +417,93 @@ def main(argv):
     # 보기 패널의 기준(Commander를 띄운 herdr 패널). hc 세션은 hc 서버의 환경을 물려받아
     # HERDR_PANE_ID가 엉뚱한 패널일 수 있으므로, --here 때 사용자 셸에서 받은 값을 이 이름으로 넘긴다.
     view_anchor = E["HERDR_VIEW_ANCHOR"]
-    if here and not E["HC_TERMINAL_ID"]:
+    if o.here and not E["HC_TERMINAL_ID"]:
         view_anchor = E["HERDR_PANE_ID"]
     if view_anchor:
         envs.append("HERDR_VIEW_ANCHOR=" + view_anchor)
+    return envs, view_anchor
 
-    if tool == "codex":
-        # hc는 herdr 서버에 연결해야 하므로 Codex는 어느 쪽이든 샌드박스 없이 띄운다.
-        if E["HERDR_AUTONOMOUS"] == "1":
-            # 신뢰 승인 전의 hook은 조용히 건너뛰므로 자율 모드에서는 승인 절차를 생략한다.
-            perm = ["--yolo", "--dangerously-bypass-hook-trust"]
+
+def launch_here(o, pick, labels, cmd, view_anchor):
+    """hc 터미널 안이면 그 터미널에 라벨을 붙인다. herdr 패널의 일반 셸처럼 hc 터미널이 아니면
+    hc 터미널을 백그라운드로 열고 이 패널을 거기에 붙인다. --bg 없는 hc run은 끝날 때까지 기다렸다가
+    출력만 보여 주므로 대화형 화면이 나오지 않는다. 패널을 닫거나 ctrl+\\로 떨어져도 세션은 남는다."""
+    here_run = ["hc", "run", "--bg", "--json"] + labels + ["--cwd", ROOT, "--"]
+    if o.dry:
+        if E["HC_TERMINAL_ID"]:
+            ok = h.say("hc label %s role=%s project=%s && %s" % (E["HC_TERMINAL_ID"], o.role, PROJECT, " ".join(cmd)))
         else:
-            perm = ["--sandbox", "danger-full-access", "--ask-for-approval", "on-request"]
-        # --no-daemon이 없으면 공유 백그라운드 서버가 명령을 실행해 hc 터미널 밖에서 돈다(hc --skill).
-        agent = ["codex", "--no-daemon"] + perm + ["-m", model, "-c", 'model_reasoning_effort="%s"' % effort,
-                                                    "-c", "model_auto_compact_token_limit=" + E["HERDR_COMPACT_TOKENS"]]
-    else:
-        envs.append("CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + E["HERDR_COMPACT_TOKENS"])
-        agent = ["claude"] + (["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else [])
-        agent += ["--model", model, "--effort", effort]
-        # Commander는 사용자 대화용이라 축소하지 않는다.
-        if not full and kind != "commander":
-            envs.append("ENABLE_CLAUDEAI_MCP_SERVERS=false")
-            agent += ["--no-chrome", "--settings", SELF_ROOT + "/.agents/config/claude-slim-settings.json"]
-    if task:
-        agent.append(task)
-    # hc 세션은 hc 서버의 환경을 물려받는다. 서버를 Claude Code 안에서 띄웠으면 그 세션의 표지가 따라와
-    # claude가 자신을 하위 세션으로 알고 대화 기록을 저장하지 않는다("Transcript saving is off"). 다른 세션의
-    # 메시지 소켓과 낡은 HERDR_PANE_ID도 함께 오므로 띄우기 전에 지운다.
-    unsets = []
-    for v in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
-              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-              "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT", "HERDR_PANE_ID"):
-        unsets += ["-u", v]
-    # 세션마다 자기 cgroup(systemd 사용자 scope)에서 돌게 한다. hc holder 유닛 하나에 모두 있으면 OOM 때 통째로 죽는다
-    # hc run --cwd는 상대 경로의 프로그램을 그 폴더 기준으로 찾으므로 절대 경로로 넘긴다
-    cmd = [BIN + "/herdr-scope", PROJECT + "-" + role, E["HERDR_SESSION_MEM_MAX"], "--", "env"] + unsets + envs + agent
-    watch = BIN + "/herdr-watch"
-    has_hc = shutil.which("hc", path=E["PATH"]) is not None
-    if not dry and kind == "orchestrator":
-        sys.stderr.write("Orchestrator 시작 요청: %s/%s, effort=%s (실제 세션 화면 미확인)\n" % (tool, model, effort))
-
-    if kind == "orchestrator" and not no_commander and not dry and has_hc and commander_missing():
-        die("거부: %s에 Commander(role=commander 라벨)가 없다. 이대로 띄우면 Orchestrator의 보고와 결정 요청이 사용자에게 닿지 않는다.\n"
-            "herdr 화면에서 패널을 열고 .agents/bin/herdr-session --here commander 로 Commander를 띄운 뒤, 그 Commander가 Orchestrator를 띄운다.\n"
-            "실행기 밖에서 연 세션(그냥 연 claude·codex)은 라벨이 없어 Commander로 찾지 못한다. Commander 없이 띄우려면 --no-commander."
-            % PROJECT, 2)
-
-    if here:
-        # hc 터미널 안이면 그 터미널에 라벨을 붙인다. herdr 패널의 일반 셸처럼 hc 터미널이 아니면
-        # hc 터미널을 백그라운드로 열고 이 패널을 거기에 붙인다. --bg 없는 hc run은 끝날 때까지 기다렸다가
-        # 출력만 보여 주므로 대화형 화면이 나오지 않는다. 패널을 닫거나 ctrl+\로 떨어져도 세션은 남는다.
-        here_run = ["hc", "run", "--bg", "--json", "--label", "role=" + role, "--label", "project=" + PROJECT, "--cwd", ROOT, "--"]
-        if dry:
-            if E["HC_TERMINAL_ID"]:
-                ok = h.say("hc label %s role=%s project=%s && %s" % (E["HC_TERMINAL_ID"], role, PROJECT, " ".join(cmd)))
-            else:
-                ok = h.say("%s %s && hc attach <새 터미널>" % (" ".join(here_run), " ".join(cmd)))
-            sys.exit(0 if ok else 1)  # 셸 판은 set -e라 출력을 쓰지 못하면 1로 끝났다
-        if not has_hc:
-            die("hc(herdr-core)가 없다. 설치: curl -fsSL https://releases.herdr.dev/core/install.sh | sh", 1)
-        if kind != "worker":
-            side([watch, "--ensure"])
-        if not E["HC_TERMINAL_ID"]:
-            addr = jq_address(here_run + cmd)
-            if not addr:
-                die("hc 터미널을 열지 못했다", 1)
-            # 기준 패널에 역할 이름을 붙인다. 실패해도 진행한다.
-            if view_anchor and shutil.which("herdr", path=E["PATH"]):
-                subprocess.run(["herdr", "pane", "rename", view_anchor, role], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            h.flush()
-            os.execvp("hc", ["hc", "attach", addr])
+            ok = h.say("%s %s && hc attach <새 터미널>" % (" ".join(here_run), " ".join(cmd)))
+        sys.exit(0 if ok else 1)  # 셸 판은 set -e라 출력을 쓰지 못하면 1로 끝났다
+    if not HAS_HC:
+        die("hc(herdr-core)가 없다. 설치: curl -fsSL https://releases.herdr.dev/core/install.sh | sh", 1)
+    if pick.kind != "worker":
+        side([WATCH, "--ensure"])
+    if not E["HC_TERMINAL_ID"]:
+        addr = jq_address(here_run + cmd)
+        if not addr:
+            die("hc 터미널을 열지 못했다", 1)
+        # 기준 패널에 역할 이름을 붙인다. 실패해도 진행한다.
+        if view_anchor and shutil.which("herdr", path=E["PATH"]):
+            subprocess.run(["herdr", "pane", "rename", view_anchor, o.role], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         h.flush()
-        rc = subprocess.run(["hc", "label", E["HC_TERMINAL_ID"], "role=" + role, "project=" + PROJECT], stdout=subprocess.DEVNULL).returncode
-        if rc != 0:
-            sys.exit(rc)
-        old = h.pwd()
-        os.chdir(ROOT)
-        os.environ.update(PWD=ROOT, OLDPWD=old)
-        try:
-            os.execv(cmd[0], cmd)
-        except OSError as e:
-            die("%s: %s: %s" % (SELF, cmd[0], e.strerror), 126 if os.path.exists(cmd[0]) else 127)
+        os.execvp("hc", ["hc", "attach", addr])
+    h.flush()
+    rc = subprocess.run(["hc", "label", E["HC_TERMINAL_ID"], "role=" + o.role, "project=" + PROJECT], stdout=subprocess.DEVNULL).returncode
+    if rc != 0:
+        sys.exit(rc)
+    old = h.pwd()
+    os.chdir(ROOT)
+    os.environ.update(PWD=ROOT, OLDPWD=old)
+    try:
+        os.execv(cmd[0], cmd)
+    except OSError as e:
+        die("%s: %s: %s" % (SELF, cmd[0], e.strerror), 126 if os.path.exists(cmd[0]) else 127)
 
+
+def launch_bg(o, pick, labels, cmd, view_anchor):
     # hc는 --outlive-parent 없이 띄운 터미널을 부모와 함께 끝낸다. Orchestrator를 교체하려고 끄면 그가 띄운
     # 워커가 모두 같이 꺼지므로(zip-viewer 2026-11-09 사고) 항상 붙인다. 끝내기는 hc kill로 따로 한다.
-    run = ["hc", "run", "--bg", "--json", "--outlive-parent", "--label", "role=" + role, "--label", "project=" + PROJECT,
-           "--label", "kind=" + kind, "--cwd", ROOT]
-    if dry:
+    run = ["hc", "run", "--bg", "--json", "--outlive-parent"] + labels + ["--label", "kind=" + pick.kind, "--cwd", ROOT]
+    if o.dry:
         sys.exit(0 if h.say("%s -- %s" % (" ".join(run), " ".join(cmd))) else 1)
 
-    if kind == "worker":
-        # 워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
-        counts = [count_terminals(*x) for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
-                                                  ("--label", "kind=verifier"))]
-        try:
-            count = bash_arith(" - ".join(c[0] for c in counts))
-        except ValueError as e:
-            # 셸 판은 산술 오류가 나면 이 if 블록만 버리고 다음 명령(hc run)으로 간다.
-            sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
-            count = None
-        # 셸 판(set -e)은 산술이 되면 마지막 $()의 끝 코드로 끝난다.
-        if count is not None and counts[-1][1]:
-            sys.exit(counts[-1][1])
+    if pick.kind == "worker":
+        count = worker_count()
         if count is not None and count >= int(h.awk_num(E["HERDR_MAX_WORKERS"])):
             die("워커가 이미 %d개다(HERDR_MAX_WORKERS=%s). 쉬는 세션을 정리해 재사용한다." % (count, E["HERDR_MAX_WORKERS"]), 1)
     addr = jq_address(run + ["--"] + cmd)
     if not addr:
         die("hc 터미널을 열지 못했다", 1)
     print(addr)
-    if kind != "worker":
-        side([watch, "--ensure"])
+    if pick.kind != "worker":
+        side([WATCH, "--ensure"])
     # 보기 패널은 부가 기능이라 실패해도 세션 띄우기를 실패로 만들지 않는다.
     if E["HERDR_VIEW_PANES"] == "1" and view_anchor:
-        side([BIN + "/herdr-view", view_anchor, addr, role])
+        side([BIN + "/herdr-view", view_anchor, addr, o.role])
+
+
+def main(argv):
+    o = parse_args(argv)
+    pick = resolve(o)
+    envs, view_anchor = session_envs(o, pick)
+    # Commander는 사용자 대화용이라 축소하지 않는다.
+    agent_envs, agent = TOOLS[pick.tool].agent(pick.model, pick.effort, slim=not o.full and pick.kind != "commander")
+    if o.task:
+        agent.append(o.task)
+    unsets = [x for v in INHERITED for x in ("-u", v)]
+    # 세션마다 자기 cgroup(systemd 사용자 scope)에서 돌게 한다. hc holder 유닛 하나에 모두 있으면 OOM 때 통째로 죽는다
+    # hc run --cwd는 상대 경로의 프로그램을 그 폴더 기준으로 찾으므로 절대 경로로 넘긴다
+    cmd = [BIN + "/herdr-scope", PROJECT + "-" + o.role, E["HERDR_SESSION_MEM_MAX"], "--", "env"] + unsets + envs + agent_envs + agent
+    if not o.dry and pick.kind == "orchestrator":
+        sys.stderr.write("Orchestrator 시작 요청: %s/%s, effort=%s (실제 세션 화면 미확인)\n" % (pick.tool, pick.model, pick.effort))
+        if not o.no_commander and HAS_HC and commander_missing():
+            die("거부: %s에 Commander(role=commander 라벨)가 없다. 이대로 띄우면 Orchestrator의 보고와 결정 요청이 사용자에게 닿지 않는다.\n"
+                "herdr 화면에서 패널을 열고 .agents/bin/herdr-session --here commander 로 Commander를 띄운 뒤, 그 Commander가 Orchestrator를 띄운다.\n"
+                "실행기 밖에서 연 세션(그냥 연 claude·codex)은 라벨이 없어 Commander로 찾지 못한다. Commander 없이 띄우려면 --no-commander."
+                % PROJECT, 2)
+    labels = ["--label", "role=" + o.role, "--label", "project=" + PROJECT]
+    (launch_here if o.here else launch_bg)(o, pick, labels, cmd, view_anchor)
 
 
 if __name__ == "__main__":

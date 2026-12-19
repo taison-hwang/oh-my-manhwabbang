@@ -28,7 +28,7 @@ def main():
     if not role or not project:
         return
     cwd = h.jq_text(h.hook_input().get("cwd"))
-    d = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    d = h.handoff(project)
     try:
         os.makedirs(d, exist_ok=True)
     except OSError:

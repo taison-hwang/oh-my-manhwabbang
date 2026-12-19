@@ -8,6 +8,7 @@
           (메인 체크아웃 경로는 세션의 명령줄에도 들어 있어 통과시키지 않는다)
 역할이 없는 세션(HERDR_ROLE 없음)은 넘어간다. hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남기고 kill이 든 명령만 막는다.
 """
+import functools
 import json
 import os
 import re
@@ -15,12 +16,18 @@ import shlex
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+
 BROAD_USER_OPTS = {"-u", "-U", "--euid", "--uid"}
+VALUE_OPTS = {"-P", "-s", "-g", "-G", "-t", "-n", "-o", "--signal", "--pgroup", "--session", "--terminal"}  # 다음 인자가 패턴이 아니라 값이다
 WRAPPERS = ("sudo", "env", "nohup", "time", "exec", "command", "nice", "setsid", "stdbuf", "busybox")
 
 
+@functools.lru_cache(maxsize=None)
 def linked_worktree_root(cwd):
-    """cwd가 딸린(linked) worktree이면 그 최상위 경로, 메인 체크아웃이거나 git 밖이면 None."""
+    """cwd가 딸린(linked) worktree이면 그 최상위 경로, 메인 체크아웃이거나 git 밖이면 None.
+    git을 세 번 띄우므로 좁혔는지 물을 때(kill 명령을 찾았을 때)만 부른다. 대부분의 호출은 여기까지 오지 않는다"""
     def git(*args):
         r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=5)
         return r.stdout.strip() if r.returncode == 0 else ""
@@ -32,8 +39,9 @@ def linked_worktree_root(cwd):
     return os.path.realpath(top)
 
 
-def narrowed(text, cwd, root):
+def narrowed(text, cwd):
     """패턴·파이프라인이 이 linked worktree 안의 경로(최상위 경로 자체는 제외)로 좁혀졌는가."""
+    root = linked_worktree_root(cwd)
     if root is None:
         return False
     if re.search(r"\$\{?PWD\}?/\S|\$\(pwd\)/\S", text):
@@ -63,32 +71,22 @@ def simple_commands(command):
             yield words
 
 
-def pkill_verdict(words, text, cwd, root):
+def pkill_verdict(words, text, cwd):
     name = os.path.basename(words[0])
     args = words[1:]
     if name == "killall":
         return None if "-l" in args else "killall은 이름이 같은 모든 프로세스를 죽인다"
-    pattern_args, i, parent = [], 0, False
-    while i < len(args):
-        a = args[i]
+    pattern_args, rest = [], iter(args)
+    for a in rest:
         if a in BROAD_USER_OPTS:
             return "pkill -u/-U는 그 사용자의 모든 프로세스에 맞는다"
-        if a == "-P" and i + 1 < len(args):
-            parent, i = True, i + 2
-            continue
-        if a.startswith("-P") and len(a) > 2:
-            parent = True
-        elif a in ("-s", "-g", "-G", "-t", "-n", "-o", "--signal", "--pgroup", "--session", "--terminal"):
-            i += 2
-            continue
+        if a in VALUE_OPTS:
+            next(rest, None)
         elif not a.startswith("-"):
             pattern_args.append(a)
-        i += 1
-    if parent and not pattern_args:
-        return None
     if not pattern_args:
         return None
-    if any(narrowed(p, cwd, root) for p in pattern_args) or narrowed(text, cwd, root):
+    if any(narrowed(p, cwd) for p in pattern_args) or narrowed(text, cwd):
         return None
     return "패턴이 다른 세션의 프로세스나 세션 자체의 명령줄(첫 임무 원문 포함)에도 맞을 수 있다"
 
@@ -108,7 +106,6 @@ def kill_pids(args):
 
 
 def verdict(command, cwd, depth=0):
-    root = linked_worktree_root(cwd)
     plain = mask(command)
     for words in simple_commands(command):
         name = os.path.basename(words[0])
@@ -121,7 +118,7 @@ def verdict(command, cwd, depth=0):
         if name in ("pkill", "killall", "killall5"):
             # 가린 글자 때문에 패턴이 비므로 원문에서 같은 명령을 찾아 판정한다
             orig = next((w for w in simple_commands(command) if os.path.basename(w[0]) == name), words)
-            why = pkill_verdict(orig, " ".join(orig), cwd, root) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
+            why = pkill_verdict(orig, " ".join(orig), cwd) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
             if why:
                 return f"{name}: {why}"
         if name == "kill" and "-1" in kill_pids(words[1:]):
@@ -135,20 +132,9 @@ def verdict(command, cwd, depth=0):
         re.search(r"\bfor\b[^\n;]*\$\([^)]*" + lookup + r"[^)]*\)[^\n]*\bkill\b", plain),
     ]
     for m in fed:
-        if m and not narrowed(command[m.start():m.end() + 200], cwd, root):
+        if m and not narrowed(command[m.start():m.end() + 200], cwd):
             return "pgrep·pidof·ps로 고른 프로세스를 kill에 넘기는 명령은 패턴에 맞는 모든 프로세스를 죽인다"
     return None
-
-
-def report_broken(source, exc, raw):
-    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
-    import traceback
-    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
-    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
-    try:
-        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
-    except Exception:
-        pass
 
 
 def main():
@@ -167,7 +153,11 @@ def main():
         why = verdict(command, cwd) if command else None
     except Exception as e:
         # 고장 나면 지키던 동작(kill)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
-        report_broken("guard-kill", e, raw)
+        try:
+            from herdr_shell import report_broken  # 고장 났을 때만 가져온다. 평소의 kill 판정은 이 모듈 없이 한다
+            report_broken("guard-kill", e, raw)
+        except Exception:  # 남기지 못해도 아래 판단은 그대로 한다
+            pass
         if re.search(r"\b(kill|pkill|killall)\b", raw):
             sys.stderr.write("막음: guard-kill hook이 고장 나 이 kill 명령을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
                              "하네스가 고쳐질 때까지 kill을 쓰지 말고, 꼭 필요하면 [차단]으로 올린다.\n")

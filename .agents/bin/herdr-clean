@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 # 하네스가 만든 캐시를 정리한다. 실행기가 PATH에 넣으므로 어느 폴더에서나 쓴다. herdr-check의 디스크 가드도 부른다.
-#   herdr-clean            이 프로젝트의 하네스 캐시를 지운다
-#   herdr-clean --dry-run  지울 것과 크기만 보여 준다
 # 지우는 것(하네스가 다시 만든다):
 #   - 검사용 worktree(~/.cache/herdr/check/<프로젝트>/*)와 검증용 worktree(~/.cache/herdr/verify/<프로젝트>/*) 중
 #     지금 쓰지 않는 것(잠금이 비어 있고, 열린 내장 Agent 검증 요청의 폴더도 아닌 것). 쓰는 중인 것은 건드리지 않는다
@@ -15,11 +13,15 @@
 import glob
 import os
 import shutil
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+herdr-clean            이 프로젝트의 하네스 캐시를 지운다
+herdr-clean --dry-run  지울 것과 크기만 보여 준다
+"""
 
 h.shell_stdio()
 
@@ -39,63 +41,81 @@ def found(args):
     return [x for x in h.run(["find"] + args)[1].split("\n") if x]
 
 
-def main(argv):
-    sys.stdout.reconfigure(line_buffering=True)  # 자식(git·verify-agent.py)의 출력과 순서를 맞춘다
-    if argv == ["--dry-run"]:
-        dry = True
-    elif not argv:
-        dry = False
-    else:  # 모르는 인자(오타·--help)로 실제 정리를 돌리지 않는다
-        h.usage(__file__, 3, 4)
-    c = h.common_dir(h.BIN)
-    root = os.path.dirname(c) if c else os.path.abspath(os.path.join(h.BIN, "..", ".."))
-    project = os.environ.get("HERDR_PROJECT") or os.path.basename(root)
-    cache = os.path.join(h.cache_home(), "herdr")
-    hand = h.handoff(project)
-    freed = n = 0
+def worktrees(cache, project):
+    """이 프로젝트의 검사용·검증용 worktree 폴더"""
+    for kind in ("check", "verify"):
+        for wt in sorted(glob.glob(os.path.join(glob.escape(cache), kind, glob.escape(project), "*"))):
+            if not os.path.isdir(wt):
+                continue
+            if wt.endswith((".lockd", ".lockd.reap")) or ".lockd.stale." in os.path.basename(wt):
+                continue  # 잠금 폴더는 검사 폴더가 아니다
+            yield wt
 
-    for wt in sorted(glob.glob(os.path.join(glob.escape(cache), "check", glob.escape(project), "*"))) + \
-            sorted(glob.glob(os.path.join(glob.escape(cache), "verify", glob.escape(project), "*"))):
-        if not os.path.isdir(wt):
-            continue
-        if wt.endswith((".lockd", ".lockd.reap")) or ".lockd.stale." in os.path.basename(wt):
-            continue  # 잠금 폴더는 검사 폴더가 아니다
+
+def agent_request(wt, hand):
+    """이 폴더를 쓰는 내장 Agent 검증 요청의 파일. 없으면 None"""
+    owner = h.read(os.path.join(wt, ".herdr-owner"))
+    req = os.path.join(hand, "agent-verify", owner[len("agent:"):] + ".json") if owner.startswith("agent:") else ""
+    return req if req and os.path.isfile(req) else None
+
+
+def kept_by(req, dry):
+    """요청이 그 폴더를 아직 쓰면 두는 이유, 아니면 None. 내장 Agent 검증 요청이 쓰는 폴더는 herdr-verify가 끝난 뒤에도(잠금 없이)
+    그 요청이 쓴다. 요청이 열려 있고(대기·실행 중) 수명 안이면 둔다. 판단과 (수명이 지난 요청의) 닫기는 hook이 요청 폴더 잠금 안에서
+    한 번에 한다(상태 표 S-J: .agents/hooks/verify-agent.py)"""
+    rc, verdict = h.run(["python3", os.path.join(h.BIN, "..", "hooks", "verify-agent.py"), "reclaim", req]
+                        + (["dry"] if dry else []), stderr=None)
+    verdict = verdict.rstrip("\n")
+    # hook이 실패했거나 답이 약속한 꼴(KEEP, FREE)이 아닌데 지우면 실행 중인 검증의 worktree가 사라진다
+    if rc != 0 or verdict not in ("KEEP", "FREE"):
+        return "요청 상태를 확인하지 못해 둔다(verify-agent.py reclaim 끝 코드 %d)" % rc
+    return "쓰는 중이라 둔다(내장 Agent 검증 요청)" if verdict == "KEEP" else None
+
+
+def reclaim(wt, rel, hand, root, dry):
+    """잠금을 쥔 채 부른다. (두는 이유, 크기 KB)를 낸다. 둘 이유가 없으면(None) 지운다(dry면 지울 것만 알린다)"""
+    kb = size_kb(wt)  # 크기는 먼저 잰다(수명이 지난 요청이면 hook이 닫으며 지운다)
+    req = agent_request(wt, hand)
+    why = kept_by(req, dry) if req else None
+    if not why:
+        print("지움: %s (%dMB)" % (rel, kb // 1024))
+        if not dry and h.run(["git", "-C", root, "worktree", "remove", "--force", wt], stdout=None)[0] != 0:
+            shutil.rmtree(wt, ignore_errors=True)
+    return why, kb
+
+
+def clean_worktrees(cache, project, hand, root, dry):
+    sizes = []
+    for wt in worktrees(cache, project):
         rel = os.path.relpath(wt, cache)
         # 잠금을 쥔 채 지운다(확인과 삭제 사이에 다른 검사가 잡지 못하게). 살아 있는 프로세스가 쥐고 있으면 쓰는 중이라 둔다
         if not h.lock(wt, try_=True):
             print("쓰는 중이라 둔다: " + rel)
             continue
-        # 내장 Agent 검증 요청이 쓰는 폴더는 herdr-verify가 끝난 뒤에도(잠금 없이) 그 요청이 쓴다. 요청이 열려 있고(대기·실행 중) 수명 안이면 둔다.
-        owner = h.read(os.path.join(wt, ".herdr-owner"))
-        kb = size_kb(wt)  # 크기는 먼저 잰다(수명이 지난 요청이면 reclaim이 닫으며 지운다)
-        # 판단과 (수명이 지난 요청의) 닫기는 hook이 요청 폴더 잠금 안에서 한 번에 한다(상태 표 S-J: .agents/hooks/verify-agent.py)
-        req = os.path.join(hand, "agent-verify", owner[len("agent:"):] + ".json") if owner.startswith("agent:") else ""
-        if req and os.path.isfile(req):
-            verdict = h.run(["python3", os.path.join(h.BIN, "..", "hooks", "verify-agent.py"), "reclaim", req]
-                            + (["dry"] if dry else []), stderr=None)[1]
-            if verdict.rstrip("\n") == "KEEP":
-                h.unlock(wt)
-                print("쓰는 중이라 둔다(내장 Agent 검증 요청): " + rel)
-                continue
-        print("지움: %s (%dMB)" % (rel, kb // 1024))
-        if not dry:
-            if h.run(["git", "-C", root, "worktree", "remove", "--force", wt], stdout=None)[0] != 0:
-                shutil.rmtree(wt, ignore_errors=True)
+        why, kb = reclaim(wt, rel, hand, root, dry)
         h.unlock(wt)
-        freed, n = freed + kb, n + 1
+        if why:
+            print("%s: %s" % (why, rel))  # 푼 뒤에 알린다. 닫힌 파이프에 쓰다 죽어도 쓰는 중인 폴더에 잠금이 남지 않는다
+        else:
+            sizes.append(kb)
     if not dry:
         h.run(["git", "-C", root, "worktree", "prune"], stdout=None)
+    return sizes
 
-    if os.path.isdir(hand):
-        for f in found([hand, "-maxdepth", "1", "-type", "f", "(", "-name", ".*.log", "-o", "-name", ".*.out", ")",
-                        "-mtime", "+14"]):
-            kb = size_kb(f)
-            if not dry:
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
-            freed, n = freed + kb, n + 1
+
+def clean_old_logs(hand, dry):
+    sizes = []
+    if not os.path.isdir(hand):
+        return sizes
+    for f in found([hand, "-maxdepth", "1", "-type", "f", "(", "-name", ".*.log", "-o", "-name", ".*.out", ")", "-mtime", "+14"]):
+        sizes.append(size_kb(f))
+        if not dry:
+            h.rm(f)
+    return sizes
+
+
+def clean_go_builds(cache, dry):
+    sizes = []
     tmps = (os.environ.get("HERDR_CLEAN_TMP") or "/tmp").split()
     for d in found(tmps + [os.path.join(cache, "tmp", "go"), "-maxdepth", "1", "-type", "d", "-name", "go-build*",
                            "-user", str(os.getuid()), "-mmin", "+1440"]):
@@ -105,10 +125,24 @@ def main(argv):
         print("지움: %s (%dMB)" % (d, kb // 1024))
         if not dry:
             shutil.rmtree(d, ignore_errors=True)
-        freed, n = freed + kb, n + 1
-    if dry:
-        return 0 if h.say("지울 것: %d개, 약 %dMB (--dry-run)" % (n, freed // 1024)) else 1
-    return 0 if h.say("정리함: %d개, 약 %dMB" % (n, freed // 1024)) else 1
+        sizes.append(kb)
+    return sizes
+
+
+def main(argv):
+    if argv == ["--dry-run"]:
+        dry = True
+    elif not argv:
+        dry = False
+    else:  # 모르는 인자(오타·--help)로 실제 정리를 돌리지 않는다
+        h.show_usage(USAGE)
+    root = h.main_root() or os.path.abspath(os.path.join(h.BIN, "..", ".."))
+    project = os.environ.get("HERDR_PROJECT") or os.path.basename(root)
+    cache = os.path.join(h.cache_home(), "herdr")
+    hand = h.handoff(project)
+    sizes = clean_worktrees(cache, project, hand, root, dry) + clean_old_logs(hand, dry) + clean_go_builds(cache, dry)
+    summary = "지울 것: %d개, 약 %dMB (--dry-run)" if dry else "정리함: %d개, 약 %dMB"
+    return 0 if h.say(summary % (len(sizes), sum(sizes) // 1024)) else 1
 
 
 if __name__ == "__main__":

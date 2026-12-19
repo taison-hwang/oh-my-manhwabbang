@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-# 프로젝트 감시자. hc 밖(systemd 사용자 서비스)에서 돌며, 사용자가 자리에 없어도 자율주행이 멈추지 않게 한다.
-#   herdr-watch --ensure   감시자가 없으면 띄운다(herdr-session이 Commander·Orchestrator를 띄울 때 부른다)
-#   herdr-watch --status   감시자 상태
-#   herdr-watch --stop     감시자를 끈다
-#   herdr-watch --once     한 번만 살핀다(수동 확인·테스트)
-#   herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] ["<목표>"] | off | done "<근거>" | status
-#                          Commander 상태 주기 조회(아래 4)
 # 살피는 것(HERDR_WATCH_INTERVAL초마다):
 #   1. Orchestrator가 비정상으로 끝났으면(hc holder가 죽음 holder_lost, SIGKILL·OOM) "재개"로 다시 띄운다.
 #      hc kill이나 정상 종료는 사용자·Commander의 뜻이므로 다시 띄우지 않는다. 한 시간에 HERDR_WATCH_MAX_RESTARTS번까지.
@@ -32,16 +25,24 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_lib as h  # noqa: E402
 
+USAGE = """\
+프로젝트 감시자. hc 밖(systemd 사용자 서비스)에서 돌며, 사용자가 자리에 없어도 자율주행이 멈추지 않게 한다.
+herdr-watch --ensure   감시자가 없으면 띄운다(herdr-session이 Commander·Orchestrator를 띄울 때 부른다)
+herdr-watch --status   감시자 상태
+herdr-watch --stop     감시자를 끈다
+herdr-watch --once     한 번만 살핀다(수동 확인·테스트)
+herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] ["<목표>"] | off | done "<근거>" | status
+Commander 상태 주기 조회(아래 4)
+"""
+
 h.raw_stdio()
 
 SELF0 = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 BIN = h.logical_dir(SELF0)
 SELF = BIN + "/herdr-watch"
-_common = h.out(["git", "-C", BIN, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-ROOT = os.path.dirname(_common) if _common is not None else os.path.normpath(os.path.join(BIN, "..", ".."))
+ROOT = h.main_root(BIN) or os.path.normpath(os.path.join(BIN, "..", ".."))
 PROJECT = os.environ.get("HERDR_PROJECT") or os.path.basename(ROOT)
-HOME = os.environ.get("HOME", "")
-DIR = os.path.join(HOME, ".claude", "herdr", "handoff", PROJECT)
+DIR = h.handoff(PROJECT)
 STATE = DIR + "/watch"
 os.makedirs(STATE, exist_ok=True)
 UNIT = "herdr-watch-" + re.sub(r"[^A-Za-z0-9_.-]", "_", PROJECT)
@@ -81,48 +82,32 @@ def now():
 
 def log(*msg):
     try:
-        with open(DIR + "/watch.log", "a", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("%s %s\n" % (h.now_iso(), " ".join(msg)))
+        h.append(DIR + "/watch.log", "%s %s\n" % (h.now_iso(), " ".join(msg)))
     except OSError:
         pass
 
 
-def cat(path, default=None):
-    """$(cat 파일 2>/dev/null || echo 기본값)"""
-    try:
-        with open(path, "rb") as f:
-            return h.chomp(f.read().decode("utf-8", "surrogateescape"))
-    except OSError:
-        return default
-
-
-def write(path, text):
-    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
-        f.write(text)
-
-
 def touch(path):
-    write(path, "")
+    h.write(path, "")
 
 
-def rm(*paths):
-    for p in paths:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-
-
-def nonempty(path):
+def capture(args, **kw):
+    """명령의 (끝 코드, 표준 출력과 오류를 합친 글). 실행하지 못하면 127과 그 이유"""
+    h.flush()
     try:
-        return os.path.getsize(path) > 0
-    except OSError:
-        return False
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+    except OSError as e:
+        return 127, "%s: %s" % (args[0], e.strerror)
+    return p.returncode, h.chomp(p.stdout.decode("utf-8", "surrogateescape"))
 
 
-def run_quiet(args, **kw):
-    """명령의 (끝 코드, 표준 출력). 실행하지 못하면 (127, "")"""
-    return h.run(args, **kw)
+def code_version():
+    with open(SELF, "rb") as f:
+        return "%d %d" % h.cksum(f.read())
+
+
+def handled_mark(address):
+    return "%s/handled.%s" % (STATE, address)
 
 
 def notify(title, body):
@@ -135,7 +120,7 @@ def notify(title, body):
 
 def has_systemd():
     return (shutil.which("systemd-run") is not None and os.path.exists(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "bus"))
-            and run_quiet(["systemctl", "--user", "show-environment"], stdout=subprocess.DEVNULL)[0] == 0)
+            and h.run(["systemctl", "--user", "show-environment"], stdout=subprocess.DEVNULL)[0] == 0)
 
 
 # ── jq 대신 ─────────────────────────────────────────────────────────────
@@ -150,19 +135,6 @@ def jq_str(v):
     if v is False:
         return "false"
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
-
-
-def alt(*vals):
-    return h.jq_alt(*vals)
-
-
-def get(d, k):
-    """jq의 .k: null은 null, 객체가 아니면 jq 오류(ValueError)"""
-    if d is None:
-        return None
-    if not isinstance(d, dict):
-        raise ValueError("Cannot index")
-    return d.get(k)
 
 
 def parse_json(text):
@@ -192,7 +164,7 @@ def jq_sort_key(v):
 
 def hc_ls(*args):
     """hc ls --json … 의 (끝 코드, 출력)"""
-    return run_quiet(["hc", "ls", "--json"] + list(args))
+    return h.run(["hc", "ls", "--json"] + list(args))
 
 
 def enrich(text):
@@ -200,20 +172,18 @@ def enrich(text):
     vals, _ = parse_json(text)
     addrs = []
     for v in vals[:1] if vals else []:
-        ts = v.get("terminals") if isinstance(v, dict) else None
-        items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []
-        for t in items:
+        for t in h.jq_iter_try(v.get("terminals") if isinstance(v, dict) else None):
             if t is None or isinstance(t, dict):
-                addrs += jq_str(get(t, "address")).split()
+                addrs += jq_str(h.jq_index(t, "address")).split()
     got = ""
     for a in addrs:
-        got += run_quiet(["hc", "get", a, "--json"])[1]
+        got += h.run(["hc", "get", a, "--json"])[1]
     vals, bad = parse_json(got)
     if bad:
         return []
     keys = ("address", "state", "status", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv")
     rows = [{k: v.get(k) for k in keys} for v in vals if isinstance(v, dict)]
-    return sorted(rows, key=lambda r: jq_sort_key(alt(r["created_ms"], 0)))
+    return sorted(rows, key=lambda r: jq_sort_key(h.jq_alt(r["created_ms"], 0)))
 
 
 def terminals(role, all_=False):
@@ -229,11 +199,9 @@ def live_count(role):
             return 0
         n = 0
         for v in vals:
-            ts = get(v, "terminals")
-            items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []
-            n = sum(1 for t in items if get(t, "state") != "finished")
+            n = sum(1 for t in h.jq_iter_try(h.jq_index(v, "terminals")) if h.jq_index(t, "state") != "finished")
         return n if rc == 0 else 0
-    except ValueError:
+    except (ValueError, h.JqError):
         return 0
 
 
@@ -241,18 +209,20 @@ def unfinished(rows):
     return [r for r in rows if r.get("state") != "finished"]
 
 
+def sigkilled(t):
+    return re.search(r"^(9|KILL|SIGKILL)$", jq_str(t.get("signal"))) is not None
+
+
 def abnormal(t):
     """터미널 → 최근 한 시간 안에 비정상으로 끝났으면 이유. 오래된 종료는 이미 사람이 본 것으로 친다"""
-    fin = alt(t.get("finished_ms"), 0)
+    fin = h.jq_alt(t.get("finished_ms"), 0)
     if not isinstance(fin, (int, float)) or fin / 1000 < now() - 3600:
         return ""
     if t.get("reason") == "holder_lost":
         return "holder_lost"
     if t.get("reason") == "killed":
         return ""
-    if re.search(r"^(9|KILL|SIGKILL)$", jq_str(t.get("signal"))):
-        return "SIGKILL(OOM 등)"
-    return ""
+    return "SIGKILL(OOM 등)" if sigkilled(t) else ""
 
 
 def report_recovery_stop(message):
@@ -263,8 +233,7 @@ def report_recovery_stop(message):
     commander = ""
     if commander and h.hc_send(commander, message):
         return
-    with open(DIR + "/pending-decisions.md", "a", encoding="utf-8", errors="surrogateescape") as f:
-        f.write("- %s\n" % message)
+    h.append(DIR + "/pending-decisions.md", "- %s\n" % message)
 
 
 def argv_value(argv, prefix):
@@ -295,14 +264,14 @@ def prev_args(t):
     except ValueError:
         tool = ""
     try:
-        model = h.jq_text(alt(argv_value(argv, "HERDR_REQUESTED_MODEL="), argv_after(argv, "-m", "--model")))
+        model = h.jq_text(h.jq_alt(argv_value(argv, "HERDR_REQUESTED_MODEL="), argv_after(argv, "-m", "--model")))
     except ValueError:
         model = ""
     try:
         eff = argv_value(argv, "model_reasoning_effort=")
         if eff is not None:
             eff = re.sub(r'"$', "", re.sub(r'^"?', "", eff, count=1), count=1)
-        effort = h.jq_text(alt(argv_value(argv, "HERDR_REQUESTED_EFFORT="), argv_after(argv, "--effort"), eff))
+        effort = h.jq_text(h.jq_alt(argv_value(argv, "HERDR_REQUESTED_EFFORT="), argv_after(argv, "--effort"), eff))
     except ValueError:
         effort = ""
     return tool, model, effort
@@ -310,57 +279,37 @@ def prev_args(t):
 
 def lost_with(last):
     """같은 때(1분 안) 비정상으로 끝난 세션들: 역할(주소), …"""
-    rc, text = run_quiet(["hc", "ls", "--all", "--json", "--label", "project=" + PROJECT])
+    rc, text = h.run(["hc", "ls", "--all", "--json", "--label", "project=" + PROJECT])
     vals, bad = parse_json(text)
     try:
         if bad or not vals:
             return ""
         fin = []
         for v in vals:
-            ts = get(v, "terminals")
-            items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else [] if ts is None else None
-            if items is None:
+            ts = h.jq_index(v, "terminals")
+            if ts is not None and not isinstance(ts, (dict, list)):
                 return ""
-            fin += [t for t in items if get(t, "state") == "finished"]
+            fin += [t for t in h.jq_iter_try(ts) if h.jq_index(t, "state") == "finished"]
         out = []
-        f = alt(last.get("finished_ms"), 0)
+        f = h.jq_alt(last.get("finished_ms"), 0)
         for r in enrich(json.dumps({"terminals": fin})):
-            hit = r.get("reason") == "holder_lost" or re.search(r"^(9|KILL|SIGKILL)$", jq_str(r.get("signal")))
-            if hit and abs(alt(r.get("finished_ms"), 0) - f) < 60000:
-                out.append("%s(%s)" % (jq_str(alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address"))))
+            if (r.get("reason") == "holder_lost" or sigkilled(r)) and abs(h.jq_alt(r.get("finished_ms"), 0) - f) < 60000:
+                out.append("%s(%s)" % (jq_str(h.jq_alt(h.jq_index(r.get("labels"), "role"), "?")), jq_str(r.get("address"))))
         return ", ".join(out)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         return ""
 
 
-def check_orchestrator():
-    if live_count("orchestrator") != 0:
-        return
-    # 끝난 것만 본다. 방금 Commander가 새로 띄운 살아 있는 세션을 처리 끝으로 표시하지 않는다
-    done = [r for r in terminals("orchestrator", True) if r.get("state") == "finished"]
-    if not done:
-        return
-    last = done[-1]
-    addr = jq_str(last.get("address"))
-    handled = "%s/handled.%s" % (STATE, addr)
-    if os.path.exists(handled):
-        return
-    # hc kill은 HUP 뒤 SIGKILL로 올리므로 reason "killed"는 signal 9여도 사용자·Commander의 뜻이다
-    why = abnormal(last)
-    if not why:
-        code = last.get("exit_code")
-        try:
-            n = float(code) if isinstance(code, str) else code if isinstance(code, (int, float)) and code is not True and code is not False else 0
-        except ValueError:
-            n = 0
-        if last.get("reason") == "exited" and n != 0:
-            stop = ("[차단] Orchestrator(%s)가 끝 코드 %s 로 종료됐다. 모델 한도·시작 오류와 실제 세션 모델을 확인한다. "
-                    "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개하고 하한 미달 대체는 하지 않는다." % (addr, jq_str(code)))
-            log(stop)
-            report_recovery_stop(stop)
-            notify("[차단] Orchestrator 종료", stop)
-        touch(handled)
-        return
+def exit_number(t):
+    code = t.get("exit_code")
+    try:
+        return float(code) if isinstance(code, str) else code if isinstance(code, (int, float)) and not isinstance(code, bool) else 0
+    except ValueError:
+        return 0
+
+
+def recent_restarts():
+    """한 시간 안의 재기동 시도 수와, 차단 보고에 적을 그 수"""
     # macOS awk는 열지 못한 파일에서 END 전에 끝나 셸 판의 횟수가 빈 글이 된다(비교는 0으로 본다).
     try:
         with open(STATE + "/restarts", "rb") as fh:
@@ -374,19 +323,11 @@ def check_orchestrator():
         f = line.split()
         if h.awk_num(f[0] if f else "") > now() - 3600:
             recent += 1
-    shown = "" if text is None else str(recent)
-    if recent >= num(E["HERDR_WATCH_MAX_RESTARTS"]):
-        touch(handled)
-        log("Orchestrator(%s) %s — 한 시간 재기동 상한(%s)이라 띄우지 않음" % (addr, why, E["HERDR_WATCH_MAX_RESTARTS"]))
-        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %s회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
-                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, shown))
-        report_recovery_stop(stop)
-        notify("[차단] Orchestrator 자동 재기동 중단", stop)
-        return
-    lost = lost_with(last)
-    task = ("재개 — 이전 Orchestrator(%s)가 %s로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: %s. "
-            "상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, "
-            "보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다." % (addr, why, lost or "없음"))
+    return recent, "" if text is None else str(recent)
+
+
+def restart_args(last, task):
+    """herdr-session에 넘길 인자와, 기록에 적을 요청 도구·모델·effort"""
     # 설정이 비어 있으면 이전 세션의 요청 도구·모델·effort를 보존한다. 실제 UI 모델은 argv로 판정할 수 없다.
     args = ["--no-commander", "--task", task]
     prev_tool, prev_model, prev_effort = prev_args(last)
@@ -398,6 +339,15 @@ def check_orchestrator():
         args.append(prev_tool)
     if chosen_tool == prev_tool and prev_effort and not E["HERDR_ORCHESTRATOR_EFFORT"]:
         args.append(prev_effort)
+    return args, "%s/%s/%s" % (chosen_tool, prev_model or "설정·기본값", prev_effort or "설정·기본값")
+
+
+def restart_orchestrator(last, addr, why):
+    lost = lost_with(last)
+    task = ("재개 — 이전 Orchestrator(%s)가 %s로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: %s. "
+            "상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, "
+            "보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다." % (addr, why, lost or "없음"))
+    args, requested = restart_args(last, task)
     # 시도는 성공·실패 모두 시간당 상한에 센다. 실패하면 처리 끝으로 표시하지 않아 다음 간격에 다시 시도한다
     try:
         with open(STATE + "/restarts", "a") as f:
@@ -405,30 +355,58 @@ def check_orchestrator():
     except OSError as e:
         h.flush()
         sys.stderr.write("%s: %s: %s\n" % (sys.argv[0], STATE + "/restarts", e.strerror))
-    h.flush()
-    try:
-        p = subprocess.run([BIN + "/herdr-session"] + args, cwd=ROOT, env=dict(os.environ, HERDR_WATCH="0", PWD=ROOT),
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        rc, new = p.returncode, h.chomp(p.stdout.decode("utf-8", "surrogateescape"))
-    except OSError as e:
-        rc, new = 127, "%s: %s" % (BIN + "/herdr-session", e.strerror)
+    rc, new = capture([BIN + "/herdr-session"] + args, cwd=ROOT, env=dict(os.environ, HERDR_WATCH="0", PWD=ROOT))
     if rc == 0:
-        touch(handled)
+        touch(handled_mark(addr))
         # 이전 Orchestrator의 [CLEAR 요청]은 새 세션에 해당하지 않는다(재기동 메시지를 지우지 않게)
-        rm(DIR + "/.orchestrator.clear-request")
-        log("Orchestrator(%s) %s — 다시 띄움: %s (요청 %s/%s/%s; 실제 화면 미확인)"
-            % (addr, why, new, chosen_tool, prev_model or "설정·기본값", prev_effort or "설정·기본값"))
+        h.rm(DIR + "/.orchestrator.clear-request")
+        log("Orchestrator(%s) %s — 다시 띄움: %s (요청 %s; 실제 화면 미확인)" % (addr, why, new, requested))
         notify("Orchestrator 자동 재기동", "%s로 끝난 Orchestrator(%s)를 다시 띄웠다(%s). 요청 모델·effort는 시작 명령에서 확인하고 "
                "실제 화면에서도 확인한다. 같이 끝난 세션: %s" % (why, addr, new.split("\n")[-1], lost or "없음"))
         return
     log("Orchestrator(%s) %s — 다시 띄우지 못함: %s" % (addr, why, new))
     if rc == 4:
-        touch(handled)
+        touch(handled_mark(addr))
         report_recovery_stop("[차단] Orchestrator(%s) %s 뒤 재기동 중지: %s Claude Opus/Fable 또는 Codex Sol/Astra 한도와 설정을 확인한다."
                              % (addr, why, new[:300]))
         notify("[차단] Orchestrator 재기동 중지", "%s로 끝난 Orchestrator(%s)를 다시 띄우지 못했다: %s" % (why, addr, new[:200]))
     else:
         notify("Orchestrator 재기동 실패", "%s로 끝난 Orchestrator(%s)를 다시 띄우지 못했다: %s" % (why, addr, new[:200]))
+
+
+def check_orchestrator():
+    if live_count("orchestrator") != 0:
+        return
+    # 끝난 것만 본다. 방금 Commander가 새로 띄운 살아 있는 세션을 처리 끝으로 표시하지 않는다
+    done = [r for r in terminals("orchestrator", True) if r.get("state") == "finished"]
+    if not done:
+        return
+    last = done[-1]
+    addr = jq_str(last.get("address"))
+    if os.path.exists(handled_mark(addr)):
+        return
+    # hc kill은 HUP 뒤 SIGKILL로 올리므로 reason "killed"는 signal 9여도 사용자·Commander의 뜻이다
+    why = abnormal(last)
+    if not why:
+        if last.get("reason") == "exited" and exit_number(last) != 0:
+            stop = ("[차단] Orchestrator(%s)가 끝 코드 %s 로 종료됐다. 모델 한도·시작 오류와 실제 세션 모델을 확인한다. "
+                    "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개하고 하한 미달 대체는 하지 않는다."
+                    % (addr, jq_str(last.get("exit_code"))))
+            log(stop)
+            report_recovery_stop(stop)
+            notify("[차단] Orchestrator 종료", stop)
+        touch(handled_mark(addr))
+        return
+    recent, shown = recent_restarts()
+    if recent >= num(E["HERDR_WATCH_MAX_RESTARTS"]):
+        touch(handled_mark(addr))
+        log("Orchestrator(%s) %s — 한 시간 재기동 상한(%s)이라 띄우지 않음" % (addr, why, E["HERDR_WATCH_MAX_RESTARTS"]))
+        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %s회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
+                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, shown))
+        report_recovery_stop(stop)
+        notify("[차단] Orchestrator 자동 재기동 중단", stop)
+        return
+    restart_orchestrator(last, addr, why)
 
 
 def check_commander():
@@ -440,12 +418,12 @@ def check_commander():
         last = rows[-1]
         addr = jq_str(last.get("address"))
         why = abnormal(last)
-        if why and not os.path.exists("%s/handled.%s" % (STATE, addr)):
-            touch("%s/handled.%s" % (STATE, addr))
+        if why and not os.path.exists(handled_mark(addr)):
+            touch(handled_mark(addr))
             log("Commander(%s) %s로 끝남 — 사용자에게 알림" % (addr, why))
             notify("Commander가 끝났다", "Commander(%s)가 %s로 끝났다. herdr 패널에서 .agents/bin/herdr-session --here commander 로 다시 띄운다." % (addr, why))
     pending = DIR + "/pending-decisions.md"
-    if not nonempty(pending):
+    if not h.nonempty(pending):
         return
     with open(pending, "rb") as f:
         raw = f.read()
@@ -459,24 +437,15 @@ def check_commander():
     if approvals:
         title = "[승인요청] %d건 대기(Commander 없음)" % len(approvals)
         latest = approvals[-1]
-    mark = num(cat(STATE + "/notified", "0"))
+    mark = num(h.cat(STATE + "/notified"))
     if int(os.stat(pending).st_mtime) > mark or t - mark >= num(E["HERDR_WATCH_RENOTIFY"]):
-        write(STATE + "/notified", "%d\n" % t)
+        h.write(STATE + "/notified", "%d\n" % t)
         log("Commander 없음, 전하지 못한 보고 %d건 — 사용자에게 알림" % n)
         notify(title, "%s — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다. 파일: %s" % (latest, pending))
 
 
 def tsv_rows(path):
-    try:
-        with open(path, "rb") as f:
-            text = f.read().decode("utf-8", "surrogateescape")
-    except OSError:
-        return []
-    return [x.split("\t") for x in (text[:-1] if text.endswith("\n") else text).split("\n")] if text else []
-
-
-def col(row, i):
-    return row[i - 1] if len(row) >= i else ""
+    return [x.split("\t") for x in h.awk_rows(path) or []]
 
 
 def check_clear():
@@ -493,33 +462,28 @@ def check_clear():
     # 요청 뒤에 Orchestrator가 /clear(또는 새로 시작)된 기록이 있으면 이미 처리된 요청이다. Commander가 herdr-clear 대신
     # 직접 /clear를 쳤으면 표시가 남는다. /clear는 터미널을 새로 만들지 않아 아래 "더 나중에 뜬" 판단으로는 걸러지지 않는다
     for r in tsv_rows(DIR + "/sessions.tsv"):
-        if col(r, 3) == "orchestrator" and col(r, 7) in ("clear", "startup") and h.awk_num(col(r, 1)) >= since:
-            rm(req)
+        if h.col(r, 3) == "orchestrator" and h.col(r, 7) in ("clear", "startup") and h.awk_num(h.col(r, 1)) >= since:
+            h.rm(req)
             log("[CLEAR 요청]은 요청 뒤 Orchestrator가 이미 정리돼 지움")
             return
     if live_count("commander") > 0 and t - since < num(E["HERDR_CLEAR_TIMEOUT"]):
         return
     if live_count("orchestrator") <= 0:
-        rm(req)
+        h.rm(req)
         return
     # 요청보다 나중에 뜬 Orchestrator(재기동·교체)에는 해당하지 않는다
     live = unfinished(terminals("orchestrator"))
-    born = alt(live[-1].get("created_ms"), 0) if live else 0
+    born = h.jq_alt(live[-1].get("created_ms"), 0) if live else 0
     born = int(born // 1000) if isinstance(born, (int, float)) else 0
     if born > since:
-        rm(req)
+        h.rm(req)
         log("[CLEAR 요청]이 지금 Orchestrator보다 오래돼 지움")
         return
-    h.flush()
-    try:
-        p = subprocess.run([BIN + "/herdr-clear", "--if-idle", "orchestrator"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        rc, out = p.returncode, h.chomp(p.stdout.decode("utf-8", "surrogateescape"))
-    except OSError as e:
-        rc, out = 127, "%s: %s" % (BIN + "/herdr-clear", e.strerror)
+    rc, out = capture([BIN + "/herdr-clear", "--if-idle", "orchestrator"])
     if rc == 0:
         log("[CLEAR 요청](%d분 전)을 대신 처리: %s" % (int((t - since) / 60), out))
     elif out:
-        write(STATE + "/clear.last", out + "\n")
+        h.write(STATE + "/clear.last", out + "\n")
 
 
 # ── 상태 주기 조회(--poll) ────────────────────────────────────────────────
@@ -529,16 +493,11 @@ def check_clear():
 # 지난 조회 뒤 바뀐 것이 없으면 HERDR_POLL_STALL초가 지날 때까지 보내지 않는다. 쉬거나 결정을 기다리는 것은
 # 완료가 아니므로 감시자가 끄지 않는다. Commander가 최종 [완료]를 시작 계약 전체로 확인한 뒤 --poll done으로 끝낸다.
 # 설정 파일은 셸 문법(p_이름=값)이다. 예전 셸 감시자가 쓴 파일도 그대로 읽는다.
-P = {}
-
-
-def poll_load():
-    """설정을 읽는다. 꺼져 있으면 False"""
-    global P
+def poll_config():
+    """설정(p_started, p_idle, p_every, p_stall, p_goal). 꺼져 있으면 None"""
     if not os.path.isfile(POLL):
-        return False
-    P = h.source_env(POLL, {"p_started": "0", "p_idle": "300", "p_every": "300", "p_stall": "1800", "p_goal": ""}, flags="-uo pipefail")
-    return True
+        return None
+    return h.source_env(POLL, {"p_started": "0", "p_idle": "300", "p_every": "300", "p_stall": "1800", "p_goal": ""}, flags="-uo pipefail")
 
 
 def cksum_of(path):
@@ -547,10 +506,9 @@ def cksum_of(path):
         return h.cksum(f.read())[0]
 
 
-def status_state(st, state):
-    """(.status | if type == "object" then .state else . end) // .state // "?" """
-    s = st.get("state") if isinstance(st, dict) else st
-    return alt(s, state, "?")
+def status_word(status):
+    """hc get의 status는 {"state": …} 객체이거나 상태 글이다"""
+    return status.get("state") if isinstance(status, dict) else status
 
 
 def poll_snapshot():
@@ -563,24 +521,25 @@ def poll_snapshot():
     sess = []
     try:
         for r in enrich(hc_ls("--label", "project=" + PROJECT)[1]):
-            if get(r.get("labels"), "role") != "commander":
-                sess.append("session %s(%s) %s" % (jq_str(alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address")),
-                                                   jq_str(status_state(r.get("status"), r.get("state")))))
-    except (ValueError, TypeError):
+            if h.jq_index(r.get("labels"), "role") != "commander":
+                sess.append("session %s(%s) %s" % (jq_str(h.jq_alt(h.jq_index(r.get("labels"), "role"), "?")), jq_str(r.get("address")),
+                                                   jq_str(h.jq_alt(status_word(r.get("status")), r.get("state"), "?"))))
+    except (ValueError, TypeError, h.JqError):
         sess = []
     return "\n".join(lines + sorted(sess))
 
 
 def poll_changes(old, new):
     """지난 조회 상태 파일, 지금 상태 → 사람이 읽는 변화 요약(없으면 빈 값)"""
-    if not nonempty(old):
+    if not h.nonempty(old):
         return "첫 조회"
     with open(old, "rb") as f:
         olines = f.read().decode("utf-8", "surrogateescape").split("\n")
     if olines and olines[-1] == "":
         olines.pop()
     nlines = new.split("\n")
-    added = [x for x in nlines if x not in set(olines)]
+    seen = set(olines)
+    added = [x for x in nlines if x not in seen]
     out = []
     if any(x.startswith("file status-board.md") for x in added):
         out.append("상태판")
@@ -597,7 +556,7 @@ def poll_changes(old, new):
     n0, n1 = reports(olines), reports(nlines)
     if n1 > n0:
         rows = [r for r in tsv_rows(DIR + "/reports.tsv") if not r[0].startswith("epoch")][n0:]
-        line = ", ".join("%s [%s] %s" % (col(r, 3), col(r, 5), col(r, 6)) for r in rows) + (" 외" if len(rows) > 4 else "")
+        line = ", ".join("%s [%s] %s" % (h.col(r, 3), h.col(r, 5), h.col(r, 6)) for r in rows) + (" 외" if len(rows) > 4 else "")
         out.append("보고 %d건(%s)" % (n1 - n0, line[:300]))
 
     def sessions(ls):
@@ -614,46 +573,53 @@ def poll_changes(old, new):
     return "; ".join(out)
 
 
-def transcript_input():
-    """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
-    f = ""
-    for r in tsv_rows(DIR + "/sessions.tsv"):
-        if col(r, 3) == "commander" and col(r, 8) != "":
-            f = col(r, 8)
-    if not os.path.isfile(f):
-        return 0
-    with open(f, "rb") as fh:
-        text = h.tail_bytes(fh.read(), 4000).decode("utf-8", "surrogateescape")
-    # Claude: type user의 글(도구 결과·isMeta 제외). Codex: 역할 user의 message. 끝에서부터 같은 규칙(commander-input.sh)으로 고른다
+def user_prompts(text):
+    """대화 기록 글 → 사용자 쪽 글 [{"ts": epoch, "prompt": 글}](오래된 순). 읽다 틀리면 그 앞까지"""
+    # Claude: type user의 글(도구 결과·isMeta 제외). Codex: 역할 user의 message
     picked = []
     vals, _ = parse_json(text)
     try:
         for v in vals:
-            typ, payload = get(v, "type"), get(v, "payload")
-            msg = get(v, "message")
-            if (typ == "user" and get(v, "isMeta") in (None, False) and isinstance(get(msg, "content"), str)) or \
-                    (typ == "response_item" and get(payload, "type") == "message" and get(payload, "role") == "user"):
-                ts = re.sub(r"\.[0-9]+Z$", "Z", get(v, "timestamp"))
+            typ, payload = h.jq_index(v, "type"), h.jq_index(v, "payload")
+            msg = h.jq_index(v, "message")
+            if (typ == "user" and h.jq_index(v, "isMeta") in (None, False) and isinstance(h.jq_index(msg, "content"), str)) or \
+                    (typ == "response_item" and h.jq_index(payload, "type") == "message" and h.jq_index(payload, "role") == "user"):
+                ts = re.sub(r"\.[0-9]+Z$", "Z", h.jq_index(v, "timestamp"))
                 ts = calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
                 if typ == "user":
-                    prompt = get(msg, "content")
+                    prompt = h.jq_index(msg, "content")
                 else:
-                    c = get(payload, "content")
+                    c = h.jq_index(payload, "content")
                     items = c if isinstance(c, list) else list(c.values()) if isinstance(c, dict) else []
-                    texts = [alt(get(x, "text")) for x in items]
+                    texts = [h.jq_alt(h.jq_index(x, "text")) for x in items]
                     prompt = " ".join("" if x is None else jq_str(x) for x in texts if x is not None)
                 picked.append({"ts": ts, "prompt": prompt})
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         pass
-    for item in reversed(picked[-200:]):
-        h.flush()
-        try:
-            p = subprocess.run([BIN + "/../hooks/commander-input.sh", "--classify"], input=h.jq_json(item, compact=True).encode("utf-8", "surrogateescape"))
-        except OSError:
-            continue
-        if p.returncode == 0:
+    return picked
+
+
+def transcript_input():
+    """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
+    f = ""
+    for r in tsv_rows(DIR + "/sessions.tsv"):
+        if h.col(r, 3) == "commander" and h.col(r, 8) != "":
+            f = h.col(r, 8)
+    if not os.path.isfile(f):
+        return 0
+    with open(f, "rb") as fh:
+        text = h.tail_bytes(fh.read(), 4000).decode("utf-8", "surrogateescape")
+    for item in reversed(user_prompts(text)[-200:]):
+        if h.is_user_prompt(h.jq_text(item["prompt"])):  # jq_text: hook(commander-input.sh)이 입력에서 꺼낸 글과 같게
             return item["ts"]
     return 0
+
+
+def log_once(mark, last, msg):
+    """지난 조회 시각(last)마다 한 번만 기록한다"""
+    if h.cat(mark) != str(last):
+        h.write(mark, "%d\n" % last)
+        log(msg)
 
 
 def dur(n):
@@ -661,15 +627,16 @@ def dur(n):
 
 
 def check_poll():
-    if not poll_load():
+    p = poll_config()
+    if p is None:
         return
     t = now()
     live = unfinished(terminals("commander"))
-    cmd = h.jq_text(alt(live[-1].get("address"))) if live else ""
+    cmd = h.jq_text(h.jq_alt(live[-1].get("address"))) if live else ""
     if not cmd:
         return  # Commander가 없으면 check_commander가 사용자에게 알린다
-    inp = num(cat(DIR + "/.commander.input", "0"))
-    started, idle = num(P["p_started"]), num(P["p_idle"])
+    inp = num(h.cat(DIR + "/.commander.input"))
+    started, idle = num(p["p_started"]), num(p["p_idle"])
     since = inp if inp > started else started
     if t - since < idle:
         return
@@ -678,106 +645,114 @@ def check_poll():
         since = tin
         if t - since < idle:
             return
-    last = num(cat(POLL + ".last", "0"))
+    last = num(h.cat(POLL + ".last"))
     if last < since:
         last = 0  # 사용자 입력이 새로 오면 간격을 처음부터 잰다
-    if t - last < num(P["p_every"]):
+    if t - last < num(p["p_every"]):
         return
-    vals, _ = parse_json(run_quiet(["hc", "get", cmd, "--json"])[1])
-    st = ""
-    if vals and isinstance(vals[0], dict):
-        s = vals[0].get("status")
-        st = h.jq_text(alt(s.get("state") if isinstance(s, dict) else s))
-    if st == "working":
-        if cat(POLL + ".busy") != str(last):
-            write(POLL + ".busy", "%d\n" % last)
-            log("상태 조회: Commander(%s)가 일하는 중이라 미룸" % cmd)
+    vals, _ = parse_json(h.run(["hc", "get", cmd, "--json"])[1])
+    if vals and isinstance(vals[0], dict) and h.jq_text(h.jq_alt(status_word(vals[0].get("status")))) == "working":
+        log_once(POLL + ".busy", last, "상태 조회: Commander(%s)가 일하는 중이라 미룸" % cmd)
         return
     snap = poll_snapshot()
     changes = poll_changes(POLL + ".snap", snap)
     if not changes:
-        if not (t - last >= num(P["p_stall"]) and last > 0):
-            if cat(POLL + ".same") != str(last):
-                write(POLL + ".same", "%d\n" % last)
-                log("상태 조회: 지난 조회 뒤 변동 없음 — 보내지 않음")
+        if not (t - last >= num(p["p_stall"]) and last > 0):
+            log_once(POLL + ".same", last, "상태 조회: 지난 조회 뒤 변동 없음 — 보내지 않음")
             return
         changes = "%s째 변동 없음 — 멈춘 곳이 없는지 본다" % dur(t - last)
     msg = ("[상태 조회] 사용자 입력 없이 %s(감시자 herdr-watch --poll, %s 간격). 바뀐 것: %s. 목표: %s. "
            "docs/status/status-board.md와 hc ls --label project=%s 로 지금 상태를 읽는다. 완료·차단·결정 요청처럼 사용자가 알아야 할 "
            "변화만 짧게 알리고, 없으면 한 줄로 끝낸다. Orchestrator를 깨워 상태를 묻지 않는다. Orchestrator의 최종 [완료]를 시작 계약 "
            "전체로 확인했으면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 이 조회를 끝낸다."
-           % (dur(t - since), dur(num(P["p_every"])), changes, P["p_goal"] or "시작 계약", PROJECT))
+           % (dur(t - since), dur(num(p["p_every"])), changes, p["p_goal"] or "시작 계약", PROJECT))
     if h.hc_send(cmd, msg):
-        write(POLL + ".last", "%d\n" % t)
-        write(POLL + ".snap", snap + "\n")
+        h.write(POLL + ".last", "%d\n" % t)
+        h.write(POLL + ".snap", snap + "\n")
         log("상태 조회: Commander(%s)에 보냄 — %s" % (cmd, changes))
     else:
         log("상태 조회: Commander(%s)에 보내지 못함" % cmd)
 
 
-def poll_cmd(argv):
-    """on|off|done|status"""
-    sub = argv.pop(0) if argv else "status"
-    idle, every, stall, goal = E["HERDR_POLL_IDLE"] or "300", E["HERDR_POLL_EVERY"] or "300", E["HERDR_POLL_STALL"] or "1800", ""
-    if sub == "on":
-        while argv:
-            a = argv.pop(0)
-            if a in ("--idle", "--every", "--stall"):
-                if not argv:
-                    sys.stderr.write("%s: $2: unbound variable\n" % SELF)
-                    sys.exit(1)
-                v = argv.pop(0)
-                idle, every, stall = (v, every, stall) if a == "--idle" else (idle, v, stall) if a == "--every" else (idle, every, v)
-            elif a.startswith("-"):
-                sys.stderr.write("모르는 옵션: %s\n" % a)
-                sys.exit(2)
-            else:
-                goal = a
-        if not re.fullmatch(r"[0-9]+", idle + every + stall):
-            sys.stderr.write("--idle·--every·--stall은 초 단위 숫자다\n")
+POLL_MARKS = (".last", ".snap", ".busy", ".same")
+
+
+def poll_on(argv):
+    opts = {"--idle": E["HERDR_POLL_IDLE"] or "300", "--every": E["HERDR_POLL_EVERY"] or "300", "--stall": E["HERDR_POLL_STALL"] or "1800"}
+    goal = ""
+    while argv:
+        a = argv.pop(0)
+        if a in opts:
+            if not argv:
+                sys.stderr.write("%s: $2: unbound variable\n" % SELF)
+                sys.exit(1)
+            opts[a] = argv.pop(0)
+        elif a.startswith("-"):
+            sys.stderr.write("모르는 옵션: %s\n" % a)
             sys.exit(2)
-        was, said = ("갱신", "이미 켜져 있어 설정을 바꿨다") if os.path.isfile(POLL) else ("켬", "켰다")
-        # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
-        # 목표는 작은따옴표로 감싼다. bash 3.2(macOS)의 %q는 한글을 깨진 바이트로 적어 sed·grep이 못 읽는다
-        write(POLL, "p_started=%d\np_idle=%s\np_every=%s\np_stall=%s\np_goal='%s'\n" % (now(), idle, every, stall, goal.replace("'", "'\\''")))
-        rm(POLL + ".last", POLL + ".snap", POLL + ".busy", POLL + ".same")
-        write(POLL + ".goal", (goal or "시작 계약") + "\n")
-        log("상태 조회 %s: 무입력 %s초 뒤 %s초 간격, 목표: %s" % (was, idle, every, goal or "시작 계약"))
-        print("상태 조회: %s — 사용자 입력이 %s초 없으면 %s초마다 Commander에 [상태 조회]를 보낸다" % (said, idle, every))
-        h.flush()
-        sys.exit(subprocess.run([SELF, "--ensure"]).returncode)
-    if sub in ("off", "done"):
-        why = " ".join(argv)
-        if sub == "done" and not why:
-            sys.stderr.write("--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다\n")
-            sys.exit(2)
-        if not os.path.isfile(POLL):
-            print("상태 조회: 꺼져 있다")
-            sys.exit(0)
-        poll_load()
-        with open(STATE + "/poll.history", "a", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, P["p_goal"], why))
-        rm(POLL, POLL + ".goal", POLL + ".last", POLL + ".snap", POLL + ".busy", POLL + ".same")
-        log("상태 조회 끝(%s): %s" % (sub, why or "사용자 중지"))
-        print("상태 조회: 끝냈다(%s)" % sub)
-        sys.exit(0)
-    if sub == "status":
-        if poll_load():
-            t, inp, last = now(), num(cat(DIR + "/.commander.input", "0")), num(cat(POLL + ".last", "0"))
-            print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
-                  % (P["p_idle"], P["p_every"], P["p_stall"], P["p_goal"] or "시작 계약"))
-            print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
-                                                       "%d분 전" % int((t - last) / 60) if last > 0 else "아직"))
         else:
-            print("상태 조회: 꺼짐")
+            goal = a
+    idle, every, stall = opts["--idle"], opts["--every"], opts["--stall"]
+    if not re.fullmatch(r"[0-9]+", idle + every + stall):
+        sys.stderr.write("--idle·--every·--stall은 초 단위 숫자다\n")
+        sys.exit(2)
+    was, said = ("갱신", "이미 켜져 있어 설정을 바꿨다") if os.path.isfile(POLL) else ("켬", "켰다")
+    # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
+    # 목표는 작은따옴표로 감싼다. bash 3.2(macOS)의 %q는 한글을 깨진 바이트로 적어 sed·grep이 못 읽는다
+    h.write(POLL, "p_started=%d\np_idle=%s\np_every=%s\np_stall=%s\np_goal='%s'\n" % (now(), idle, every, stall, goal.replace("'", "'\\''")))
+    h.rm(*(POLL + m for m in POLL_MARKS))
+    h.write(POLL + ".goal", (goal or "시작 계약") + "\n")
+    log("상태 조회 %s: 무입력 %s초 뒤 %s초 간격, 목표: %s" % (was, idle, every, goal or "시작 계약"))
+    print("상태 조회: %s — 사용자 입력이 %s초 없으면 %s초마다 Commander에 [상태 조회]를 보낸다" % (said, idle, every))
+    h.flush()
+    sys.exit(subprocess.run([SELF, "--ensure"]).returncode)
+
+
+def poll_off(sub, argv):
+    """off는 사용자 중지, done은 Commander가 최종 [완료]를 확인한 근거와 함께 끝낸다"""
+    why = " ".join(argv)
+    if sub == "done" and not why:
+        sys.stderr.write("--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다\n")
+        sys.exit(2)
+    p = poll_config()
+    if p is None:
+        print("상태 조회: 꺼져 있다")
         sys.exit(0)
+    h.append(STATE + "/poll.history", "%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, p["p_goal"], why))
+    h.rm(POLL, POLL + ".goal", *(POLL + m for m in POLL_MARKS))
+    log("상태 조회 끝(%s): %s" % (sub, why or "사용자 중지"))
+    print("상태 조회: 끝냈다(%s)" % sub)
+    sys.exit(0)
+
+
+def poll_status():
+    p = poll_config()
+    if p:
+        t, inp, last = now(), num(h.cat(DIR + "/.commander.input")), num(h.cat(POLL + ".last"))
+        print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
+              % (p["p_idle"], p["p_every"], p["p_stall"], p["p_goal"] or "시작 계약"))
+        print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
+                                                   "%d분 전" % int((t - last) / 60) if last > 0 else "아직"))
+    else:
+        print("상태 조회: 꺼짐")
+    sys.exit(0)
+
+
+def poll_cmd(argv):
+    sub = argv.pop(0) if argv else "status"
+    if sub == "on":
+        poll_on(argv)
+    if sub in ("off", "done"):
+        poll_off(sub, argv)
+    if sub == "status":
+        poll_status()
     sys.stderr.write("사용: herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] [\"<목표>\"] | off | done \"<근거>\" | status\n")
     sys.exit(2)
 
 
 def busy():
     """할 일이 남았거나 세션이 살아 있으면 True"""
-    if nonempty(DIR + "/pending-decisions.md") or os.path.isfile(DIR + "/.orchestrator.clear-request") or os.path.isfile(POLL):
+    if h.nonempty(DIR + "/pending-decisions.md") or os.path.isfile(DIR + "/.orchestrator.clear-request") or os.path.isfile(POLL):
         return True
     rc, text = hc_ls("--label", "project=" + PROJECT)
     vals, bad = parse_json(text)
@@ -786,10 +761,10 @@ def busy():
     try:
         n = 0
         for v in vals:
-            ts = get(v, "terminals")
+            ts = h.jq_index(v, "terminals")
             n = len(ts) if isinstance(ts, (list, dict, str)) else 0
         return n > 0
-    except ValueError:
+    except (ValueError, h.JqError):
         return True
 
 
@@ -816,7 +791,7 @@ def once():
 
 def pid_of():
     """$(cat "$state/pid")가 살아 있는 프로세스면 그 번호"""
-    p = cat(STATE + "/pid")
+    p = h.cat(STATE + "/pid")
     try:
         pid = int(p)
     except (TypeError, ValueError):
@@ -826,7 +801,7 @@ def pid_of():
 
 def kill_pid():
     try:
-        os.kill(int(cat(STATE + "/pid")), signal.SIGTERM)
+        os.kill(int(h.cat(STATE + "/pid")), signal.SIGTERM)
     except (TypeError, ValueError, OSError):
         pass
 
@@ -838,8 +813,7 @@ def loop():
     h.Children.install()
     import atexit
     atexit.register(h.unlock, STATE + "/lock")  # install 뒤에 둔다: atexit는 거꾸로 돌아 신호로 다시 죽기 전에 푼다
-    with open(SELF, "rb") as f:
-        write(STATE + "/loop.version", "%d %d\n" % h.cksum(f.read()))  # --ensure가 sync로 바뀐 코드를 알아보고 다시 띄운다
+    h.write(STATE + "/loop.version", code_version() + "\n")  # --ensure가 sync로 바뀐 코드를 알아보고 다시 띄운다
     log("감시 시작(pid %d)" % os.getpid())
     idle_since = now()
     while True:
@@ -860,16 +834,15 @@ def ensure():
     if E["HERDR_WATCH"] != "1":
         sys.exit(0)
     # 도는 감시 루프는 띄울 때 읽은 코드로 돈다. sync로 코드가 바뀌었으면 끄고 새로 띄운다(세션은 건드리지 않는다)
-    with open(SELF, "rb") as f:
-        stale = cat(STATE + "/loop.version") != "%d %d" % h.cksum(f.read())
+    stale = h.cat(STATE + "/loop.version") != code_version()
     if has_systemd():
-        if run_quiet(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
+        if h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
             if not stale:
                 print("감시자: 이미 돈다(%s)" % UNIT)
                 sys.exit(0)
-            run_quiet(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
+            h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
             log("코드가 바뀌어 감시자를 다시 띄운다")
-        run_quiet(["systemctl", "--user", "reset-failed", UNIT], stdout=subprocess.DEVNULL)
+        h.run(["systemctl", "--user", "reset-failed", UNIT], stdout=subprocess.DEVNULL)
         envs = ["--setenv=PATH=" + E["PATH"], "--setenv=HOME=" + E["HOME"], "--setenv=HERDR_PROJECT=" + PROJECT]
         if env_notify:
             envs.append("--setenv=HERDR_NOTIFY=" + env_notify)
@@ -906,6 +879,28 @@ def ensure():
     print("감시자: 띄움(setsid, hc holder와 같이 끝날 수 있다)")
 
 
+def stop():
+    if has_systemd():
+        h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
+    if os.path.isfile(STATE + "/pid"):
+        kill_pid()
+    h.rm(STATE + "/pid")
+    print("감시자: 껐다")
+
+
+def status():
+    if has_systemd() and h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
+        print("감시자: 돈다(%s)" % UNIT)
+    elif pid_of():
+        print("감시자: 돈다(pid %s)" % h.cat(STATE + "/pid"))
+    else:
+        print("감시자: 없음")
+    if not os.path.isfile(DIR + "/watch.log"):
+        sys.exit(1)  # 셸 판의 마지막 명령 tail이 실패한 끝 코드
+    h.flush()
+    sys.exit(141 if h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer) else 0)
+
+
 def main(argv):
     a1 = argv[0] if argv else ""
     if a1 == "--once":
@@ -918,25 +913,11 @@ def main(argv):
     elif a1 == "--ensure":
         ensure()
     elif a1 == "--stop":
-        if has_systemd():
-            run_quiet(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
-        if os.path.isfile(STATE + "/pid"):
-            kill_pid()
-        rm(STATE + "/pid")
-        print("감시자: 껐다")
+        stop()
     elif a1 == "--status":
-        if has_systemd() and run_quiet(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
-            print("감시자: 돈다(%s)" % UNIT)
-        elif pid_of():
-            print("감시자: 돈다(pid %s)" % cat(STATE + "/pid"))
-        else:
-            print("감시자: 없음")
-        if not os.path.isfile(DIR + "/watch.log"):
-            sys.exit(1)  # 셸 판의 마지막 명령 tail이 실패한 끝 코드
-        h.flush()
-        sys.exit(141 if h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer) else 0)
+        status()
     else:
-        h.usage(SELF0, 2, 8)
+        h.show_usage(USAGE)
 
 
 if __name__ == "__main__":

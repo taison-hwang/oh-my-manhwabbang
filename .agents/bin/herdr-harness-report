@@ -2,7 +2,6 @@
 # 하네스 고장을 공용 보고함에 남긴다. 프로젝트는 자기 하네스 사본(.agents)을 고치지 않는다. 하네스 원본(myharness)이
 # 보고함을 읽어 고치고, 프로젝트는 그 수정판을 harness sync로 받는다(jobtailor 2026-11-21: 사본만 고친 절차가 sync에 지워질 뻔했다,
 # kms-ingest 2026-11-30: 하네스 고장을 알릴 세션을 찾지 못해 작업을 멈췄다).
-#   herdr-harness-report <출처> "<요약>"   자세한 내용(오류 추적, 입력 앞부분)은 표준 입력으로 준다
 # 출처는 고장 난 hook·명령 이름이다. 같은 프로젝트·출처·요약은 한 파일에 다시 남은 시각만 더하고, 처음 남길 때만 사용자에게 알린다.
 # 보고함: HERDR_HARNESS_INBOX(기본 ~/.claude/herdr/harness-inbox). 끝 코드: 0 새 보고, 3 이미 있는 보고에 더함, 2 사용법
 import os
@@ -12,29 +11,11 @@ import sys
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
 
+USAGE = """\
+herdr-harness-report <출처> "<요약>"   자세한 내용(오류 추적, 입력 앞부분)은 표준 입력으로 준다
+"""
+
 h.shell_stdio()
-
-
-def _crc_table():
-    t = []
-    for i in range(256):
-        c = i << 24
-        for _ in range(8):
-            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
-        t.append(c & 0xFFFFFFFF)
-    return t
-
-
-def cksum(data):
-    """POSIX cksum의 첫 칸. 옛 보고와 같은 파일 이름을 내야 같은 고장이 한 파일에 모인다"""
-    t, c = _crc_table(), 0
-    for b in data:
-        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ b]
-    n = len(data)
-    while n:
-        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ (n & 0xFF)]
-        n >>= 8
-    return (~c) & 0xFFFFFFFF
 
 
 def enc(s):
@@ -43,7 +24,7 @@ def enc(s):
 
 def main(argv):
     if len(argv) != 2 or not argv[0] or not argv[1]:
-        h.usage(__file__, 5, 5)
+        h.show_usage(USAGE)
     source, summary = argv[0], argv[1].replace("\n", " ")
     project = h.project_of_bin() or "unknown"
     inbox = os.environ.get("HERDR_HARNESS_INBOX") or os.path.join(h.HOME, ".claude", "herdr", "harness-inbox")
@@ -52,7 +33,8 @@ def main(argv):
     except OSError as e:
         sys.stderr.write("mkdir: %s: %s\n" % (inbox, e.strerror))
         return 1
-    key = cksum(enc("%s\n%s\n%s" % (project, source, summary)))
+    # POSIX cksum의 첫 칸: 옛 보고와 같은 파일 이름을 내야 같은 고장이 한 파일에 모인다
+    key = h.cksum(enc("%s\n%s\n%s" % (project, source, summary)))[0]
     f = os.path.join(inbox, "%s-%d.md" % (h.safe("%s-%s" % (project, source)), key))
     try:
         details = b"" if os.isatty(0) else sys.stdin.buffer.read(4000).rstrip(b"\n")

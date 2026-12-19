@@ -10,6 +10,19 @@ import re
 import subprocess
 import sys
 import time
+from typing import NamedTuple
+
+
+CLOSING = ("병합완료", "병합대기", "차단")
+DONE = ("완료", "병합완료")
+
+
+class Event(NamedTuple):
+    key: str  # 같은 일을 한 번만 알리는 표시 파일의 이름이 된다
+    task: str
+    when: int  # 이 시각부터의 Orchestrator 보고만 전달로 센다
+    detail: str
+    action: str
 
 
 def run(*args):
@@ -25,6 +38,7 @@ def rows(path):
         found = list(csv.DictReader(stream, delimiter="\t", restkey="rest", restval="", quoting=csv.QUOTE_NONE))
     for row in found:
         row.setdefault("message", " ".join(row.get("rest") or []))
+        row["at"] = epoch(row.get("epoch"))
     return found
 
 
@@ -51,10 +65,125 @@ def has_forward(reports, task, since):
 
     return any(
         row.get("role") == "orchestrator"
-        and epoch(row.get("epoch")) >= since
+        and row["at"] >= since
         and (row.get("task") == task or name and names(row))
         for row in reports
     )
+
+
+def addresses(listing):
+    try:
+        return [item["address"] for item in json.loads(listing).get("terminals", [])]
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def first_start(since_file, now, grace):
+    """처음 돌 때 정한 시작 시각. 그보다 앞선 일은 알리지 않는다"""
+    if since_file.exists():
+        return epoch(since_file.read_text())
+    since = now - max(3600, grace * 2)
+    since_file.write_text(str(since))
+    return since
+
+
+def report_events(reports, received, since, until):
+    events = []
+    for number, row in enumerate(reports, 2):
+        role, tag, task = (row.get(k, "") for k in ("role", "tag", "task"))
+        when = row["at"]
+        if not role.startswith("worker-"):
+            continue
+        if tag == "완료" and task:
+            reassigned = next((assignment for assignment in received
+                               if assignment.get("tag") == "배정"
+                               and assignment.get("task") == task
+                               and assignment["at"] > when), None)
+            reassigned_at = reassigned["at"] if reassigned else 0
+            if since <= reassigned_at <= until:
+                events.append(Event(f"reassign:{number}:{reassigned_at}:{task}", task, reassigned_at,
+                                    f"{role} [완료] {task} 뒤 {reassigned.get('role')}에 재배정됨. 이전 완료는 최종 작업 완료가 아님",
+                                    "재배정 상태 확인"))
+        if tag in CLOSING and since <= when <= until:
+            detail = row.get("message") or f"[{tag}] {task} {row.get('sha', '')}"
+            events.append(Event(f"report:{number}:{when}:{role}:{task}:{tag}", task, when,
+                                f"{role} [{tag}] {task}: {detail[:220]}", "Orchestrator 보고 확인"))
+    return events
+
+
+def terminals(project):
+    """프로젝트의 터미널(끝난 것 포함)의 (주소, 정보). 읽지 못한 터미널은 뺀다"""
+    listed = run("hc", "ls", "--all", "--json", "--label", f"project={project}")
+    if listed.returncode:
+        return
+    for address in addresses(listed.stdout):
+        got = run("hc", "get", address, "--json")
+        if got.returncode:
+            continue
+        try:
+            terminal = json.loads(got.stdout)
+        except ValueError:
+            continue
+        yield address, terminal
+
+
+def session_event(address, terminal, reports, received, since, until):
+    """끝난 워커 세션을 알려야 하면 그 Event, 아니면 None"""
+    role = terminal.get("labels", {}).get("role", "")
+    when = epoch(terminal.get("finished_ms")) // 1000
+    if not role.startswith("worker-") or terminal.get("state") != "finished":
+        return None
+    if not since <= when <= until:
+        return None
+    # 같은 role 이름을 새 터미널이 다시 쓴다. 끝난 터미널이 살아 있던 동안의 줄만 그 터미널의 것이다
+    born = epoch(terminal.get("created_ms")) // 1000
+
+    def mine(row):
+        return row.get("role") == role and born <= row["at"] <= when
+
+    last = next((row for row in reversed(reports) if mine(row)), None)
+    order = next((row for row in reversed(received) if mine(row)), None)
+    said = last["at"] if last else 0
+    ordered = order["at"] if order else 0
+    told, did = (task_id((row or {}).get("task")) for row in (order, last))
+    # 마지막 지시 뒤에 보고가 있으면 쉬는 중이다. 다만 그 보고가 다른 작업의 것이고(뒤에서 돈 검사가 앞 작업의 [완료]를
+    # 늦게 보낸다) 지시받은 작업을 끝냈다는 보고가 전달된 적이 없으면 아니다. 작업 이름을 읽을 수 없는 줄은 시각만 본다
+    finished = any(
+        mine(row) and row["at"] > ordered and row.get("tag") in DONE
+        and task_id(row.get("task")) == told and has_forward(reports, row.get("task"), row["at"])
+        for row in reports)
+    late = bool(told and did and told != did) and not finished
+    resting = bool(last) and (not order or said > ordered and not late)
+    if resting and last.get("tag") in CLOSING and when - said <= 300:
+        return None
+    first, second = (last, order) if resting else (order, last)
+    raw = [(row or {}).get("task", "") for row in (first, second)]
+    task = next(filter(None, [*map(task_id, raw), *raw]), "")
+    reason = terminal.get("reason") or terminal.get("signal") or "원인 미기록"
+    # [완료]·[병합완료]를 보내고 쉬다 끝난 세션은 그 보고가 전달됐으면 정상 종료다. 그 밖에는 끝난 뒤의 전달만 센다
+    heard = said if resting and last.get("tag") in DONE else when
+    return Event(f"session:{address}:{when}", task, heard,
+                 f"{role}({address}) 세션 종료: {reason}; 작업 {task or '미기록'}. 세션 종료는 작업 완료가 아님",
+                 "작업 상태 확인")
+
+
+def tell_commander(events, reports, project, handoff, state):
+    """Orchestrator가 전달하지 않은 일을 한 번씩 Commander에 알린다. 보내지 못하면 결정 대기 목록과 데스크톱 알림으로 남긴다"""
+    commander = run("hc", "ls", "--json", "--label", f"project={project}", "--label", "role=commander")
+    targets = addresses(commander.stdout)
+    target = targets[-1] if targets else ""
+    for event in events:
+        if has_forward(reports, event.task, event.when):
+            continue
+        marker = state / hashlib.sha256(event.key.encode()).hexdigest()
+        if marker.exists():
+            continue
+        message = f"[종료 보고 누락] {event.detail} · 다음 조치: {event.action}"
+        if not (target and run("hc", "send", target, message).returncode == 0):
+            with (handoff / "pending-decisions.md").open("a") as pending:
+                pending.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {message}\n")
+            run(str(Path(__file__).with_name("herdr-notify")), "종료 보고 누락", message[:300])
+        marker.touch()
 
 
 def main():
@@ -66,105 +195,13 @@ def main():
     received = rows(handoff / "received.tsv")
     now = int(time.time())
     grace = max(0, epoch(os.environ.get("HERDR_ENDREPORT_GRACE", "300")))
-    since_file = state / "since"
-    if since_file.exists():
-        since = epoch(since_file.read_text())
-    else:
-        since = now - max(3600, grace * 2)
-        since_file.write_text(str(since))
-    events = []
-
-    for number, row in enumerate(reports, 2):
-        role, tag, task = (row.get(k, "") for k in ("role", "tag", "task"))
-        when = epoch(row.get("epoch"))
-        if not role.startswith("worker-"):
-            continue
-        if tag == "완료" and task:
-            reassigned = next((assignment for assignment in received
-                               if assignment.get("tag") == "배정"
-                               and assignment.get("task") == task
-                               and epoch(assignment.get("epoch")) > when), None)
-            reassigned_at = epoch(reassigned.get("epoch")) if reassigned else 0
-            if since <= reassigned_at <= now - grace:
-                events.append((f"reassign:{number}:{reassigned_at}:{task}", task, reassigned_at,
-                               f"{role} [완료] {task} 뒤 {reassigned.get('role')}에 재배정됨. 이전 완료는 최종 작업 완료가 아님",
-                               "재배정 상태 확인"))
-        if tag in ("병합완료", "병합대기", "차단") and since <= when <= now - grace:
-            detail = row.get("message") or f"[{tag}] {task} {row.get('sha', '')}"
-            events.append((f"report:{number}:{when}:{role}:{task}:{tag}", task, when,
-                           f"{role} [{tag}] {task}: {detail[:220]}", "Orchestrator 보고 확인"))
-
-    listed = run("hc", "ls", "--all", "--json", "--label", f"project={project}")
-    if listed.returncode == 0:
-        try:
-            addresses = [item["address"] for item in json.loads(listed.stdout).get("terminals", [])]
-        except (ValueError, KeyError, TypeError):
-            addresses = []
-        for address in addresses:
-            got = run("hc", "get", address, "--json")
-            if got.returncode:
-                continue
-            try:
-                terminal = json.loads(got.stdout)
-            except ValueError:
-                continue
-            role = terminal.get("labels", {}).get("role", "")
-            when = epoch(terminal.get("finished_ms")) // 1000
-            if not role.startswith("worker-") or terminal.get("state") != "finished":
-                continue
-            if not since <= when <= now - grace:
-                continue
-            # 같은 role 이름을 새 터미널이 다시 쓴다. 끝난 터미널이 살아 있던 동안의 줄만 그 터미널의 것이다
-            born = epoch(terminal.get("created_ms")) // 1000
-
-            def mine(row):
-                return row.get("role") == role and born <= epoch(row.get("epoch")) <= when
-
-            last = next((row for row in reversed(reports) if mine(row)), None)
-            order = next((row for row in reversed(received) if mine(row)), None)
-            said = epoch(last.get("epoch")) if last else 0
-            ordered = epoch(order.get("epoch")) if order else 0
-            told, did = (task_id((row or {}).get("task")) for row in (order, last))
-            # 마지막 지시 뒤에 보고가 있으면 쉬는 중이다. 다만 그 보고가 다른 작업의 것이고(뒤에서 돈 검사가 앞 작업의 [완료]를
-            # 늦게 보낸다) 지시받은 작업을 끝냈다는 보고가 전달된 적이 없으면 아니다. 작업 이름을 읽을 수 없는 줄은 시각만 본다
-            finished = any(
-                mine(row) and epoch(row.get("epoch")) > ordered and row.get("tag") in ("완료", "병합완료")
-                and task_id(row.get("task")) == told and has_forward(reports, row.get("task"), epoch(row.get("epoch")))
-                for row in reports)
-            late = bool(told and did and told != did) and not finished
-            resting = bool(last) and (not order or said > ordered and not late)
-            if resting and last.get("tag") in ("병합완료", "병합대기", "차단") and when - said <= 300:
-                continue
-            first, second = (last, order) if resting else (order, last)
-            raw = [(row or {}).get("task", "") for row in (first, second)]
-            task = next(filter(None, [*map(task_id, raw), *raw]), "")
-            reason = terminal.get("reason") or terminal.get("signal") or "원인 미기록"
-            # [완료]·[병합완료]를 보내고 쉬다 끝난 세션은 그 보고가 전달됐으면 정상 종료다. 그 밖에는 끝난 뒤의 전달만 센다
-            heard = said if resting and last.get("tag") in ("완료", "병합완료") else when
-            events.append((f"session:{address}:{when}", task, heard,
-                           f"{role}({address}) 세션 종료: {reason}; 작업 {task or '미기록'}. 세션 종료는 작업 완료가 아님",
-                           "작업 상태 확인"))
-
-    commander = run("hc", "ls", "--json", "--label", f"project={project}", "--label", "role=commander")
-    try:
-        targets = [item["address"] for item in json.loads(commander.stdout).get("terminals", [])]
-    except (ValueError, KeyError, TypeError):
-        targets = []
-    target = targets[-1] if targets else ""
-    for key, task, when, detail, action in events:
-        if has_forward(reports, task, when):
-            continue
-        marker = state / hashlib.sha256(key.encode()).hexdigest()
-        if marker.exists():
-            continue
-        message = f"[종료 보고 누락] {detail} · 다음 조치: {action}"
-        if target and run("hc", "send", target, message).returncode == 0:
-            marker.touch()
-        else:
-            with (handoff / "pending-decisions.md").open("a") as pending:
-                pending.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {message}\n")
-            run(str(Path(__file__).with_name("herdr-notify")), "종료 보고 누락", message[:300])
-            marker.touch()
+    since, until = first_start(state / "since", now, grace), now - grace
+    events = report_events(reports, received, since, until)
+    for address, terminal in terminals(project):
+        event = session_event(address, terminal, reports, received, since, until)
+        if event:
+            events.append(event)
+    tell_commander(events, reports, project, handoff, state)
 
 
 if __name__ == "__main__":
