@@ -29,6 +29,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -163,6 +165,14 @@ type Authenticator struct {
 	sleep   func(time.Duration)
 	log     *slog.Logger
 	limiter *limiter
+	// compare is bcrypt.CompareHashAndPassword; tests count it.
+	compare func(hash, password []byte) error
+
+	// The state of [Authenticator.Basic].
+	basicKey     []byte
+	basicLimiter *limiter
+	basicTurn    chan struct{}
+	verified     atomic.Pointer[[sha256.Size]byte]
 }
 
 // New builds an Authenticator. An empty Options.PasswordHash yields a disabled
@@ -190,6 +200,9 @@ func New(opts Options) (*Authenticator, error) {
 		a.ttl = 720 * time.Hour
 	}
 	a.limiter = newLimiter(LoginBurst, LoginRate, a.now)
+	a.compare = bcrypt.CompareHashAndPassword
+	a.basicLimiter = newLimiter(LoginBurst, LoginRate, a.now)
+	a.basicTurn = make(chan struct{}, 1)
 
 	if len(a.hash) == 0 {
 		return a, nil
@@ -201,6 +214,10 @@ func New(opts Options) (*Authenticator, error) {
 		return nil, fmt.Errorf("session key: want %d bytes, got %d", KeyLength, len(opts.SessionKey))
 	}
 	a.signer = newSigner(opts.SessionKey)
+	a.basicKey = make([]byte, sha256.Size)
+	if _, err := rand.Read(a.basicKey); err != nil {
+		return nil, fmt.Errorf("generating the key for verified credentials: %w", err)
+	}
 	return a, nil
 }
 
@@ -345,11 +362,8 @@ func (a *Authenticator) Login(r *http.Request, password []byte) (token string, e
 	}
 
 	start := a.now()
-	cmpErr := bcrypt.CompareHashAndPassword(a.hash, password)
-	if cmpErr != nil {
-		if elapsed := a.now().Sub(start); elapsed < MinFailureDelay {
-			a.sleep(MinFailureDelay - elapsed)
-		}
+	if a.compare(a.hash, password) != nil {
+		a.padFailure(start)
 		a.log.Warn("login failed", "remote", client)
 		return "", time.Time{}, ErrBadCredentials
 	}
@@ -359,6 +373,12 @@ func (a *Authenticator) Login(r *http.Request, password []byte) (token string, e
 	token = a.signer.issue(now, expires)
 	a.log.Info("login succeeded", "remote", client)
 	return token, expires, nil
+}
+
+func (a *Authenticator) padFailure(start time.Time) {
+	if elapsed := a.now().Sub(start); elapsed < MinFailureDelay {
+		a.sleep(MinFailureDelay - elapsed)
+	}
 }
 
 // Cookie is the `Set-Cookie` for a freshly issued token.

@@ -14,12 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"shelf/internal/auth"
 	"shelf/internal/ids"
 	"shelf/internal/index"
 	"shelf/internal/natsort"
@@ -129,32 +131,35 @@ func TestOPDS_goldenFeeds(t *testing.T) {
 	}
 }
 
-func TestOPDS_switchAndAuthMode(t *testing.T) {
-	paths := func(e *env) []string {
-		return []string{
-			opdsCatalogURL,
-			"/opds/v1.2/roots/" + rootName,
-			"/opds/v1.2/series/" + e.seriesFolderID,
-			"/opds/v1.2/series/" + e.seriesFolderID + "/cover",
-			"/opds/v1.2/books/" + e.bookZipID + "/cover",
-			"/opds/v1.2/books/" + e.bookZipID + "/pages/0",
-		}
+func opdsPaths(e *env) []string {
+	return []string{
+		opdsCatalogURL,
+		"/opds/v1.2/roots/" + rootName,
+		"/opds/v1.2/series/" + e.seriesFolderID,
+		"/opds/v1.2/series/" + e.seriesFolderID + "/cover",
+		"/opds/v1.2/books/" + e.bookZipID + "/cover",
+		"/opds/v1.2/books/" + e.bookZipID + "/pages/0",
 	}
+}
+
+func TestOPDS_switchAndAuthMode(t *testing.T) {
+
 	for _, tc := range []struct {
-		name string
-		opts []envOption
-		want int
-		code string
+		name      string
+		opts      []envOption
+		want      int
+		code      string
+		challenge bool
 	}{
-		{"no auth, off", nil, http.StatusNotFound, CodeNotFound},
-		{"no auth, on", []envOption{withOPDS()}, http.StatusOK, ""},
-		{"password, off", []envOption{withPassword("pw")}, http.StatusUnauthorized, CodeUnauthorized},
-		{"password, on", []envOption{withPassword("pw"), withOPDS()}, http.StatusUnauthorized, CodeUnauthorized},
-		{"oidc, off", []envOption{withOIDC(newOIDCFixture(t))}, http.StatusUnauthorized, CodeUnauthorized},
+		{"no auth, off", nil, http.StatusNotFound, CodeNotFound, false},
+		{"no auth, on", []envOption{withOPDS()}, http.StatusOK, "", false},
+		{"password, off", []envOption{withPassword("pw")}, http.StatusUnauthorized, CodeUnauthorized, false},
+		{"password, on", []envOption{withPassword("pw"), withOPDS()}, http.StatusUnauthorized, CodeUnauthorized, true},
+		{"oidc, off", []envOption{withOIDC(newOIDCFixture(t))}, http.StatusUnauthorized, CodeUnauthorized, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, append(tc.opts, withStatic())...)
-			for _, p := range paths(e) {
+			for _, p := range opdsPaths(e) {
 				w := e.get(p)
 				if tc.want == http.StatusOK {
 					if w.Code != http.StatusOK {
@@ -163,9 +168,134 @@ func TestOPDS_switchAndAuthMode(t *testing.T) {
 					continue
 				}
 				errorBody(t, w, tc.want, tc.code)
+				if got := w.Header().Get("WWW-Authenticate") != ""; got != tc.challenge {
+					t.Errorf("%s: WWW-Authenticate present = %t, want %t", p, got, tc.challenge)
+				}
 			}
 		})
 	}
+}
+
+func withBasic(password string) func(*http.Request) {
+	return func(r *http.Request) { r.SetBasicAuth("anyone", password) }
+}
+
+func TestOPDS_basicOpensFeedsCoversAndPages(t *testing.T) {
+	for _, base := range []string{"", "/reader"} {
+		e := newEnv(t, withPassword("pw"), withOPDS(), withStatic(), withBasePath(base))
+		for _, p := range opdsPaths(e) {
+			for name, mutate := range map[string]func(*http.Request){
+				"none":    func(*http.Request) {},
+				"wrong":   withBasic("nope"),
+				"browser": func(r *http.Request) { r.Header.Set("Accept", "text/html") },
+			} {
+				e.srv.auth = freshPassword(t, "pw")
+				w := e.get(base+p, mutate)
+				errorBody(t, w, http.StatusUnauthorized, CodeUnauthorized)
+				if got := w.Header().Get("WWW-Authenticate"); got != `Basic realm="SHELF OPDS", charset="UTF-8"` {
+					t.Errorf("%s with %s credentials: WWW-Authenticate = %q", p, name, got)
+				}
+			}
+			for _, m := range []string{http.MethodGet, http.MethodHead} {
+				w := e.do(m, base+p, nil, withBasic("pw"))
+				if w.Code != http.StatusOK {
+					t.Errorf("%s %s = %d: %s", m, p, w.Code, w.Body)
+				}
+				// `public` would let a shared cache hand it to anyone
+				// (RFC 9111 §3.5).
+				if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "private") || strings.Contains(cc, "public") {
+					t.Errorf("%s %s: Cache-Control = %q", m, p, cc)
+				}
+			}
+		}
+	}
+}
+
+func TestOPDS_basicOpensNothingElse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []envOption
+	}{
+		{"on", []envOption{withPassword("pw"), withOPDS()}},
+		{"off", []envOption{withPassword("pw")}},
+	} {
+		e := newEnv(t, append(tc.opts, withStatic())...)
+		paths := []string{
+			"/", "/index.html", "/library", "/opds", "/opdsx/", "/OPDS/v1.2/catalog", "/%6fpds/v1.2/catalog",
+			"/api/series", "/api/roots", "/api/settings", "/api/opds/v1.2/catalog",
+			"/api/books/" + e.bookZipID + "/pages/1",
+			"/api/series/" + e.seriesFolderID + "/cover",
+		}
+		if tc.name == "off" {
+			paths = append(paths, opdsPaths(e)...)
+		}
+		for _, p := range paths {
+			w := e.get(p, withBasic("pw"))
+			if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("%s: GET %s with Basic = %d, WWW-Authenticate %q; want the plain 401", tc.name, p, w.Code, w.Header().Get("WWW-Authenticate"))
+			}
+		}
+	}
+
+	// A path that passes the gate as /opds/ must not be routed elsewhere.
+	e := newEnv(t, withPassword("pw"), withOPDS(), withStatic())
+	for _, p := range []string{"/opds/../api/series", "/opds/%2e%2e/api/series", "/opds/..%2fapi/series", "/opds//api/series"} {
+		w := e.get(p, withBasic("pw"))
+		if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "items") {
+			t.Errorf("GET %s with Basic = %d: %s", p, w.Code, w.Body)
+		}
+		if to := w.Header().Get("Location"); to != "" {
+			if w := e.get(to, withBasic("pw")); w.Code == http.StatusOK {
+				t.Errorf("GET %s redirects to %s, which Basic opens", p, to)
+			}
+		}
+	}
+}
+
+func TestOPDS_basicFailuresAreLimitedApartFromTheLogin(t *testing.T) {
+	e := newEnv(t, withPassword("pw"), withOPDS())
+	const login = `{"password":"pw"}`
+	if w := e.get(opdsCatalogURL, withBasic("pw")); w.Code != http.StatusOK {
+		t.Fatalf("the reader's first request = %d", w.Code)
+	}
+	for range auth.LoginBurst {
+		errorBody(t, e.get(opdsCatalogURL, withBasic("nope")), http.StatusUnauthorized, CodeUnauthorized)
+	}
+	w := e.get(opdsCatalogURL, withBasic("nope"))
+	errorBody(t, w, http.StatusTooManyRequests, CodeRateLimited)
+	if n, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || n < 1 || n > 12 {
+		t.Errorf("Retry-After = %q, want 1 to 12 seconds", w.Header().Get("Retry-After"))
+	}
+	if w := e.get(opdsCatalogURL, withBasic("pw")); w.Code != http.StatusOK {
+		t.Errorf("the verified reader = %d while the address is limited", w.Code)
+	}
+	if w := e.jsonBody(http.MethodPost, "/api/auth/login", login); w.Code != http.StatusNoContent {
+		t.Errorf("the web login = %d while readers are limited", w.Code)
+	}
+}
+
+func TestOPDS_theSessionCookieStillOpensIt(t *testing.T) {
+	e := newEnv(t, withPassword("pw"), withOPDS())
+	login := e.jsonBody(http.MethodPost, "/api/auth/login", `{"password":"pw"}`)
+	if w := e.get(opdsCatalogURL, func(r *http.Request) { r.AddCookie(login.Result().Cookies()[0]) }); w.Code != http.StatusOK {
+		t.Errorf("= %d", w.Code)
+	}
+}
+
+func freshPassword(t *testing.T, password string) *auth.Authenticator {
+	t.Helper()
+	hash, err := passwordHash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := auth.New(auth.Options{
+		PasswordHash: hash, SessionKey: make([]byte, auth.KeyLength),
+		Sleep: func(time.Duration) {}, Logger: discard(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func TestOPDS_signedInWhileOffIs404(t *testing.T) {

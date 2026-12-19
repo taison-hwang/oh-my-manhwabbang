@@ -76,6 +76,15 @@ func (l *limiter) allow(key string) (retryAfter time.Duration, ok bool) {
 	return 0, true
 }
 
+// refund gives back the token of an attempt that turned out not to count.
+func (l *limiter) refund(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.buckets[key]; b != nil {
+		b.tokens = min(b.tokens+1, l.burst)
+	}
+}
+
 // sweepLocked drops buckets that have been idle long enough to have refilled
 // completely. Such a bucket answers identically to an absent one, so removing
 // it is free.

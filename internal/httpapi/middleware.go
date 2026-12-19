@@ -218,6 +218,10 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if s.cfg.OPDS.Enabled && strings.HasPrefix(r.URL.EscapedPath(), "/opds/") {
+			s.serveOPDSWithPassword(w, r, next)
+			return
+		}
 		if s.auth.Authenticated(r) {
 			next.ServeHTTP(w, r)
 			return
@@ -228,6 +232,30 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		}
 		writeError(w, r, s.log, unauthorized())
 	})
+}
+
+// serveOPDSWithPassword is the gate for `/opds/` in password mode (ruling E-76
+// §2.6, §2.8): the session cookie, or the login password as HTTP Basic. An
+// OPDS reader cannot use the login page, so every refusal is the challenge.
+func (s *Server) serveOPDSWithPassword(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	// A shared cache may store what it fetched with credentials if the answer
+	// says `public` (RFC 9111 §3.5), and would then hand it to anyone.
+	w = &privateCacheWriter{ResponseWriter: w}
+	if !s.auth.Authenticated(r) {
+		if err := s.auth.Basic(r); err != nil {
+			if r.Context().Err() != nil {
+				writeError(w, r, s.log, unavailable("the request was cancelled while its credentials were checked"))
+				return
+			}
+			ae := loginFailure(err)
+			if ae.status == http.StatusUnauthorized {
+				ae = ae.setHeader("WWW-Authenticate", `Basic realm="SHELF OPDS", charset="UTF-8"`)
+			}
+			writeError(w, r, s.log, ae)
+			return
+		}
+	}
+	next.ServeHTTP(w, r)
 }
 
 // authExempt reports the paths reachable without a session. The list is closed

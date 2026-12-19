@@ -5154,7 +5154,7 @@ prd와 직접 충돌하는 것은 없다(E-67 §2). 충돌하던 것은 intent�
 ### 7. 바뀐 것과 남은 것
 
 - 문서(JD-1, 2026-12-20): 이 항목과 E-67 표의 표시, intent.md(대상 사용자, 사용자 승인, 경계), prd(NFR-SEC-002, §7.2, §9), impl-plan(§0.3 A-26, §1.3), arch(A-26: §3.2, §7.12, §7.13, §7.14, §8.2).
-- 코드: 아직 없다. 1단계 작업이 구현과 함께 README.md의 범위 밖 목록·사용법과 `shelf.example.yaml`의 `opds:` 블록을 고친다.
+- 코드: 1단계는 구현했다([피드·표지·쪽](progress/2026-12-20T03-14-50+0900--opds-e76-stage1-catalogue.md), [HTTP Basic](progress/2026-12-20T04-16-41+0900--opds-e76-stage1-basic.md)). README.md의 사용법과 범위 밖 목록, `shelf.example.yaml`의 `opds:` 블록도 함께 고쳤다. 2단계 코드는 아직 없다.
 - 2단계에서 코드와 함께 고칠 자리: impl-plan §0.3 A-27 행과 arch의 앱 토큰 계약, 앱 토큰 화면의 ui-spec, 그리고 E-74 §2.18의 두 곳이다.
   - "세션 없이 닿는 표면": `GET`·`HEAD /opds/v1.2/*`는 `opds.enabled`가 켜져 있고 허용된 회원의 유효한 앱 토큰이 있으면 세션 없이 피드, 표지, 쪽을 준다. 공개 전 점검에도 이 경로를 넣는다.
   - "그 밖의 모든 경로": 토큰이 없거나 틀린 `/opds/` 요청은 401이고 `WWW-Authenticate: Basic`이 붙는다.

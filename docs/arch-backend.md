@@ -3103,8 +3103,8 @@ POST /api/auth/logout  -> 204
 ```
 When auth is enabled, every other `/api/*` route and every static asset requires the session cookie and returns `401 unauthorized` without it. The SPA calls `/api/auth/status` first and renders a login screen when `auth_required && !authenticated`.
 
-**AMENDMENT A-26 (ruling E-76; the Basic credentials are not implemented yet, §8.2).** With `opds.enabled`, `/opds/` takes HTTP Basic credentials
-instead of the cookie (§7.14, §8.2). Every other route is unchanged: Basic credentials open nothing under `/api/` and
+**AMENDMENT A-26 (ruling E-76).** With `opds.enabled`, `/opds/` takes HTTP Basic credentials
+as well as the cookie (§7.14, §8.2). Every other route is unchanged: Basic credentials open nothing under `/api/` and
 no static asset.
 
 **AMENDMENT A-20 (ruling E-74) — `auth.mode: oidc` (uni-auth).** Normative text is E-74 §2; this is the wire.
@@ -3454,15 +3454,17 @@ This also settles `scan.follow_symlinks: false` — a symlink out of the root is
 * `SameSite=Lax` plus the fact that **no state-changing endpoint is a `GET`** (all mutations are `POST`/`PUT`/`DELETE`, which `Lax` does not send cross-site) removes the need for CSRF tokens in v1.
 * Auth is **all-or-nothing**: with it enabled, static assets are protected too, so an unauthenticated visitor cannot even enumerate the SPA's routes. `/api/health` and `/api/auth/*` are the only exemptions.
 
-**AMENDMENT A-26 (ruling E-76) — HTTP Basic on `/opds/`. Not implemented yet:** until it is, `/opds/` in password
-mode takes the session cookie only and answers readers `401`. OPDS readers send Basic and cannot use
-the login screen. With `opds.enabled` in password mode, `/opds/` and nothing else accepts the login password as the
+**AMENDMENT A-26 (ruling E-76) — HTTP Basic on `/opds/`.** OPDS readers send Basic and cannot use the login screen. With `opds.enabled` in password mode, `/opds/` and nothing else accepts the login password as the
 Basic password; auth stays all-or-nothing, with one more way to present the same credential.
 * A verified password is remembered in memory only, as an HMAC under a key made at each start, so bcrypt runs once
   per password and not once per page (389 ms against 0.94 ms, measured in E-76's draft). The plaintext is not kept.
+* The user name is ignored: there is one password and no accounts.
+* Unverified credentials are compared one at a time, so parallel guesses cannot outrun the limit and a reader's
+  first parallel requests do not spend it.
 * Failures draw on a per-IP bucket of their own with the login's limits; beyond it, `429` with `Retry-After`. A
   reader repeating a wrong password must not lock the web login, and an already verified credential is not limited.
-* A `401` under `/opds/` carries `WWW-Authenticate: Basic`.
+* A `401` under `/opds/` carries `WWW-Authenticate: Basic` and the JSON envelope, never the login page. Responses
+  are `private`: `public` would let a shared cache keep what Basic opened (RFC 9111 §3.5).
 * In oidc mode the credential will be a per-user app token (E-76 stage 2, its own amendment). Until then
   `opds.enabled: true` with `auth.mode: oidc` does not start.
 

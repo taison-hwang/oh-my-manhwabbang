@@ -321,6 +321,39 @@ config *and* put it behind a reverse proxy that terminates TLS. The server has n
 built-in TLS, by design — set `server.base_path` and let the proxy handle
 certificates.
 
+### Reading from an OPDS reader
+
+SHELF can serve the library to an e-reader app as a read-only OPDS 1.2
+catalogue with page streaming (OPDS-PSE). It is off by default; turn it on and
+restart:
+
+```yaml
+opds:
+  enabled: true
+```
+
+The catalogue is at `<base_path>/opds/v1.2/catalog`. Pages arrive as the
+original bytes, one at a time. There are no download links, so a reader needs
+page-streaming support, and reading this way does not move your progress in the
+browser.
+
+In KOReader (tested with v2026.07.1), from the file browser:
+
+1. Open the search menu and choose **OPDS catalog**.
+2. Tap the menu icon at the top left and choose **Add catalog**.
+3. **Catalog URL**: `http://<host>:<port>/opds/v1.2/catalog`, with
+   `server.base_path` before `/opds` if you set one.
+4. If SHELF has a password, enter it under **Password**. **Username** can be
+   anything, but do not leave it empty. Without a password, leave both empty.
+5. Save, open the catalogue, pick a volume and choose **Page stream**.
+
+With `auth:` set, `/opds/` takes that same login password as HTTP Basic; no
+other path does. **The password travels with every request, so use this only
+over HTTPS or on a LAN you trust.** Five wrong passwords in a row from one
+address make the next one wait (`429`); the web login and a reader that has
+already got in are not affected. With `auth.mode: oidc` the server refuses to
+start while `opds.enabled` is on.
+
 ### Where things live
 
 | | |
@@ -454,7 +487,7 @@ rules live in `web/src/styles/fonts.css`, and `styles/tokens.test.ts` and
 ## Not in scope
 
 Editing the collection (upload, rename, delete), external metadata lookup,
-multiple user accounts, OPDS, image upscaling, and 7z/ALZ/EGG/LZH archives. A
+multiple user accounts, image upscaling, and 7z/ALZ/EGG/LZH archives. A
 book that is nothing but one of those reports the format rather than claiming
 to be empty.
 

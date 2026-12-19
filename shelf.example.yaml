@@ -301,9 +301,11 @@ reader:
 #  at  <base_path>/opds/v1.2/catalog  and read pages.  There are no download
 #  links, and reading this way does not move your reading progress.
 #
-#  With auth.mode "oidc" the server refuses to start while this is on.  With a
-#  password set, /opds/ still asks for the browser's session cookie, which
-#  readers do not have, so it answers 401 to them.
+#  With a password set (the auth: block above), readers log in to /opds/ with
+#  HTTP Basic: that same password, and any user name.  The password then
+#  travels with every request, so use it over HTTPS or on a network you trust.
+#
+#  With auth.mode "oidc" the server refuses to start while this is on.
 #
 #  Older versions of SHELF reject this block: remove it before downgrading.
 opds:
