@@ -136,8 +136,7 @@ func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request) error {
 		self := s.base + opdsBase + "/series/" + row.ID
 		e := atomEntry{
 			id: "urn:shelf:series:" + row.ID, title: row.DisplayName, updated: time.Unix(row.Mtime, 0),
-			content: fmt.Sprintf("%d권", row.BookCount),
-			links:   []atomLink{{rel: "subsection", typ: opdsAcquisition, href: self}},
+			links: []atomLink{{rel: "subsection", typ: opdsAcquisition, href: self}},
 		}
 		if row.CoverKind != "" {
 			e.links = append(e.links, opdsCoverLinks(self)...)

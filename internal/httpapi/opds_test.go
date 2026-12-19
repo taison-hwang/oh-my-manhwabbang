@@ -40,9 +40,10 @@ type parsedFeed struct {
 	Entries []parsedEntry `xml:"http://www.w3.org/2005/Atom entry"`
 }
 type parsedEntry struct {
-	ID    string       `xml:"http://www.w3.org/2005/Atom id"`
-	Title string       `xml:"http://www.w3.org/2005/Atom title"`
-	Links []parsedLink `xml:"http://www.w3.org/2005/Atom link"`
+	ID      string       `xml:"http://www.w3.org/2005/Atom id"`
+	Title   string       `xml:"http://www.w3.org/2005/Atom title"`
+	Content string       `xml:"http://www.w3.org/2005/Atom content"`
+	Links   []parsedLink `xml:"http://www.w3.org/2005/Atom link"`
 }
 type parsedLink struct {
 	Rel   string `xml:"rel,attr"`
@@ -351,7 +352,15 @@ func TestOPDS_volumesThatCannotBeOpenedAreLeftOut(t *testing.T) {
 	if got := getFeed(t, e, "/opds/v1.2/series/"+e.seriesBrokenID).titles(); len(got) != 0 {
 		t.Errorf("a volume with no pages is listed: %q", got)
 	}
-	all := getFeed(t, e, "/opds/v1.2/roots/"+rootName).titles()
+	root := getFeed(t, e, "/opds/v1.2/roots/"+rootName)
+	// The index counts the hidden volume too, so a count here would promise one
+	// the series feed does not have.
+	for _, s := range root.Entries {
+		if s.Content != "" {
+			t.Errorf("%s says %q next to a feed that leaves volumes out", s.Title, s.Content)
+		}
+	}
+	all := root.titles()
 	if slices.Contains(all, seriesBrokenPath) {
 		t.Errorf("a series with no readable page is listed: %q", all)
 	}

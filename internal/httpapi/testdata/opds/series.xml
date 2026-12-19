@@ -10,7 +10,6 @@
 <id>urn:shelf:series:avpsrxjmakuh7wyw</id>
 <title>[만화] Clover 클로버 (총4권)</title>
 <updated>2016-03-14T01:59:26Z</updated>
-<content type="text">1권</content>
 <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="/opds/v1.2/series/avpsrxjmakuh7wyw"/>
 <link rel="http://opds-spec.org/image" type="image/jpeg" href="/opds/v1.2/series/avpsrxjmakuh7wyw/cover?w=640"/>
 <link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="/opds/v1.2/series/avpsrxjmakuh7wyw/cover?w=240"/>
@@ -19,7 +18,6 @@
 <id>urn:shelf:series:qjfr327d6skkwhn7</id>
 <title>[만화] 군계 1~25</title>
 <updated>2016-03-14T01:59:26Z</updated>
-<content type="text">2권</content>
 <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="/opds/v1.2/series/qjfr327d6skkwhn7"/>
 <link rel="http://opds-spec.org/image" type="image/jpeg" href="/opds/v1.2/series/qjfr327d6skkwhn7/cover?w=640"/>
 <link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="/opds/v1.2/series/qjfr327d6skkwhn7/cover?w=240"/>
@@ -28,14 +26,12 @@
 <id>urn:shelf:series:pxudauvuqhpjfkqi</id>
 <title>[만화] 꼬리잘림.zip</title>
 <updated>2016-03-14T01:59:26Z</updated>
-<content type="text">1권</content>
 <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="/opds/v1.2/series/pxudauvuqhpjfkqi"/>
 </entry>
 <entry>
 <id>urn:shelf:series:6h3xlitbsskm37bq</id>
 <title>[만화] 미생 1~9 (완결 pdf)</title>
 <updated>2016-03-14T01:59:26Z</updated>
-<content type="text">1권</content>
 <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="/opds/v1.2/series/6h3xlitbsskm37bq"/>
 </entry>
 </feed>
