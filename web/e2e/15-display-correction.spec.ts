@@ -425,16 +425,26 @@ test('E-77 · the panel fits the bar at this width and never shares it with the 
 })
 
 test('E-77 · a PDF page is corrected like any other', async ({ page }) => {
+  // 미생 has one volume, and the progress 05-pdf-and-large leaves on it is part of
+  // the library shots of the next viewport: nothing here may write or clear it.
+  await page.route('**/api/books/*/progress', async (route) => {
+    const { page: last_page } = route.request().postDataJSON() as { page: number }
+    await route.fulfill({
+      json: { last_page, page_count: 1, completed: false, started_at: 1, updated_at: 1, stale: false },
+    })
+  })
   const { bid } = await openBook(page, SERIES.misaeng, 1)
-  try {
-    await openPanel(page)
-    await slide(page, '밝기', 120)
-    expect(await filters(page)).toEqual(['brightness(1.2)'])
-    await inPanel(page, '자동 레벨').click()
-    await expect(status(page)).toContainText(/자동 레벨 포함|고칠 것이 없습니다/)
-  } finally {
-    await leaveBook(page, bid)
-  }
+  const progress = async (): Promise<unknown> =>
+    ((await (await page.request.get(`/api/books/${bid}`)).json()) as { progress: unknown }).progress
+  const before = await progress()
+  await openPanel(page)
+  await slide(page, '밝기', 120)
+  expect(await filters(page)).toEqual(['brightness(1.2)'])
+  await inPanel(page, '자동 레벨').click()
+  await expect(status(page)).toContainText(/자동 레벨 포함|고칠 것이 없습니다/)
+  await page.keyboard.press('Escape')
+  await expect(viewer(page)).toHaveCount(0)
+  expect(await progress()).toEqual(before)
 })
 
 /** 120 × 180, ink 32 on paper 224, written by ImageMagick. */
