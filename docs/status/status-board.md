@@ -1,9 +1,11 @@
 # 상태판
 
-갱신: 2026-12-19T21:17:16+09:00 (Orchestrator t177 교체 복구 — 하네스 sync(e305236) 뒤 t176 종료·교체. adopt-instructions.md 없음. 12-18 이후 새 보고·지시 없음(reports.tsv 마지막 12-18 16:22, pending-decisions 비어 있음), 워커 세션 없음, 작업 worktree 없음, books 운영 여전히 꺼짐(:9909·:9910 리스너 없음). 진행 과제 없음, OPS-6 기동 대기 유지. t177 실제 인자 claude --model fable --effort medium)
+갱신: 2026-12-19T21:29:21+09:00 (계약 13 시작 — E-76·E-77 판정 전 단계, OP-1 worker-1·IC-1 worker-2 배정. 계약 12 OPS-6은 사용자 기동 대기 그대로)
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
+| OP-1 | OP | worker-1 | 진행(일반, 배정 21:29) — E-76 OPDS 조사·프로토타입·판정 초안 | 없음 | work-plan 계약 13, handoff orchestrator-drafts/assign-OP-1-2026-12-19.txt |
+| IC-1 | IC | worker-2 | 진행(일반, 배정 21:29) — E-77 표시 보정 측정·프로토타입·판정 초안 | 없음 | work-plan 계약 13, handoff orchestrator-drafts/assign-IC-1-2026-12-19.txt |
 | CFG-1 | 설정 | worker-1(t179, 끔) | 끝(21:21, 커밋 없음) — .agents/harness.env HERDR_VERIFIER_MODEL=gpt-6.3-astra(TOOL codex·EFFORT high 그대로, 대체 claude·fable·high 그대로). 미확인: 실제 codex 호출에서 모델 수락(다음 독립 검증 때 처음 확인). harness.env 커밋 여부는 사용자 결정 대기 | 없음 | grep·git diff 직접 확인(이번 차이 한 줄), 워커가 herdr_lib.source_env로 읽은 값 일치, ~/.codex/models_cache.json slug |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
 | SGI-3 | SG-B | worker-2(t15r) | 병합됨 main dd084ba([병합완료] 02:44, 검사 PASS dd084ba, 판정 PASS 2a1c116 — range-diff 10커밋 같음). worktree·브랜치 정리, 스위치 꺼짐·운영 미반영 | SG-1-CONFIRM·SGI-1·2 | 경과: 첫 배정 ISSUES 3회 소진 → r2(00:16) 789d396 ERROR(한도, 미산입) → 1회째 ISSUES(arch A-23 문장) → 2a1c116 PASS. verify/SGI-3-2a1c116f68da-2.md |
@@ -21,6 +23,8 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
+| OP-1 | 세션 worker-1 [완료] | 21:29 | [완료] OP-1(검사·독립 검증 PASS) | 12-20 03:29 (예측 3~4h: 조사+프로토타입+기록+검증, 근거 SG-1 유사 문서 작업) | hc read로 진행 확인, 진행 중이면 연장 |
+| IC-1 | 세션 worker-2 [완료] | 21:29 | [완료] IC-1(검사·독립 검증 PASS) | 12-20 03:29 (예측 3~4h, 같은 근거) | hc read로 진행 확인, 진행 중이면 연장 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
@@ -38,7 +42,7 @@ Orchestrator 모델 하한은 Claude Opus·Codex Sol이다(사용자 2026-11-30)
 ## 미확정 사항
 
 - 운영 규칙(사용자 11-27 15:36, Commander 경유): 시작한 작업이 완료·중지·보류·취소·오류·세션 종료로 끝나면 Orchestrator가 그 턴에 Commander에 종료 보고(작업 ID, 실제 종료 상태, 결과·이유 한 줄, 다음 조치 여부)를 보낸다. 전달·프로세스 종료와 작업 성공을 구별하고 쉬는 세션을 종료로 적지 않는다. 재개할 때 reports.tsv의 워커 종료 말머리와 Orchestrator 보고를 대조한다. 점검·하네스 보완 계획: handoff end-report-rule-2026-11-27.md. 11-27 점검에서 누락 1건(MB-2 병합)을 15:38에 보완.
-- 사용자 결정 대기: 3차 E-73·E-75~E-77은 승인 아님. 토큰 집계 Codex 단가(11-12 "코덱스를 더 쓸 수 있습니다"는 단가 답 아님, 필요할 때만 묻는다).
+- 사용자 결정 대기: 3차 E-73·E-75는 승인 아님(E-76·E-77은 12-19 착수 지시 — 계약 13, 판정 승인 전 단계). 토큰 집계 Codex 단가(11-12 "코덱스를 더 쓸 수 있습니다"는 단가 답 아님, 필요할 때만 묻는다).
 - 후속 후보(배정 안 함. 폴백 상시 테스트는 11-28 01:30 FB-1로 배정함): scripts/deploy/library/tests(books.sh 가짜 프로세스 파이썬 테스트)의 일시 실패 1건(11-28 02:11 ba8ee8f 검사, 이름 미상 — 검사 출력에 끝 줄만 남음, 단독·재실행은 통과), FB-1의 추가 변이 `!e.fellBack` 제거가 살아남음 — 워커는 동등 변이로 판단(추론, evidence/fb-1/mutation-fellBack.txt), 11-27 20:39 메인 체크아웃 dist/shelf를 다시 빌드한 세션 찾기, arch §7.12 복구 설명을 전이 표 테스트와 대조하는 수단, [병합완료] 표시가 보고한 SHA의 검사 기록을 쓰게(하네스 — '검사 PASS NONE'), tunnel-apply.sh 단독 호출의 grep "이미 있음" 검사, oidc 중간 제거 403 화면에 sub 미표시(middleware.go:276)·빈 allowed_subs 전원 거부 직접 테스트 없음(회원관리 C 스펙에 흡수 검토), scripts/deploy/library/__pycache__/ gitignore, 11c laptop-1024 팔레트 4a·4b 흔들림, salvage 잘린 마지막 엔트리, docs/impl-plan.md:277 RAR 문장, 픽셀 기준 썸네일만, 13-gesture waitForTimeout(400)·양면 경계 영구 테스트, rar4 압축 경로 패닉 방어, Any.pick 8 B 추가 읽기, 응답 헤더 상한 분리, kbd 키 이름 monospace, U-C 실패·재시도 회귀 테스트, 스캔 정리 N+1, fontTools 버전 고정, uni-auth post_logout 투영 결함(사용자에게 보고함), 서재 사이드바 로그아웃은 진행률 쓰기를 기다리지 않아 쓰기가 느릴 때 마지막 쪽을 잃음(독립 검증에서 재현, 68889cd부터, L-1 수용 기준 3 밖 — verify/L-1-11d57f2a8e19-1-1795384460.md 후속 제안 1. 같은 기다림을 붙일지는 사용자 결정으로 올림), SidebarLogout.test의 jsdom requestSubmit 잡음(후속 제안 2), MW-7 뒤 6c mobile-400 해시를 이후 합성 라운드에서 계속 확인(다시 어긋나면 shot() 안에서 스크롤 요소 전체에 정착 기다림 — verify/MW-7-cef818fb09c9-1.md 후속 제안 1), MW-7 진행 기록의 'MW-2·MW-5는 닿지 않음' 표현 좁히기(후속 제안 2), server.base_path 설치에서 {base} 308 리다이렉트와 base 밖 JSON 404에 CSP·nosniff 등 보안 헤더가 붙지 않음(이미 있던 문제, router.go:282-301 — verify/MW-6-88c04550f26e-1.md 후속 제안 1), security_test.go:423 로그인 페이지 CSP 단언이 상수 비교, 뷰어 로그아웃은 전체 mutation을 기다려 재스캔 중이면 늦을 수 있음(L-1 동작, L-2에서는 사이드바만 진행률 키로 좁힘 — verify/L-2-7687b82e2880-1.md).
 - 운영(11-28 23:53 OPS-5): `127.0.0.1:9910` pid 91129, 메인 체크아웃 dist/shelf 20db3e7(제품 코드 끝 d0b5c21, 빌드 표시 dirty — 미커밋 harness.env), 설정 불변, 가입 신청 스위치 꺼짐. 되돌릴 재료 handoff evidence/ops-5/(shelf.prev b27d90d, 설정·user.db·auth.db 사본). 사용자 조작 필요: 로그인 뒤 헤더 계정 표시, 재로그인 뒤 로그인 제공자 실제 값(채워진 행 0/2), 기존 세션 유지.
 - 운영(11-28 00:59 OPS-4): `127.0.0.1:9910` pid 2489952, 메인 체크아웃 dist/shelf b27d90d(빌드 표시 dirty — 미커밋 harness.env), 11-28 00:31:51 기동, scope openid email profile·사진 호스트 둘. 되돌릴 재료 handoff evidence/ops-4/(shelf.prev cc2288f, shelf.books.yaml.prev, user.db.prev·auth.db.prev). 재시작 전 exe가 (deleted)였다 — 11-27 20:39에 누군가 메인 체크아웃 dist/shelf를 다시 빌드(누구인지 미확인, 운영 영향 없음).
