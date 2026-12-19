@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 
 import { pageUrl } from '../../api/urls'
 import type { DisplayMode, FitMode } from '../../store/viewer'
+import { PAGE_FILTER_VAR } from './displayCorrection'
 import { pageFitStyle, pageFrameStyle } from './fit'
 import { PageError } from './PageError'
 
@@ -99,7 +100,10 @@ export function PageFrame({
     }))
   }
 
-  const fitStyle = pageFitStyle(fit)
+  const imageStyle: CSSProperties = {
+    ...pageFitStyle(fit),
+    filter: `var(${PAGE_FILTER_VAR}, none)`,
+  }
   const ready = state.status === 'ready'
   const failed = state.status === 'error'
   // With nothing decoded yet there is no fitted page to scope the failure panel
@@ -110,7 +114,7 @@ export function PageFrame({
     ...(empty ? { flex: '1 1 auto', width: '100%', height: '100%' } : {}),
   }
   const hiddenStyle: CSSProperties = {
-    ...fitStyle,
+    ...imageStyle,
     position: 'absolute',
     inset: 0,
     opacity: 0,
@@ -143,7 +147,7 @@ export function PageFrame({
           alt=""
           aria-hidden="true"
           draggable={false}
-          style={fitStyle}
+          style={imageStyle}
         />
       )}
       <img
@@ -153,7 +157,7 @@ export function PageFrame({
         src={state.src}
         alt={name}
         draggable={false}
-        style={ready ? fitStyle : hiddenStyle}
+        style={ready ? imageStyle : hiddenStyle}
         onLoad={handleLoad}
         onError={handleError}
         {...(onScreen ? HIGH_PRIORITY : undefined)}

@@ -41,7 +41,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { expect, test as base, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test as base, type Locator, type Page, type Request, type TestInfo } from '@playwright/test'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -1086,6 +1086,47 @@ export async function clearProgress(page: Page, bookId: string): Promise<void> {
       },
     )
     .toBeNull()
+}
+
+const progressWrites = new WeakMap<Page, { sent: number; done: number }>()
+
+/** Counts every `PUT …/progress` the page sends and every one that has ended. */
+export function watchProgressWrites(page: Page): void {
+  const tally = { sent: 0, done: 0 }
+  progressWrites.set(page, tally)
+  const isWrite = (r: Request): boolean =>
+    r.method() === 'PUT' && /\/api\/books\/[^/]+\/progress/.test(r.url())
+  page.on('request', (r) => {
+    if (isWrite(r)) tally.sent++
+  })
+  page.on('requestfinished', (r) => {
+    if (isWrite(r)) tally.done++
+  })
+  page.on('requestfailed', (r) => {
+    if (isWrite(r)) tally.done++
+  })
+}
+
+/**
+ * shelf.ts rule 2 for a viewer that has been open: `useSaveProgress` writes
+ * after a 1 s debounce and flushes on unmount, so a DELETE issued while the
+ * viewer is still mounted can be undone by the write that follows it, and the
+ * row then shows in the 이어보기 shelf of the library shots the next viewport
+ * project takes. The viewer is left with Escape, as 04-viewer does (the unmount
+ * flushes the pending write), and the DELETE waits until every
+ * progress write the page has sent has ended — no sleep.
+ */
+export async function leaveBook(page: Page, bookId: string): Promise<void> {
+  await page.keyboard.press('Escape')
+  await expect(viewer(page)).toHaveCount(0)
+  const tally = progressWrites.get(page)
+  expect(tally, 'watchProgressWrites must run when the book is opened').toBeDefined()
+  await expect.poll(() => (tally?.sent ?? 0) - (tally?.done ?? 0)).toBe(0)
+  await clearProgress(page, bookId)
+  const after = (await (await page.request.get(`/api/books/${bookId}`)).json()) as {
+    progress: unknown
+  }
+  expect(after.progress, 'no progress row left behind').toBeNull()
 }
 
 /**

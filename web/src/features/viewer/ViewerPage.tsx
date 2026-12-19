@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -41,6 +42,13 @@ import { ViewerBottomBar } from "./ViewerBottomBar";
 import { ViewerTopBar } from "./ViewerTopBar";
 import { CoverDialog } from "./CoverDialog";
 import { bookErrorMessage } from "./bookErrors";
+import {
+  PAGE_FILTER_VAR,
+  isCorrected,
+  selectDisplayStatus,
+  selectPageFilter,
+  useDisplayStore,
+} from "./displayCorrection";
 import {
   makeDimsLookup,
   nextPage,
@@ -172,9 +180,13 @@ function inChrome(node: EventTarget | null): boolean {
   return node instanceof Element && node.closest(CHROME_BARS) !== null;
 }
 
-/** Whether the focus is in the thumbnail strip — on a thumbnail, or on the scroller itself. */
-function inStrip(node: Element | null): boolean {
-  return node?.closest('[data-role="thumbnail-strip"]') != null;
+/** Whether the focus is in what opens inside the bottom bar: the thumbnail strip or the 보정 panel. */
+function inBarPanel(node: Element | null): boolean {
+  return (
+    node?.closest(
+      '[data-role="thumbnail-strip"],[data-role="display-panel"]',
+    ) != null
+  );
 }
 
 /**
@@ -212,6 +224,18 @@ export function ViewerPage() {
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageZonesRef = useRef<HTMLDivElement | null>(null);
+
+  const pageFilter = useDisplayStore(selectPageFilter);
+  const corrected = useDisplayStore((s) => isCorrected(s.correction));
+  const peek = useDisplayStore((s) => s.peek);
+  const displayStatus = useDisplayStore(selectDisplayStatus);
+  const fixLevels = useDisplayStore((s) => s.fixLevels);
+  const togglePeek = useDisplayStore((s) => s.togglePeek);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  // A layout effect, so the volume before never lends its correction to a painted frame.
+  useLayoutEffect(() => {
+    useDisplayStore.getState().open(bookId);
+  }, [bookId]);
 
   const book = useBook(bookId, { enabled: bookId !== "" });
   const coverOpen = useUiStore((s) => s.overlays.includes("cover"));
@@ -789,23 +813,34 @@ export function ViewerPage() {
   }, [goPrev]);
 
   /**
-   * `T` and 썸네일 · T — the E-62 §2.5 landing, for the strip.
+   * `T` and 썸네일 · T — the E-62 §2.5 landing, for the strip and for the 보정
+   * panel it takes the place of.
    *
-   * Closing the strip unmounts the thumbnail that has the focus, and a node
+   * Either one closing unmounts the control that has the focus, and a node
    * removed in a commit drops the focus to `body`, where the reading keys do
    * not reach the viewer. So the focus goes to the root first, while the
-   * thumbnail is still there to be left: after the commit there is nothing left
+   * control is still there to be left: after the commit there is nothing left
    * to ask `activeElement` about. Same landing as the chrome's below.
    */
   const toggleStripLandingFocus = useCallback(() => {
-    if (
-      useViewerStore.getState().stripOpen &&
-      inStrip(document.activeElement)
-    ) {
+    if (inBarPanel(document.activeElement)) {
       rootRef.current?.focus({ preventScroll: true });
     }
+    setDisplayOpen(false);
     toggleStrip();
   }, [toggleStrip]);
+
+  const toggleDisplay = useCallback(() => {
+    if (useViewerStore.getState().stripOpen) toggleStrip();
+    setDisplayOpen((open) => !open);
+    wake();
+  }, [toggleStrip, wake]);
+
+  const fixDisplayLevels = useCallback(() => {
+    // 다음 권 still loading: `page` is the volume before's.
+    if (useViewerStore.getState().bookId !== bookId) return;
+    void fixLevels(cv, page, pageCount);
+  }, [bookId, cv, fixLevels, page, pageCount]);
 
   useViewerKeys({
     dir,
@@ -814,6 +849,7 @@ export function ViewerPage() {
     onToggleStrip: toggleStripLandingFocus,
     onToggleFullscreen,
     onToggleChrome: toggleChrome,
+    onTogglePeek: togglePeek,
     onExit: exit,
     onSetMode: applyMode,
     enabled: detail !== undefined,
@@ -1201,11 +1237,12 @@ export function ViewerPage() {
           // The browser must not take the pinch or a sideways drag: pan-y keeps
           // the native vertical scroll of a tall 너비-fitted page, none hands a
           // zoomed page entirely to the pan (E-70). 세로 keeps the default.
-          style={
-            mode === "vertical"
+          style={{
+            ...({ [PAGE_FILTER_VAR]: pageFilter } as CSSProperties),
+            ...(mode === "vertical"
               ? undefined
-              : { touchAction: zoomed ? "none" : "pan-y" }
-          }
+              : { touchAction: zoomed ? "none" : "pan-y" }),
+          }}
           onMouseDown={touch.onMouseDown}
           onMouseUp={touch.onMouseUp}
           onTouchStart={touch.onTouchStart}
@@ -1266,6 +1303,17 @@ export function ViewerPage() {
             {formatViewerCounter(page, pageCount)}
           </span>
         )}
+
+      {/* At the top, clear of the quiet counter and of the opening hint. */}
+      {corrected && !chromeVisible && (
+        <span
+          data-role="display-badge"
+          aria-hidden="true"
+          className="pointer-events-none absolute left-[14px] top-[10px] bg-bg px-2 py-1 text-xs tracking-[.06em] text-ink"
+        >
+          {peek ? "원본" : "보정 중"}
+        </span>
+      )}
 
       {hintShown && (
         <div
@@ -1389,6 +1437,7 @@ export function ViewerPage() {
         {staleVisible && <p>{STALE_NOTICE}</p>}
         {hintShown && <p>{CHROME_HINT}</p>}
         {showIndicator && <p>{PAGE_LOADING_LABEL}</p>}
+        {displayStatus !== null && <p key={displayStatus}>{displayStatus}</p>}
       </div>
 
       <ViewerBottomBar
@@ -1399,9 +1448,13 @@ export function ViewerPage() {
         pageCount={pageCount}
         dir={dir}
         stripOpen={stripOpen}
+        displayOpen={displayOpen}
         dragging={dragging}
         dragPage={dragPage}
         onToggleStrip={toggleStripLandingFocus}
+        onToggleDisplay={toggleDisplay}
+        onOperateDisplay={wake}
+        onFixLevels={fixDisplayLevels}
         onDragStart={(n) => {
           setDragging(true, n);
         }}

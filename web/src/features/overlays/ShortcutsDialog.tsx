@@ -24,9 +24,9 @@ interface Shortcut {
 }
 
 /**
- * ui-spec §8.5, in order, extended by ruling **E-27**.
+ * ui-spec §8.5, in order, extended by rulings **E-27** and **E-77** (`B`).
  *
- * The last three rows are the ones E-27 made load-bearing rather than merely
+ * `H` and the two mouse rows are the ones E-27 made load-bearing rather than merely
  * informative. After it the chrome is not summoned by moving the mouse and the
  * viewer opens without it, so this sheet is where a reader finds out that the
  * screen has a left half, a right half and a middle — and that `H` is the way
@@ -42,6 +42,7 @@ function shortcutEntries(): readonly Shortcut[] {
     { keys: commandKeyHint(), label: '커맨드 팔레트' },
     { keys: '1 2 3', label: '단면 / 양면 / 세로' },
     { keys: 'H', label: '컨트롤 표시 / 숨기기' },
+    { keys: 'B', label: '원본 / 보정 전환' },
     { keys: '좌 / 우 클릭', label: '이전 / 다음 페이지' },
     { keys: '가운데 클릭', label: '컨트롤 토글' },
     { keys: '?', label: '키보드 단축키' },

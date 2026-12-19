@@ -5,6 +5,7 @@
  *   `Space`  onNext, preventDefault         `T`  thumbnail panel
  *   `F`  real browser fullscreen            `Esc`  leave the viewer
  *   `H`  show / hide the chrome             `1` / `2` / `3`  단면 / 양면 / 세로
+ *   `B`  the original / the corrected page (E-77)
  *
  * The turn itself is the screen's: this hook never touches the store's page,
  * because the stride is however many pages are on the stage (FR-VWR-004).
@@ -14,8 +15,8 @@
  * `H` arrived with ruling **E-27**, which took the chrome off the mouse: page
  * turns do not wake it and the viewer opens without it, so a keyboard reader
  * who never touches the screen edges needs a key that summons it.
- * **E-62** lets it through from a radio or a range input as well — see
- * `leaveToControl`.
+ * **E-62** lets it through from a radio or a range input as well, and `B` goes
+ * with it — see `leaveToControl`.
  *
  * These are **viewer-only** keys and are deliberately not in
  * `lib/useHotkeys.ts`: a bare `2` must not switch display mode while the
@@ -51,6 +52,8 @@ export interface ViewerKeysOptions {
   onToggleFullscreen: () => void
   /** `H` — show the chrome, or send it away again (E-27). */
   onToggleChrome: () => void
+  /** `B` — the original page, or the corrected one again (E-77). */
+  onTogglePeek: () => void
   onExit: () => void
   onSetMode: (mode: DisplayMode) => void
   /** Set `false` while the book is still loading. */
@@ -80,7 +83,7 @@ const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
 /**
  * Whether the viewer should leave `event` to the control it was pressed on.
  *
- * `isTypingTarget` answers that for every key but `H`, exactly as before: on a
+ * `isTypingTarget` answers that for every key but `H` and `B`, exactly as before: on a
  * radio or the page slider the arrows are the control's own step or selection,
  * and `Space`, the digits, `T` and `F` stay the control's too.
  *
@@ -88,11 +91,12 @@ const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
  * the chrome away, and the controls a keyboard reader is on when they want to
  * are a seg radio or the slider — neither takes text, and neither does anything
  * with `h`. So only real text entry (a text-like input, a textarea, a select's
- * type-ahead, contenteditable) keeps it.
+ * type-ahead, contenteditable) keeps it. `B` is the same: comparing with the
+ * original is what a reader on the 밝기 slider wants next.
  */
 function leaveToControl(event: KeyboardEvent): boolean {
   if (!isTypingTarget(event.target)) return false
-  if (event.key.toLowerCase() !== 'h') return true
+  if (!['h', 'b'].includes(event.key.toLowerCase())) return true
   const target = event.target
   return !(target instanceof HTMLInputElement && NON_TEXT_INPUT_TYPES.has(target.type))
 }
@@ -112,6 +116,7 @@ export function useViewerKeys(options: ViewerKeysOptions): void {
     onToggleStrip,
     onToggleFullscreen,
     onToggleChrome,
+    onTogglePeek,
     onExit,
     onSetMode,
     enabled = true,
@@ -171,6 +176,12 @@ export function useViewerKeys(options: ViewerKeysOptions): void {
         onToggleChrome()
         return
       }
+      if (lower === 'b') {
+        event.preventDefault()
+        // Held down it would flash the whole page at the key-repeat rate.
+        if (!event.repeat) onTogglePeek()
+        return
+      }
       const mode = MODE_KEYS[event.key]
       if (mode !== undefined) {
         event.preventDefault()
@@ -191,6 +202,7 @@ export function useViewerKeys(options: ViewerKeysOptions): void {
     onSetMode,
     onToggleChrome,
     onToggleFullscreen,
+    onTogglePeek,
     onToggleStrip,
   ])
 }

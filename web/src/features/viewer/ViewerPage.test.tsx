@@ -56,8 +56,15 @@ import { CHROME_HINT, EDGE_STRIP_PX, POINTER_IDLE_MS, ViewerPage } from './Viewe
 import { PREFS_SAVE_DEBOUNCE_MS, resetPrefsWriter } from './prefsWriter'
 import { OVERRIDE_CHIP_LABEL } from './ViewerTopBar'
 import { THUMB_SLOT_PX, THUMB_SLOT_TOUCH_PX } from './ThumbnailStrip'
+import { DISPLAY_STORAGE_KEY } from './displayCorrection'
+import { measurePage } from './pageLevels'
 import { LOADING_INDICATOR_DELAY_MS } from './useDelayedFlag'
 import { createCoverMock, failUnhandled, type CoverMock } from '../../test/msw'
+
+vi.mock(import('./pageLevels'), async (original) => ({
+  ...(await original()),
+  measurePage: vi.fn(),
+}))
 
 /**
  * Screen 3 end to end against MSW — the composition WP-11 is actually judged on
@@ -3566,6 +3573,190 @@ describe('the bottom bar (acceptance 12, 14; ui-spec §6.7)', () => {
     const slider = screen.getByRole('slider', { name: '페이지' })
     fireEvent.change(slider, { target: { value: '50' } })
     expect(counter()).toBe('50 / 214')
+  })
+})
+
+describe('display correction (E-77)', () => {
+  const FADED = { black: 32, white: 224 }
+  const pageFilter = (): string => zones().style.getPropertyValue('--page-filter')
+  const toggle = (): HTMLElement => need('display-toggle')
+  const panel = (): HTMLElement | null => document.querySelector('[data-role="display-panel"]')
+  const button = (name: string): HTMLElement =>
+    within(need('display-panel')).getByRole('button', { name })
+  const brightness = (): HTMLElement => screen.getByRole('slider', { name: '밝기' })
+  const setTo = (control: HTMLElement, value: number): void => {
+    fireEvent.change(control, { target: { value: String(value) } })
+  }
+  const key = (name: string, target: Element | Window = window): void => {
+    fireEvent.keyDown(target, { key: name })
+  }
+  async function openPanel(options: SetupOptions = {}): Promise<Recorded> {
+    const recorded = await setup(options)
+    key('h')
+    fireEvent.click(toggle())
+    return recorded
+  }
+
+  beforeEach(() => {
+    vi.mocked(measurePage).mockReset().mockResolvedValue(FADED)
+  })
+
+  it('is off on a volume nobody corrected, with nothing on screen about it', async () => {
+    await setup()
+    expect(pageFilter()).toBe('none')
+    expect(document.querySelector('[data-role="display-badge"]')).toBeNull()
+    expect(toggle()).toHaveTextContent(/^보정$/)
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('corrects the page as the sliders move, and says so with the chrome up and away', async () => {
+    await openPanel()
+    expect(panel()).toHaveAttribute('role', 'group')
+    expect(panel()).toHaveAccessibleName('표시 보정')
+    setTo(brightness(), 120)
+    setTo(screen.getByRole('slider', { name: '대비' }), 130)
+    expect(pageFilter()).toBe('brightness(1.2) contrast(1.3)')
+    expect(toggle()).toHaveTextContent('보정 켜짐')
+    expect(need('viewer-status')).toHaveTextContent('표시 보정 적용 중')
+
+    key('h')
+    expect(need('display-badge')).toHaveTextContent('보정 중')
+    key('b')
+    expect(need('display-badge')).toHaveTextContent('원본')
+  })
+
+  it('fixes the automatic levels, and measures nothing when the page turns', async () => {
+    await openPanel()
+    fireEvent.click(button('자동 레벨'))
+    await waitFor(() => {
+      expect(pageFilter()).toMatch(/^brightness\(/)
+    })
+    const fixed = pageFilter()
+    expect(measurePage).toHaveBeenCalledTimes(5)
+    for (let i = 0; i < 20; i++) key('ArrowRight')
+    decodeShownPages()
+    expect(useViewerStore.getState().page).toBe(32)
+    expect(pageFilter()).toBe(fixed)
+    expect(measurePage).toHaveBeenCalledTimes(5)
+  })
+
+  it('says there is nothing to fix, in the panel and to a screen reader', async () => {
+    vi.mocked(measurePage).mockResolvedValue(null)
+    await openPanel()
+    fireEvent.click(button('자동 레벨'))
+    await waitFor(() => {
+      expect(need('viewer-status')).toHaveTextContent('고칠 것이 없습니다')
+    })
+    expect(panel()).toHaveTextContent('고칠 것이 없습니다')
+    expect(pageFilter()).toBe('none')
+  })
+
+  it('shows the original and comes back, by the button and by B', async () => {
+    await openPanel()
+    expect(button('원본 보기')).toHaveAttribute('aria-disabled', 'true')
+    key('b')
+    expect(pageFilter()).toBe('none')
+    setTo(brightness(), 120)
+    expect(button('원본 보기')).toHaveAttribute('aria-disabled', 'false')
+
+    fireEvent.click(button('원본 보기'))
+    expect(pageFilter()).toBe('none')
+    expect(button('원본 보기')).toHaveAttribute('aria-pressed', 'true')
+    expect(need('viewer-status')).toHaveTextContent('원본을 보고 있습니다')
+    key('b')
+    expect(pageFilter()).toBe('brightness(1.2)')
+    key('b', brightness())
+    expect(pageFilter(), 'B is not typed into a slider').toBe('none')
+  })
+
+  it('ignores B held down, which would flash the page', async () => {
+    await openPanel()
+    setTo(brightness(), 120)
+    key('b')
+    fireEvent.keyDown(window, { key: 'b', repeat: true })
+    expect(pageFilter()).toBe('none')
+  })
+
+  it('resets in one press, keeping the focus', async () => {
+    await openPanel()
+    setTo(brightness(), 120)
+    expect(localStorage.getItem(DISPLAY_STORAGE_KEY)).not.toBeNull()
+    button('초기화').focus()
+    fireEvent.click(button('초기화'))
+    expect(pageFilter()).toBe('none')
+    expect(localStorage.getItem(DISPLAY_STORAGE_KEY)).toBeNull()
+    expect(button('초기화')).toHaveFocus()
+    expect(need('viewer-status')).toHaveTextContent('표시 보정을 껐습니다')
+    key('h')
+    expect(document.querySelector('[data-role="display-badge"]')).toBeNull()
+  })
+
+  it('never shares the bar with the thumbnail strip', async () => {
+    await openPanel()
+    key('t')
+    expect(useViewerStore.getState().stripOpen).toBe(true)
+    expect(panel()).toBeNull()
+    key('t')
+    expect(panel(), 'closing the strip does not bring the panel back').toBeNull()
+    key('t')
+    fireEvent.click(toggle())
+    expect(panel()).not.toBeNull()
+    expect(useViewerStore.getState().stripOpen).toBe(false)
+  })
+
+  it('puts the focus on the viewer root when T closes the panel around it', async () => {
+    await openPanel()
+    button('초기화').focus()
+    key('t', button('초기화'))
+    expect(viewerRoot()).toHaveFocus()
+  })
+
+  it('keeps the chrome up while the panel is worked by touch', async () => {
+    await openPanel()
+    vi.useFakeTimers()
+    act(() => {
+      useViewerStore.getState().wake()
+    })
+    for (const value of [110, 120, 130]) {
+      act(() => {
+        vi.advanceTimersByTime(CHROME_AUTOHIDE_MS - 100)
+      })
+      setTo(brightness(), value)
+    }
+    expect(useViewerStore.getState().chromeVisible).toBe(true)
+  })
+
+  it('measures nothing while 다음 권 is still loading — the page number is the volume before’s', async () => {
+    mount({ search: `?page=${String(PAGE_COUNT)}` })
+    await screen.findAllByRole('img', { name: /page_/ })
+    server.use(http.get(`${ORIGIN}/api/books/${NEXT_BOOK_ID}`, () => new Promise<never>(() => undefined)))
+    key('h')
+    fireEvent.click(toggle())
+    const next = await screen.findByRole('button', { name: /다음 권 읽기/ })
+    fireEvent.click(next)
+    await waitFor(() => {
+      expect(next).not.toBeInTheDocument()
+    })
+    fireEvent.click(button('자동 레벨'))
+    expect(measurePage).not.toHaveBeenCalled()
+  })
+
+  it('stays with its own volume across 다음 권, and is there on the way back in', async () => {
+    const { unmount } = mount({ search: `?page=${String(PAGE_COUNT)}` })
+    await screen.findAllByRole('img', { name: /page_/ })
+    key('h')
+    fireEvent.click(toggle())
+    setTo(brightness(), 120)
+    fireEvent.click(await screen.findByRole('button', { name: /다음 권 읽기/ }))
+    await waitFor(() => {
+      expect(useViewerStore.getState().bookId).toBe(NEXT_BOOK_ID)
+    })
+    expect(pageFilter()).toBe('none')
+    unmount()
+
+    await setup()
+    expect(pageFilter()).toBe('brightness(1.2)')
+    expect(need('display-badge')).toHaveTextContent('보정 중')
   })
 })
 

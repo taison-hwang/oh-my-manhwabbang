@@ -5,14 +5,17 @@ import { Button } from '../../components/ds/Button'
 import { cn } from '../../lib/cn'
 import { formatViewerCounter } from '../../lib/format'
 import type { ReadingDirection } from '../../store/viewer'
+import { isCorrected, useDisplayStore } from './displayCorrection'
+import { DisplayCorrectionPanel } from './DisplayCorrectionPanel'
 import { PageSlider } from './PageSlider'
 import { ThumbnailStrip } from './ThumbnailStrip'
 
 /**
- * The bottom overlay (ui-spec §6.7): counter · slider · `썸네일 · T`.
+ * The bottom overlay (ui-spec §6.7): counter · slider · `보정` · `썸네일 · T`.
  *
  * The thumbnail strip sits *inside* this bar, above the control row, so opening
- * it grows one surface rather than introducing a second floating panel. Same
+ * it grows one surface rather than introducing a second floating panel; the
+ * display-correction panel (E-77) opens in the same place, never with it. Same
  * opacity/`pointer-events` fade contract as the top bar — the bars are never
  * unmounted, which is what keeps the wake instant and stops the strip from
  * re-mounting (and re-requesting every visible thumbnail) on each mouse move.
@@ -30,9 +33,14 @@ export interface ViewerBottomBarProps {
   /** Both navigators in this bar run right-to-left in an R→L volume. */
   dir: ReadingDirection
   stripOpen: boolean
+  /** Never true together with `stripOpen`. */
+  displayOpen: boolean
   dragging: boolean
   dragPage: number | null
   onToggleStrip: () => void
+  onToggleDisplay: () => void
+  onOperateDisplay: () => void
+  onFixLevels: () => void
   onDragStart: (page: number) => void
   onDrag: (page: number) => void
   onCommit: (page: number) => void
@@ -52,14 +60,20 @@ export function ViewerBottomBar({
   pageCount,
   dir,
   stripOpen,
+  displayOpen,
   dragging,
   dragPage,
   onToggleStrip,
+  onToggleDisplay,
+  onOperateDisplay,
+  onFixLevels,
   onDragStart,
   onDrag,
   onCommit,
   onJump,
 }: ViewerBottomBarProps) {
+  const corrected = useDisplayStore((s) => isCorrected(s.correction))
+  const peek = useDisplayStore((s) => s.peek)
   const barRef = useRef<HTMLDivElement | null>(null)
   // E-62 §2.1: hidden, the bar is `inert` — out of the Tab order and the
   // accessibility tree, not merely transparent and unclickable. A DOM attribute
@@ -120,9 +134,12 @@ export function ViewerBottomBar({
         />
       )}
 
-      {/* `flex-wrap`, like the top bar: below ~520px the counter, the slider and
-          썸네일 · T stop fitting on one line, and without it the slider is
-          crushed to a few pixels of travel rather than moving to its own row. */}
+      {displayOpen && (
+        <DisplayCorrectionPanel onOperate={onOperateDisplay} onFixLevels={onFixLevels} />
+      )}
+
+      {/* Below 768 the slider takes a row of its own: beside the counter and two
+          buttons it would be crushed to a few pixels of travel. */}
       <div className="flex flex-wrap items-center gap-4 px-4 pb-3 pt-2">
         {/* Empty while there are no pages — an error screen, or a detail still
             on the wire — because `pageCount` is then the closed store's 0 and
@@ -137,18 +154,30 @@ export function ViewerBottomBar({
           {pageCount > 0 && formatViewerCounter(page, pageCount)}
         </span>
 
-        <PageSlider
-          bookId={bookId}
-          cv={cv}
-          page={page}
-          pageCount={pageCount}
-          dir={dir}
-          dragging={dragging}
-          dragPage={dragPage}
-          onDragStart={onDragStart}
-          onDrag={onDrag}
-          onCommit={onCommit}
-        />
+        <div className="flex flex-1 max-md:order-first max-md:basis-full">
+          <PageSlider
+            bookId={bookId}
+            cv={cv}
+            page={page}
+            pageCount={pageCount}
+            dir={dir}
+            dragging={dragging}
+            dragPage={dragPage}
+            onDragStart={onDragStart}
+            onDrag={onDrag}
+            onCommit={onCommit}
+          />
+        </div>
+
+        <Button
+          variant="secondary"
+          data-role="display-toggle"
+          aria-expanded={displayOpen}
+          className={cn('text-sm', corrected && 'text-on-control-accent')}
+          onClick={onToggleDisplay}
+        >
+          {!corrected ? '보정' : peek ? '보정 · 원본 보는 중' : '보정 켜짐'}
+        </Button>
 
         <Button
           variant="secondary"

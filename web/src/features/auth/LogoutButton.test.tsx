@@ -319,6 +319,7 @@ describe('LogoutButton', () => {
         onToggleStrip: () => undefined,
         onToggleFullscreen: () => undefined,
         onToggleChrome: () => undefined,
+        onTogglePeek: () => undefined,
         onExit: () => undefined,
         onSetMode: () => undefined,
       })
