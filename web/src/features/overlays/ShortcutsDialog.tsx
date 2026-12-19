@@ -42,9 +42,9 @@ function shortcutEntries(): readonly Shortcut[] {
     { keys: commandKeyHint(), label: '커맨드 팔레트' },
     { keys: '1 2 3', label: '단면 / 양면 / 세로' },
     { keys: 'H', label: '컨트롤 표시 / 숨기기' },
-    { keys: 'B', label: '원본 / 보정 전환' },
     { keys: '좌 / 우 클릭', label: '이전 / 다음 페이지' },
     { keys: '가운데 클릭', label: '컨트롤 토글' },
+    { keys: 'B', label: '원본 / 보정' },
     { keys: '?', label: '키보드 단축키' },
   ]
 }

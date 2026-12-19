@@ -1304,12 +1304,12 @@ export function ViewerPage() {
           </span>
         )}
 
-      {/* At the top, clear of the quiet counter and of the opening hint. */}
+      {/* ui-spec §6.1: bottom-left, clear of the hint (centre) and the counter (right). */}
       {corrected && !chromeVisible && (
         <span
           data-role="display-badge"
           aria-hidden="true"
-          className="pointer-events-none absolute left-[14px] top-[10px] bg-bg px-2 py-1 text-xs tracking-[.06em] text-ink"
+          className="pointer-events-none absolute bottom-[10px] left-[14px] bg-bg px-2 py-1 text-xs tracking-[.06em] text-ink"
         >
           {peek ? "원본" : "보정 중"}
         </span>

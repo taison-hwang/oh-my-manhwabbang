@@ -63,9 +63,9 @@ describe('ShortcutsDialog (ui-spec §8.5)', () => {
       // E-27's three: the chrome is no longer summoned by the mouse moving, so
       // the sheet has to say what does summon it.
       '컨트롤 표시 / 숨기기',
-      '원본 / 보정 전환',
       '이전 / 다음 페이지',
       '컨트롤 토글',
+      '원본 / 보정',
       '키보드 단축키',
     ]
     const rendered = within(screen.getByTestId('shortcut-list'))
@@ -81,9 +81,9 @@ describe('ShortcutsDialog (ui-spec §8.5)', () => {
       'Esc',
       '1 2 3',
       'H',
-      'B',
       '좌 / 우 클릭',
       '가운데 클릭',
+      'B',
       '?',
     ]) {
       expect(screen.getByText(key)).toBeInTheDocument()
