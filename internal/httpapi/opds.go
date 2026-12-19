@@ -99,7 +99,7 @@ func (s *Server) handleOPDSCatalog(w http.ResponseWriter, r *http.Request) error
 			f.updated = root.updated
 		}
 		f.entries = append(f.entries, atomEntry{
-			id: root.id(), title: root.DisplayName(), updated: root.updated,
+			id: root.id(), title: root.DisplayName(), updated: root.updated, content: "컬렉션",
 			links: []atomLink{{rel: "subsection", typ: opdsNavigation, href: s.base + root.path()}},
 		})
 	}
@@ -135,7 +135,7 @@ func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request) error {
 		}
 		self := s.base + opdsBase + "/series/" + row.ID
 		e := atomEntry{
-			id: "urn:shelf:series:" + row.ID, title: row.DisplayName, updated: time.Unix(row.Mtime, 0),
+			id: "urn:shelf:series:" + row.ID, title: row.DisplayName, updated: time.Unix(row.Mtime, 0), content: "시리즈",
 			links: []atomLink{{rel: "subsection", typ: opdsAcquisition, href: self}},
 		}
 		if row.CoverKind != "" {

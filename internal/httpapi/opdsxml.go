@@ -46,9 +46,7 @@ func (f atomFeed) xml() []byte {
 	for _, e := range f.entries {
 		b.WriteString("<entry>\n")
 		writeAtomHead(&b, e.id, e.title, e.updated)
-		if e.content != "" {
-			b.WriteString(`<content type="text">` + xmlText(e.content) + "</content>\n")
-		}
+		b.WriteString(`<content type="text">` + xmlText(e.content) + "</content>\n")
 		writeAtomLinks(&b, e.links)
 		b.WriteString("</entry>\n")
 	}

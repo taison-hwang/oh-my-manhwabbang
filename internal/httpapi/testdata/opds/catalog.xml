@@ -10,6 +10,7 @@
 <id>urn:shelf:root:manga</id>
 <title>만화</title>
 <updated>2026-07-28T08:59:02Z</updated>
+<content type="text">컬렉션</content>
 <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/opds/v1.2/roots/manga"/>
 </entry>
 </feed>

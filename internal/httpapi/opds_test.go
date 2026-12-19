@@ -42,7 +42,7 @@ type parsedFeed struct {
 type parsedEntry struct {
 	ID      string       `xml:"http://www.w3.org/2005/Atom id"`
 	Title   string       `xml:"http://www.w3.org/2005/Atom title"`
-	Content string       `xml:"http://www.w3.org/2005/Atom content"`
+	Content *string      `xml:"http://www.w3.org/2005/Atom content"`
 	Links   []parsedLink `xml:"http://www.w3.org/2005/Atom link"`
 }
 type parsedLink struct {
@@ -74,6 +74,12 @@ func parseFeed(t *testing.T, body []byte) parsedFeed {
 	var f parsedFeed
 	if err := xml.Unmarshal(body, &f); err != nil {
 		t.Fatalf("the feed is not well-formed XML: %v\n%s", err, body)
+	}
+	for _, e := range f.Entries {
+		// RFC 4287 §4.1.2. SHELF has no page to offer as rel="alternate".
+		if e.Content == nil {
+			t.Errorf("entry %q has no atom:content", e.Title)
+		}
 	}
 	return f
 }
@@ -356,8 +362,8 @@ func TestOPDS_volumesThatCannotBeOpenedAreLeftOut(t *testing.T) {
 	// The index counts the hidden volume too, so a count here would promise one
 	// the series feed does not have.
 	for _, s := range root.Entries {
-		if s.Content != "" {
-			t.Errorf("%s says %q next to a feed that leaves volumes out", s.Title, s.Content)
+		if s.Content != nil && strings.ContainsAny(*s.Content, "0123456789") {
+			t.Errorf("%s says %q next to a feed that leaves volumes out", s.Title, *s.Content)
 		}
 	}
 	all := root.titles()
