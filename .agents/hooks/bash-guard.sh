@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # 셸 명령 직전(PreToolUse) 되풀이된 함정을 막는다. 막으면 끝 코드 2와 stderr로 고치는 방법을 돌려준다.
 # 규칙 문구로는 막지 못한 것만 담는다(jobtailor 워커 세션 측정, docs/dreaming/measurement.md).
-#   zsh에서 따옴표 없는 '='로 시작하는 낱말(echo ====, [ a == b ]): zsh가 명령 경로로 바꾸려다 "not found"로 실패
+#   zsh에서 따옴표 없는 '='로 시작하는 낱말(echo ====, [ a == b ]): zsh가 명령 경로로 바꾸려다 "not found"로 실패.
+#     Claude Code에는 막지 않고 '\='로 고친 명령(updatedInput)을 돌려준다. permissionDecision을 주지 않아 권한 판단은 고친
+#     명령으로 그대로 돈다. Codex는 updatedInput에 allow를 함께 요구해 승인을 건너뛰므로, Codex와 어느 쪽인지 모르는 입력은 막는다
 #   timeout으로 감싼 herdr-report: 관문 검사 도중 죽어 보고가 가지 않는다
 #   백그라운드 herdr-report(도구의 run_in_background, 끝의 &): 보고 시각이 다음 턴으로 밀려 Stop hook이 미보고로 본다
 #   커밋 검사 건너뛰기(core.hooksPath=/dev/null, --no-verify, commit -n. push의 -n은 dry-run이라 막지 않는다)
@@ -12,6 +14,7 @@
 #     파일(bash x.sh, ./x.sh)의 본문도 본다. HERDR_HEAVY_GUARD=0(환경 또는 harness.env)이면 보지 않는다
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
+import json
 import os
 import re
 import sys
@@ -39,6 +42,9 @@ SKIP_HOOKS = ere(r"core\.hooksPath=/dev/null|git[[:space:]][^;|&]*(commit|push)[
                  r"([^;|&]*[[:space:]])?-[aeiopqsvz]*n[a-zA-Z]*([[:space:]]|$)")
 MERGE_PIPE = ere(r"git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(merge|rebase)([[:space:]]([^;&|]|>&[0-9])*)?"
                  r"\|[^|;&][^;&|]*&&")
+# 이 구문 안에서는 plain_map이 따옴표·괄호의 짝을 셸처럼 읽지 못한다("$(echo " =a ")", ${(j: =:)a}, (( (1) == 1 )), =(cmd)).
+# 고치면 뜻이 바뀌거나 문법 오류가 나므로, 명령 어디에든 있으면 고치지 않고 막는다
+NO_FIX = re.compile(r"\$\(|`|\$\{|\(\(|\[\[|=\(")
 READ_JQ = ere(r"(herdr[[:space:]]+pane|hc)[[:space:]]+read([^;&|]|>&[0-9])*\|[[:space:]]*jq")
 # 무거운 명령: 브라우저를 띄우는 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사. 몇 개 파일만 고른 집중 실행은 통과한다
 OPTS = r"([[:space:]]+(-[^[:space:];&|]+|[0-9]*>&?[^[:space:];&|]*))*[[:space:]]*($|[;&|)])"
@@ -52,7 +58,14 @@ SCRIPT_HEAD = ere(r"^[[:space:];&|(]*((ba|z)?sh[[:space:]]+)?")
 
 
 def plain_of(cmd):
-    """히어독이 있으면 그 줄 뒤는 보지 않는다. 따옴표 구간은 한 글자(_)로, 주석은 지운다(구간을 통째로 지우면 git -C "$wt" commit의
+    o = plain_map(cmd)[0]
+    o = re.sub(r"\$?\(\([^)]*\)\)", "", o)
+    return re.sub(r"\[\[[^\]]*\]\]", "", o).rstrip("\n")
+
+
+def plain_map(cmd):
+    """(평문, 평문 각 글자의 원래 명령 위치). 평문은 아래처럼 만들고 $(( ))·[[ ]]는 아직 지우지 않는다.
+    히어독이 있으면 그 줄 뒤는 보지 않는다. 따옴표 구간은 한 글자(_)로, 주석은 지운다(구간을 통째로 지우면 git -C "$wt" commit의
     commit이 -C의 인자로 보인다). 명령 전체를 셸처럼 한 글자씩 읽는다: 줄마다 지우면 여러 줄에 걸친 '…' 안의 글자(awk의 $1 == "x")가
     밖으로 보이고, 정규식으로 한 번에 지우면 주석·\\' 의 짝 없는 작은따옴표가 다음 줄의 따옴표와 짝을 이뤄 명령을 가린다"""
     lines = []
@@ -61,15 +74,17 @@ def plain_of(cmd):
         if "<<" in line:
             break
     s = "\n".join(lines) + "\n"
-    o, i, prev, n = [], 0, " ", len(s)
+    o, at, i, prev, n = [], [], 0, " ", len(s)
     while i < n:
         c = s[i]
         if c == "\\":
-            i += 2
             o.append("_")
+            at.append(i)
+            i += 2
             prev = "_"
             continue
         if c == "'":
+            at.append(i)
             if prev == "$":
                 i += 1
                 while i < n:
@@ -87,6 +102,7 @@ def plain_of(cmd):
             prev = "_"
             continue
         if c == '"':
+            at.append(i)
             i += 1
             while i < n:
                 if s[i] == "\\":
@@ -104,10 +120,29 @@ def plain_of(cmd):
             i = n if j < 0 else j
             continue
         o.append(c)
+        at.append(i)
         prev = c
         i += 1
-    o = re.sub(r"\$?\(\([^)]*\)\)", "", "".join(o))
-    return re.sub(r"\[\[[^\]]*\]\]", "", o).rstrip("\n")
+    return "".join(o), at
+
+
+def zsh_eq_fixed(cmd):
+    """따옴표 밖에서 '='로 시작하는 낱말의 첫 '=' 앞에 \\를 넣은 명령. zsh·bash 모두 그 낱말을 글자 그대로 읽는다.
+    NO_FIX 구문이 없는 명령에만 쓴다(그 구문이 없으면 plain_map의 따옴표 구간이 셸과 같다)"""
+    t, at = plain_map(cmd)
+    hits, start = set(), 0
+    for line in t.split("\n"):
+        for m in ZSH_EQ.finditer(line):
+            hits.add(at[start + m.start() + len(m.group(1))])
+        start += len(line) + 1
+    for k in sorted(hits, reverse=True):
+        cmd = cmd[:k] + "\\" + cmd[k:]
+    return cmd
+
+
+def from_claude(d):
+    """Codex 입력에는 turn_id가 있고 기록이 ~/.codex 아래다. 어느 쪽인지 모르면 Claude로 보지 않는다"""
+    return "turn_id" not in d and "/.claude/" in h.jq_text(d.get("transcript_path"))
 
 
 def any_line(rx, text):
@@ -150,9 +185,13 @@ def main():
     bg = h.jq_text(h.jq_alt(ti.get("run_in_background"), False)) == "true"
     plain = plain_of(cmd)
 
+    fixed = None
     if os.path.basename(os.environ.get("SHELL", "")) == "zsh" and any_line(ZSH_EQ, plain):
-        deny("zsh는 따옴표 없이 '='로 시작하는 낱말(예: echo ====, [ \"$a\" == b ])을 명령 경로로 바꾸려다 실패한다. 구분선은 따옴표로 "
-             "감싸고(echo '===='), 비교는 [ \"$a\" = b ] 또는 [[ $a == b ]]를 쓴다.")
+        if from_claude(d) and isinstance(ti.get("command"), str) and not NO_FIX.search(cmd):
+            fixed = zsh_eq_fixed(cmd)
+        if fixed is None:
+            deny("zsh는 따옴표 없이 '='로 시작하는 낱말(예: echo ====, [ \"$a\" == b ])을 명령 경로로 바꾸려다 실패한다. 구분선은 따옴표로 "
+                 "감싸고(echo '===='), 비교는 [ \"$a\" = b ] 또는 [[ $a == b ]]를 쓴다.")
     if any_line(TIMEOUT, plain):
         deny("herdr-report를 timeout으로 감싸지 않는다. 관문 검사 도중 죽으면 보고가 가지 않는다. 검사가 오래 걸리면 "
              "herdr-report --bg \"[완료] …\"를 쓴다(곧바로 돌아온다).")
@@ -196,6 +235,15 @@ def main():
                  "\"${HERDR_ROLE:-$HERDR_PROJECT-verify}\" -- <명령>. 대기열 밖에서 돌리면 같은 기계의 다른 세션 실행과 겹쳐 메모리 부족으로 "
                  "세션들이 함께 죽는다. 몇 개 파일만 고른 집중 실행(vitest run <경로>, go test ./pkg -run X, flutter test <파일>)은 "
                  "그대로 돌려도 된다.")
+
+    if fixed is not None:
+        update = dict(ti, command=fixed)
+        with h.external():
+            sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "updatedInput": update,
+                "additionalContext": "bash-guard: zsh가 명령 경로로 바꾸려다 실패하는 따옴표 없는 '=' 낱말을 \\=로 고쳐 실행했다. "
+                                     "다음부터 구분선은 따옴표로 감싸고(echo '===='), 비교는 [ \"$a\" = b ]를 쓴다."}},
+                ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
