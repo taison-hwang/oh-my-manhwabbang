@@ -4,6 +4,7 @@
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
+| CFG-1 | 설정 | worker-1(t179) | 진행(경량, 배정 21:20) — 독립 검증 모델 gpt-6.2-astra → gpt-6.3-astra(high 유지). 사용자 요청 12-19 21:19(Commander 경유). harness.env 한 줄, 커밋 안 함(기존 미커밋 변경은 사용자 결정 대기) | 없음 | 식별자 근거 ~/.codex/models_cache.json slug gpt-6.3-astra |
 | SG-1-CONFIRM | SG-A | worker-2(t15r) | 완료 | SG-1·SGI-1·2 병합됨 | main ccf3575 검사 PASS, 사용자 결정과 설계 구분 확정 |
 | SGI-3 | SG-B | worker-2(t15r) | 병합됨 main dd084ba([병합완료] 02:44, 검사 PASS dd084ba, 판정 PASS 2a1c116 — range-diff 10커밋 같음). worktree·브랜치 정리, 스위치 꺼짐·운영 미반영 | SG-1-CONFIRM·SGI-1·2 | 경과: 첫 배정 ISSUES 3회 소진 → r2(00:16) 789d396 ERROR(한도, 미산입) → 1회째 ISSUES(arch A-23 문장) → 2a1c116 PASS. verify/SGI-3-2a1c116f68da-2.md |
 | SGI-4 | SG-B | worker-2(t15r) | 병합됨 main 2a32cba([병합완료] 06:52, 검사 PASS 2a32cba, 판정 PASS cb252cb — range-diff 같음) | SGI-3 dd084ba | 경과: 9914d8e ERROR(시간 초과, 미산입) → 1회째 ISSUES → cb252cb PASS. 22파일, arch A-25, 운영 미반영 |
@@ -20,6 +21,7 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | OPS-6 기동 뒤 확인·계약 11·12 실계정 확인 | 사용자의 books 운영 기동(OPS-6 결정 B '기동은 사용자가 운영을 올릴 때'), 그 뒤 실계정 조작 | 12-03 05:01(auth 중단 보류) → 10:43 auth 보류 사유 해소 | 사용자가 books 운영을 올렸다고 알림 | 없음(사용자 조작) | 기동 알림 뒤 경량 배정: 공개 주소 응답·로그인 화면 방식 버튼 3개·가입 신청 링크 읽기 전용 확인. 실계정 가입 신청·승인·알림, 실제 Google/Kakao 로그인·프로필·login_provider 수신은 사용자 조작. uni-auth 운영에 대한 자동 시험(idp_hint 리다이렉트 포함)은 사전 조율 없이 하지 않는다. 경과: 05:01 uni-auth 중단(discovery 502, *-prd 7개 부재) 안내로 보류 → 10:26 서비스 기동만 보고 → **10:43 최종 회신(전달받은 보고)**: f4c6581/final4b 운영, 컨테이너 7개 runtime ID·5종 이미지 inspect 일치·healthy·discovery 200, password login→code→token→profile/userinfo R1 1회 rc 0(login_provider=password, linked_providers=[]), 임시 identity/client 정리 순증 0·audit +2, 재시작 없음, 독립 검증 PASS @f4c6581. 범위 밖: 실제 Google/Kakao·실브라우저·ID token 서명 — books 수신 완료 아님. 01:13경 중단 원인·주체 미상. 근거(uni-auth): handoff/uni-auth/prod-r1/result.md, verify/PROD-R1-SMOKE-f4c6581c8705-2.md. books 읽기 전용(10:43): :9910·:9909 리스너 없음, shelf·books 컨테이너 없음 — 운영 꺼짐, 그래서 books 운영 쪽 실행 확인은 0건. 회신은 기동·재시작·배포·계정 변경 승인을 대신하지 않는다. shelf.books.yaml OPS-6 변경 그대로 |
+| CFG-1 | 세션 worker-1(t179) 결과 보고 | 21:20 | [진행] CFG-1 결과 보고 | 2026-12-19T22:20 (예측 10분, 한 줄 설정) | hc read t179로 진행 확인 |
 | (미배정) | 사용자 조작: 실제 계정으로 로그인 → 뷰어 → 로그아웃 → 다시 로그인 | 11-23 20:52 | 사용자가 했다고 알림 | 없음(사용자 조작) | 운영 로그·auth.db 읽기 전용 확인을 경량으로 배정 |
 
 ## 종료 보고 확인
