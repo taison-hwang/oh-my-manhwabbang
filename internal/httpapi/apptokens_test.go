@@ -354,6 +354,21 @@ func TestAppTokens_openNothingButTheCatalogue(t *testing.T) {
 	}
 }
 
+// No page under /opds/ shows the role, so only the gate itself can tell.
+func TestAppTokens_anAdministratorsTokenIsNotAnAdministrator(t *testing.T) {
+	e, f := newOIDCEnv(t, withOPDS())
+	tok := issueToken(e, signedIn(t, e, f, subAdmin), "x")
+	r := httptest.NewRequest(http.MethodGet, opdsCatalogURL, nil)
+	withBasic(tok.Token)(r)
+	var got principal.Principal
+	e.srv.serveOPDSWithAppToken(httptest.NewRecorder(), r, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, _ = principal.From(r.Context())
+	}))
+	if want := (principal.Principal{Sub: subAdmin}); got != want {
+		t.Errorf("the principal = %+v, want %+v", got, want)
+	}
+}
+
 func TestAppTokens_twoUsersWithDifferentProgressGetTheSameFeeds(t *testing.T) {
 	e, f := newOIDCEnv(t, withOPDS())
 	a := issueToken(e, signedIn(t, e, f, subReader), "a").Token

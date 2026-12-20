@@ -158,17 +158,20 @@ func TestAppToken_tenPerUserEvenWhenCreatedTogether(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	mustToken(t, s, "sub-b", "another user's own ten")
 	list, err := s.AppTokens(ctx, "sub-a")
 	if err != nil || made.Load() != MaxAppTokens || len(list) != MaxAppTokens || full.Load() != 40-MaxAppTokens {
 		t.Fatalf("%d made, %d refused, %d stored, %v", made.Load(), full.Load(), len(list), err)
 	}
-	mustToken(t, s, "sub-b", "another user's own ten")
 	if err := s.RevokeAppToken(ctx, "sub-a", list[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := mustToken(t, s, "sub-a", "in the freed place")
-	if again.ID <= list[0].ID {
-		t.Errorf("id %d was used before", again.ID)
+	last, _ := mustToken(t, s, "sub-a", "in the freed place")
+	if err := s.RevokeAppToken(ctx, "sub-a", last.ID); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := mustToken(t, s, "sub-a", "again"); again.ID <= last.ID {
+		t.Errorf("id %d was used before; a stale revoke would delete this token", again.ID)
 	}
 }
 
