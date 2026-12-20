@@ -306,10 +306,10 @@ reader:
 #  travels with every request, so use it over HTTPS or on a network you trust.
 #
 #  With auth.mode "oidc", readers log in with an app token instead: each user
-#  makes their own (POST <base_path>/api/app-tokens), at most 10, and the token
+#  makes their own in the app (설정 > 리더용 앱 토큰), at most 10, and the token
 #  goes in the reader's password field with any user name.  It opens /opds/ for
 #  reading and nothing else, does not expire, and stops working as soon as it is
-#  deleted or its owner is no longer allowed in.
+#  revoked or its owner is no longer allowed in.
 #
 #  Older versions of SHELF reject this block: remove it before downgrading.
 opds:

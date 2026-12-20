@@ -355,11 +355,12 @@ one back every 12 seconds; with none left the answer is `429` until the next one
 comes back. The web login and a reader that has already got in are not affected.
 
 With `auth.mode: oidc`, readers use an **app token** instead of a password. Each
-user makes their own, at most 10, through `POST /api/app-tokens`; there is no
-screen for it yet. The value is shown once, in that answer, and the server keeps
-only its hash. A token opens `/opds/` for reading and nothing else, and it does
-not expire: delete the token of a reader you lose. It stops working at once when
-it is deleted or its owner is no longer allowed in, and removing a member deletes
+user makes their own, at most 10, in the app under **설정 › 리더용 앱 토큰**,
+which also shows the catalogue address to enter. The value is shown once, right
+after it is made, and the server keeps only its hash. A token opens `/opds/` for
+reading and nothing else. It does not expire and logging out does not end it:
+revoke (**폐기**) the token of a reader you lose. It stops working at once when
+it is revoked or its owner is no longer allowed in, and removing a member deletes
 their tokens.
 
 ### Where things live
