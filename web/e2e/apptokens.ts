@@ -162,6 +162,52 @@ export function appTokenCases({ signIn, basePath, keep, shotPath }: AppTokenTool
     expect(writes, 'no write went out on reconnecting').toEqual([])
   })
 
+  for (const write of ['create', 'revoke'] as const) {
+    test(`(o4) @opds the list read right after a ${write} drops, and is right again once back online`, async ({
+      page,
+      context,
+    }) => {
+      expectConsoleError(page, /ERR_INTERNET_DISCONNECTED/, 'the list read this case cuts off')
+      await signIn(page, 'bob')
+      const panel = await openPanel(page)
+      if (write === 'revoke') {
+        await create(panel, '거실')
+        await panel.getByRole('button', { name: '닫기' }).click()
+        await expect(panel.getByRole('listitem')).toHaveCount(1)
+      } else {
+        await expect(panel.getByText('만든 토큰이 없습니다.')).toBeVisible()
+      }
+      const api = '**/api/app-tokens'
+      let cut = false
+      await page.route(api, async (route) => {
+        if (route.request().method() === 'GET' && !cut) {
+          cut = true
+          await context.setOffline(true)
+        }
+        await route.continue()
+      })
+      if (write === 'create') {
+        const value = await create(panel, '거실')
+        await panel.getByRole('button', { name: '닫기' }).click()
+        expect(value).not.toBe('')
+      } else {
+        await panel.getByRole('button', { name: '거실 폐기', exact: true }).click()
+        await panel.getByRole('button', { name: '거실 폐기 확인' }).click()
+      }
+      await expect.poll(() => cut).toBe(true)
+      await page.waitForTimeout(1000)
+      await page.unroute(api)
+      await context.setOffline(false)
+      if (write === 'create') await expect(panel.getByRole('listitem').filter({ hasText: '거실' })).toHaveCount(1)
+      else await expect(panel.getByText('만든 토큰이 없습니다.')).toBeVisible()
+      if (write === 'create') {
+        await panel.getByRole('button', { name: '거실 폐기', exact: true }).click()
+        await panel.getByRole('button', { name: '거실 폐기 확인' }).click()
+        await expect(panel.getByRole('listitem')).toHaveCount(0)
+      }
+    })
+  }
+
   test('(o3) @opds at 400px nothing overflows, every word is readable, and the value copies by hand', async ({ page }) => {
     // Plain http on a LAN is not a secure context, and there the browser has no clipboard.
     await page.addInitScript(() => {

@@ -315,10 +315,38 @@ describe('AppTokensPanel: a browser that says it is offline', () => {
       expect(requests).toContain('DELETE 3')
     })
     expect(li.getByRole('button', { name: '취소' })).toBeDisabled()
+    onlineManager.setOnline(true)
     answer()
     await waitFor(() => {
       expect(screen.queryByText('침실 리더')).toBeNull()
     })
+  })
+})
+
+describe('AppTokensPanel: the list after a write', () => {
+  it('is read again once the browser is back online', async () => {
+    serve()
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('침실 리더')
+    onlineManager.setOnline(false)
+    await user.type(nameField(), '새 리더{Enter}')
+    await screen.findByLabelText('토큰 값')
+    expect(screen.queryByText('새 리더')).toBeNull()
+    onlineManager.setOnline(true)
+    expect(await screen.findByText('새 리더')).toBeInTheDocument()
+  })
+
+  it('that cannot be read after a write that worked says so, beside the rows it has', async () => {
+    serve()
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('침실 리더')
+    server.use(http.get(URL_, refuse(404, 'not_found', 'opds_disabled')))
+    await user.type(nameField(), '새 리더{Enter}')
+    await screen.findByLabelText('토큰 값')
+    expect(await screen.findByRole('alert')).toHaveTextContent('목록을 불러오지 못했습니다')
+    expect(screen.getByText('침실 리더')).toBeInTheDocument()
   })
 })
 

@@ -2466,8 +2466,10 @@ pixel baselines (no-auth scenes) included.
   is gone, so it is never lost.
 - **Refusals** are `role="alert"` beside the form, and the typed name stays: ten tokens already
   (`토큰은 10개까지 만들 수 있습니다. 쓰지 않는 토큰을 폐기한 뒤 다시 만드세요.`), a bad name, no connection, any
-  other failure. A list that cannot be read says so instead of looking empty. Every request goes out when it is made, offline
-  too, and fails there: none is held to be sent on reconnecting, after `취소` or with the dialog closed. While a `폐기`
+  other failure. A list that cannot be read says so instead of looking empty. A create or `폐기` goes out when it is made, offline
+  too, and fails there: none is held to be sent on reconnecting, after `취소` or with the dialog closed. The list
+  read waits while offline and runs again on reconnecting; after a write that worked, a list that cannot be read
+  says so beside the rows it has. While a `폐기`
   is under way its `취소` cannot be pressed. `403` is the auth host's to answer
   (§8.7).
 - At 400 px the section does not overflow the dialog: the address wraps, the value scrolls inside its field.

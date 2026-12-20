@@ -849,8 +849,8 @@ export function appTokensOn(status: AuthStatus | undefined): boolean {
 export function useAppTokens(options: EnabledOption = {}): UseQueryResult<AppTokensResponse> {
   return useQuery({
     queryKey: queryKeys.appTokens,
+    // Not 'always' as the writes are: offline the read waits and runs again on reconnecting.
     queryFn: ({ signal }) => getAppTokens({ signal }),
-    networkMode: 'always',
     enabled: options.enabled ?? true,
     retry: retryQuery,
     staleTime: 0,
