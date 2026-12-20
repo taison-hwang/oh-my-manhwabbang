@@ -249,7 +249,8 @@ export function AppTokensPanel() {
         </p>
       )}
 
-      {tokens.isError && (
+      {/* A list already drawn stays; a failed refresh behind it would repeat the form's reason. */}
+      {tokens.isError && tokens.data === undefined && (
         <p role="alert" className="text-xs text-accent-text">
           토큰 목록을 불러오지 못했습니다.
         </p>

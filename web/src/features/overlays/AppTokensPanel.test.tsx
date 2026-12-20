@@ -239,6 +239,23 @@ describe('AppTokensPanel: refusals keep the typed name', () => {
     expect(screen.queryByLabelText('토큰 값')).toBeNull()
   })
 
+  it('without a connection, says so once and keeps the list it has', async () => {
+    serve()
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('침실 리더')
+    server.use(
+      http.post(URL_, () => HttpResponse.error()),
+      // Answered at once: a dropped connection is retried for seconds before the list fails.
+      http.get(URL_, refuse(404, 'not_found', 'opds_disabled')),
+    )
+    await user.type(nameField(), '새 리더{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('보내지 못했습니다')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByText('침실 리더')).toBeInTheDocument()
+  })
+
   it.each([
     ['empty', '   '],
     ['41 characters', '가'.repeat(41)],
