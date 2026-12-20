@@ -461,9 +461,8 @@ auth:                        # NFR-SEC-002. Omit the whole block to disable auth
 
 opds:                        # AMENDMENT A-26 (ruling E-76).
   enabled: false             # true opens the read-only /opds/v1.2/ catalogue (§7.14). default false.
-                             #   In auth.mode "oidc" true is a startup error (exit 2) until the
-                             #   app tokens of stage 2 exist. Older binaries reject this key:
-                             #   remove the block before downgrading.
+                             #   In auth.mode "oidc" readers sign in with app tokens (A-27, §7.12).
+                             #   Older binaries reject this key: remove the block before downgrading.
 
 log:
   level: "info"              # debug | info | warn | error       NFR-OPS-005
