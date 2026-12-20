@@ -95,15 +95,15 @@ AVIF_ARTEFACTS   := $(foreach t,$(LINUX_TARGETS),dist/shelf-$(VERSION)-$(subst /
 # names no size at all. Measured on linux/amd64 with this recipe's own flags and
 # go1.26.10 — these are MEASURED_* below, and `release` re-measures them:
 #
-#     default (noavif, static)   33 927 330   SPA + SQLite + codecs + pdfium
-#     + AVIF  (`-avif` variant)  35 508 489   AVIF = 1 581 159  (FR-IDX-011, 필수)
-#     -tags "noavif nopdf"       23 408 802   PDF  = 10 518 528 (FR-SRV-006, 필수)
+#     default (noavif, static)   33 980 578   SPA + SQLite + codecs + pdfium
+#     + AVIF  (`-avif` variant)  35 561 737   AVIF = 1 581 159  (FR-IDX-011, 필수)
+#     -tags "noavif nopdf"       23 462 050   PDF  = 10 518 528 (FR-SRV-006, 필수)
 #
 # Both deltas are against the default. (E-19's table also had an AVIF-enabled
 # `-tags nopdf` row, which is where arch §1.2's smaller PDF figure comes from; no
 # shipped artefact is built that way, so it is no longer measured.)
 #
-# E-78 §5 leaves 151 390 bytes over the default build above, about 0.4%. E-19's
+# E-78 §5 leaves 98 142 bytes over the default build above, about 0.3%. E-19's
 # 32 MiB had been headroom over a build 7.4 MB smaller than the 2026-10-26 one —
 # most of the difference is the vendored fonts that E-46, E-53 and E-55 added —
 # and the 1% it still left after E-63 stopped embedding the SPA's JS and CSS
@@ -138,9 +138,9 @@ SIZE_BUDGET := 34078720
 # `make release MEASURED_CHECK=0` waives it for one run. `:=`, not `?=`, so an
 # exported MEASURED_CHECK in someone's environment cannot waive it for every run.
 MEASURED_TOOLCHAIN := go1.26.10
-MEASURED_DEFAULT   := 33927330
-MEASURED_AVIF      := 35508489
-MEASURED_NOPDF     := 23408802
+MEASURED_DEFAULT   := 33980578
+MEASURED_AVIF      := 35561737
+MEASURED_NOPDF     := 23462050
 MEASURED_SLACK     := 4096
 MEASURED_CHECK     := 1
 
