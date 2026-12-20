@@ -25,6 +25,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) error 
 			st.Authenticated = true
 			st.User = &AuthUser{Sub: p.Sub, IsAdmin: p.Admin}
 			st.ProfilesCollected = s.oidc.ProfileEnabled()
+			st.AppTokens = s.cfg.OPDS.Enabled
 			if signups := s.oidc.Signups(); signups != nil {
 				_, unread, err := signups.Notifications(r.Context(), p.Sub)
 				if err != nil {

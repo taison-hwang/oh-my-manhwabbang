@@ -2,6 +2,7 @@ import { AccountPanel } from '../auth/AccountPanel'
 import { useIsAdmin } from '../auth/useIsAdmin'
 import { Button } from '../../components/ds/Button'
 import { Dialog } from '../../components/ds/Dialog'
+import { AppTokensPanel } from './AppTokensPanel'
 import { CachePanel } from './CachePanel'
 import { MembersPanel } from './MembersPanel'
 import { ProgressPanel } from './ProgressPanel'
@@ -60,6 +61,9 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
 
       {/* Last by ruling E-68 §2.2. It reads nothing until a button is pressed. */}
       <ProgressPanel />
+
+      {/* Self-hides unless the server has app tokens for OPDS readers (A-27). */}
+      <AppTokensPanel />
 
       <AccountPanel />
     </Dialog>

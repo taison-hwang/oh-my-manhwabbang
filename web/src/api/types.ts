@@ -850,6 +850,8 @@ export interface AuthStatus {
   user?: AuthUser
   /** Ruling E-80, MB-6: with a session, while display profiles are collected; absent otherwise. */
   profiles_collected?: true
+  /** A-27: with a session, while this server has app tokens for OPDS readers; absent otherwise. */
+  app_tokens?: true
 }
 
 export interface AuthUser {

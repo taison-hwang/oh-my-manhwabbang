@@ -9,6 +9,9 @@
 
 import { ApiError, codeForStatus, parseErrorEnvelope } from './errors'
 import type {
+  AppTokenCreated,
+  AppTokenCreateRequest,
+  AppTokensResponse,
   AuthStatus,
   MemberEntry,
   MembersResponse,
@@ -49,6 +52,8 @@ import type {
   SettingsUpdate,
 } from './types'
 import {
+  appTokensUrl,
+  appTokenUrl,
   memberUrl,
   membersUrl,
   notificationsSeenUrl,
@@ -518,6 +523,18 @@ export function getCacheUsage(options?: RequestOptions): Promise<CacheUsage> {
 
 export function getMembers(options?: RequestOptions): Promise<MembersResponse> {
   return requestJson<MembersResponse>(membersUrl(), options)
+}
+
+export function getAppTokens(options?: RequestOptions): Promise<AppTokensResponse> {
+  return requestJson<AppTokensResponse>(appTokensUrl(), options)
+}
+
+export function createAppToken(body: AppTokenCreateRequest): Promise<AppTokenCreated> {
+  return requestJson<AppTokenCreated>(appTokensUrl(), { method: 'POST', body })
+}
+
+export function revokeAppToken(id: number): Promise<void> {
+  return requestVoid(appTokenUrl(id), { method: 'DELETE' })
 }
 
 export function addMember(body: { sub: string; note: string }): Promise<MemberEntry> {

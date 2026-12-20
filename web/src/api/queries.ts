@@ -35,6 +35,9 @@ import { flushSync } from 'react-dom'
 
 import {
   cancelScan,
+  createAppToken,
+  getAppTokens,
+  revokeAppToken,
   clearSignupRejection,
   decideSignup,
   getNotifications,
@@ -79,6 +82,8 @@ import {
 } from './client'
 import { type ApiError, ImageQueuedError, isApiError, isImageQueuedError } from './errors'
 import type {
+  AppTokenCreated,
+  AppTokensResponse,
   AuthStatus,
   BookCover,
   BookCoverResult,
@@ -202,6 +207,7 @@ export const queryKeys = {
   settings: SETTINGS_QUERY_KEY,
   cache: { usage: ['cache', 'usage'] as const },
   members: ['members'] as const,
+  appTokens: ['app-tokens'] as const,
   signups: ['signups'] as const,
   notifications: ['notifications'] as const,
   scan: {
@@ -830,6 +836,44 @@ export function useSetMemberAdmin(): UseMutationResult<
   { sub: string; admin: boolean }
 > {
   return useMembersMutation(({ sub, admin }) => setMemberAdmin(sub, admin))
+}
+
+// ---------------------------------------------------------------------------
+// App tokens for OPDS readers (A-27; ui-spec §8.9)
+// ---------------------------------------------------------------------------
+
+export function appTokensOn(status: AuthStatus | undefined): boolean {
+  return status?.mode === 'oidc' && status.app_tokens === true
+}
+
+export function useAppTokens(options: EnabledOption = {}): UseQueryResult<AppTokensResponse> {
+  return useQuery({
+    queryKey: queryKeys.appTokens,
+    queryFn: ({ signal }) => getAppTokens({ signal }),
+    enabled: options.enabled ?? true,
+    retry: retryQuery,
+    staleTime: 0,
+  })
+}
+
+/** `gcTime: 0`: the answer carries the token's value, which must not outlive the panel. */
+export function useCreateAppToken(): UseMutationResult<AppTokenCreated, Error, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => createAppToken({ name }),
+    gcTime: 0,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.appTokens })
+    },
+  })
+}
+
+export function useRevokeAppToken(): UseMutationResult<void, Error, number> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: revokeAppToken,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.appTokens }),
+  })
 }
 
 // ---------------------------------------------------------------------------

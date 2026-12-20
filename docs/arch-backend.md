@@ -3404,6 +3404,10 @@ interface AppTokenCreated extends AppTokenEntry {
   another user's. An id that is not the caller's is `404`, as is an unknown one.
 * The two writes need the same-origin check (`403 cross_origin`) and no re-authentication, as the caller's own
   notifications do (A-23): re-authentication guards administrator writes (E-74 §2.9).
+* `AuthStatus` gains `app_tokens?: true`: present only on a response with a session (`user` present) while these
+  routes are on, absent otherwise, so every other server sends the status body byte for byte as before. The app draws
+  the token screen (ui-spec §8.9) by it: asking `/api/app-tokens` instead would leave a `404` in the browser console of
+  every server with the catalogue off.
 * `token` is in the `201` body and in no other response; that response is `Cache-Control: private, no-store`.
 * The eleventh token is `409 conflict` with `detail.reason: "token_limit"`. A bad `name` or `id` is `400 bad_request`.
 * A create whose caller was removed while it waited is `403 forbidden`, `detail.reason: "not_allowed"`.

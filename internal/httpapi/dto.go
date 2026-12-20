@@ -523,6 +523,8 @@ type AuthStatus struct {
 	// ProfilesCollected: ruling E-80, MB-6. Only with a session and only true, so
 	// a server that collects nothing sends the body it sent before the field.
 	ProfilesCollected bool `json:"profiles_collected,omitempty"`
+	// AppTokens: amendment A-27. Only with a session and only true, as above.
+	AppTokens bool `json:"app_tokens,omitempty"`
 }
 
 // AuthUser is the signed-in uni-auth user of `auth.mode: oidc` (A-20). The

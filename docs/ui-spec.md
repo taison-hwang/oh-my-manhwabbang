@@ -1817,7 +1817,7 @@ the thumbnail strip. `role="group"`, named `표시 보정`. It changes how the p
 - Off for every book until the reader turns it on. The setting is per book and per browser (`localStorage`
   `shelf.display`), never sent to the server.
 - Changes — applied, original, nothing to correct — go to the viewer's existing status region (`viewer-status`).
-- On narrow screens the panel and the thumbnail strip are not open at the same time, and at 400px the panel does not
+- At every width the panel and the thumbnail strip are not open at the same time (opening one closes the other), and at 400px the panel does not
   overflow the bar.
 - The rules for the levels, storage and limits are in decisions.md E-77 and the criteria it links.
 
@@ -2439,6 +2439,36 @@ goes to 0). Each row shows its kind, the request's `sub` (whole) and when it was
   `거절 해제` (same re-authentication); after it the row leaves the list and that person sees the request page on
   their next visit. Adding a rejected person through 회원 추가 lets them in at once.
 - The audit list names the new actions: `approve_signup` `가입 승인`, `reject_signup` `가입 거절`, `clear_signup_rejection` `거절 해제`; an `add` from a request reads `추가` as before.
+
+### 8.9 App tokens for OPDS readers (`auth.mode: oidc` with `opds.enabled` — E-76, A-27)
+
+설정 › **리더용 앱 토큰** (`AppTokensPanel`), right before 계정, for every signed-in member, administrators or not. It is
+drawn only while `GET /api/auth/status` says `app_tokens: true`. Every other server — no-auth, password, oidc with the
+catalogue off — draws nothing here, asks `/api/app-tokens` for nothing, and its other screens do not change, the
+pixel baselines (no-auth scenes) included.
+
+| Part | What it shows |
+|---|---|
+| Intro | What a token is for, then: `토큰은 만료되지 않고, 로그아웃해도 계속 쓸 수 있습니다. 리더를 잃어버리면 그 토큰을 폐기하세요.` |
+| 리더에 넣을 값 | **피드 주소**: `{origin}{base_path}/opds/v1.2/catalog`, selectable whole · **사용자 이름**: `아무 값이나 넣으세요. 비워 두면 안 됩니다.` · **비밀번호**: `여기서 만든 토큰` |
+| Form | `토큰 이름` (1–40 characters, which reader it is for) and `만들기` |
+| The new value | In the form's place, once: `토큰 값` in a read-only field, `복사`, `닫기`, and `이 값은 지금만 볼 수 있습니다. 닫으면 다시 볼 수 없습니다.` |
+| List | The caller's own tokens, newest first: the name and `{date}에 만듦`, and `폐기`. Empty: `만든 토큰이 없습니다.` |
+
+- **The value is seen once.** It lives in the panel's own state only: `닫기`, closing the dialog or a reload drops
+  it. It is never put in storage, a URL, a log or an error text, and the list never carries it. The form stays away
+  while the value shows, so a second create cannot replace one not copied yet.
+- **Copying.** When the value appears its field takes the focus with the whole value selected, and focusing it again
+  selects it again. `복사` says `복사했습니다`. Where the browser gives no clipboard (plain http on a LAN) or
+  refuses, it selects the value and says `선택해 두었습니다. 직접 복사하세요.`
+- **폐기** asks once more in the row (`폐기 확인`, `취소`), as removing a member does, and the reader's next request is
+  refused. The focus goes to `취소`, back to `폐기` when cancelled or refused, and to the section's title once the row
+  is gone, so it is never lost.
+- **Refusals** are `role="alert"` beside the form, and the typed name stays: ten tokens already
+  (`토큰은 10개까지 만들 수 있습니다. 쓰지 않는 토큰을 폐기한 뒤 다시 만드세요.`), a bad name, no connection, any
+  other failure. A list that cannot be read says so instead of looking empty. `403` is the auth host's to answer
+  (§8.7).
+- At 400 px the section does not overflow the dialog: the address wraps, the value scrolls inside its field.
 
 ---
 

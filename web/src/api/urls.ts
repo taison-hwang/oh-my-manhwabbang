@@ -318,6 +318,20 @@ export function cacheUsageUrl(): string {
   return apiUrl('/cache/usage')
 }
 
+/** `GET`/`POST /api/app-tokens` — A-27, only while `AuthStatus.app_tokens`. */
+export function appTokensUrl(): string {
+  return apiUrl('/app-tokens')
+}
+
+export function appTokenUrl(id: number): string {
+  return apiUrl(`/app-tokens/${String(id)}`)
+}
+
+/** Where an OPDS reader starts (arch §7.14); the app only shows it. */
+export function opdsCatalogUrl(): string {
+  return `${getBasePath()}/opds/v1.2/catalog`
+}
+
 /** `GET`/`POST /api/members` — ruling E-79, `auth.mode: oidc` only. */
 export function membersUrl(): string {
   return apiUrl('/members')
