@@ -126,6 +126,7 @@ function TokenRow({ token, busy, onRevoke }: TokenRowProps) {
             <Button
               variant="ghost"
               data-focus
+              disabled={busy}
               onClick={() => {
                 setConfirming(false)
               }}

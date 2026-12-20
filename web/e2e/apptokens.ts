@@ -100,8 +100,12 @@ export function appTokenCases({ signIn, basePath, keep, shotPath }: AppTokenTool
     })
   }
 
-  test('(o2) @opds the eleventh token and a server error say why and keep the name', async ({ page }) => {
+  test('(o2) @opds the eleventh token, a server error and no connection say why and keep the name', async ({
+    page,
+    context,
+  }) => {
     expectConsoleError(page, /status of (409|500)/, 'the refusals this case provokes')
+    expectConsoleError(page, /ERR_INTERNET_DISCONNECTED/, 'the writes sent while offline')
     await signIn(page, 'alice')
     const panel = await openPanel(page)
     for (let i = 1; i <= 10; i++) {
@@ -131,6 +135,31 @@ export function appTokenCases({ signIn, basePath, keep, shotPath }: AppTokenTool
     await panel.getByRole('button', { name: '만들기' }).click()
     keep(await panel.getByLabel('토큰 값').inputValue())
     await expect(panel.getByRole('alert')).toHaveCount(0)
+    await panel.getByRole('button', { name: '닫기' }).click()
+
+    // Offline, a write fails where it is seen and is not sent later, after 취소 or a closed dialog.
+    const writes: string[] = []
+    page.on('request', (r) => {
+      if (r.url().includes('/api/app-tokens') && r.method() !== 'GET') writes.push(r.method())
+    })
+    await context.setOffline(true)
+    await name.fill('오프라인 리더')
+    await panel.getByRole('button', { name: '만들기' }).click()
+    await expect(panel.getByRole('alert')).toContainText('보내지 못했습니다')
+    await expect(name).toHaveValue('오프라인 리더')
+    const revoke = panel.getByRole('button', { name: '토큰 1 폐기', exact: true })
+    await revoke.click()
+    await panel.getByRole('button', { name: '토큰 1 폐기 확인', exact: true }).click()
+    await expect(panel.getByRole('alert')).toContainText('보내지 못했습니다')
+    await expect(revoke).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: '설정' })).toHaveCount(0)
+    await context.setOffline(false)
+    writes.length = 0
+    await page.waitForTimeout(1500)
+    const list = await page.evaluate(async (url) => (await (await fetch(url)).json()) as { tokens: unknown[] }, `${basePath}/api/app-tokens`)
+    expect(list.tokens, 'nothing was made or revoked on reconnecting').toHaveLength(10)
+    expect(writes, 'no write went out on reconnecting').toEqual([])
   })
 
   test('(o3) @opds at 400px nothing overflows, every word is readable, and the value copies by hand', async ({ page }) => {

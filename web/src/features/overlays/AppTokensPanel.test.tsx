@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -23,6 +23,7 @@ afterEach(() => {
   server.resetHandlers()
   resetBasePath()
   vi.restoreAllMocks()
+  onlineManager.setOnline(true)
 })
 afterAll(() => {
   server.close()
@@ -257,6 +258,50 @@ describe('AppTokensPanel: refusals keep the typed name', () => {
     mount()
     expect(await screen.findByRole('alert')).toHaveTextContent('목록을 불러오지 못했습니다')
     expect(screen.queryByText('만든 토큰이 없습니다.')).toBeNull()
+  })
+})
+
+describe('AppTokensPanel: a browser that says it is offline', () => {
+  // Held writes would be sent on reconnecting, after 취소 or with the dialog closed.
+  it('sends the create at once and shows its answer', async () => {
+    serve()
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('침실 리더')
+    onlineManager.setOnline(false)
+    await user.type(nameField(), '새 리더{Enter}')
+    expect(await screen.findByLabelText('토큰 값')).toHaveValue(VALUE)
+    expect(requests).toContain('POST 새 리더')
+  })
+
+  it('sends the 폐기 at once, and 취소 cannot be pressed while it is under way', async () => {
+    serve()
+    let answer: () => void = () => undefined
+    server.use(
+      http.delete(`${URL_}/:id`, async ({ params }) => {
+        requests.push(`DELETE ${String(params.id)}`)
+        await new Promise<void>((resolve) => {
+          answer = resolve
+        })
+        tokens = tokens.filter((t) => t.id !== Number(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('침실 리더')
+    onlineManager.setOnline(false)
+    const li = within(screen.getByText('침실 리더').closest('li') as HTMLElement)
+    await user.click(li.getByRole('button', { name: '침실 리더 폐기' }))
+    await user.click(li.getByRole('button', { name: '침실 리더 폐기 확인' }))
+    await waitFor(() => {
+      expect(requests).toContain('DELETE 3')
+    })
+    expect(li.getByRole('button', { name: '취소' })).toBeDisabled()
+    answer()
+    await waitFor(() => {
+      expect(screen.queryByText('침실 리더')).toBeNull()
+    })
   })
 })
 

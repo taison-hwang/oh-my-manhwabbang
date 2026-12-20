@@ -850,6 +850,7 @@ export function useAppTokens(options: EnabledOption = {}): UseQueryResult<AppTok
   return useQuery({
     queryKey: queryKeys.appTokens,
     queryFn: ({ signal }) => getAppTokens({ signal }),
+    networkMode: 'always',
     enabled: options.enabled ?? true,
     retry: retryQuery,
     staleTime: 0,
@@ -861,6 +862,9 @@ export function useCreateAppToken(): UseMutationResult<AppTokenCreated, Error, s
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (name: string) => createAppToken({ name }),
+    // Offline, the default holds a write and sends it on reconnecting: after 취소, or with the
+    // panel closed and the new value shown to no one. Sent at once, it fails where it can be seen.
+    networkMode: 'always',
     gcTime: 0,
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.appTokens })
@@ -872,6 +876,7 @@ export function useRevokeAppToken(): UseMutationResult<void, Error, number> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: revokeAppToken,
+    networkMode: 'always',
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.appTokens }),
   })
 }
