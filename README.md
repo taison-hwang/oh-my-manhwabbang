@@ -52,7 +52,7 @@ make build          # pnpm build, then the static binary into dist/shelf
 ```
 
 Two files can come out. `make build` produces `dist/shelf`, **34.0 MB** on
-linux/amd64 (33 980 578 B, go1.26.10) with the SPA, SQLite, pdfium and every
+linux/amd64 (34 009 250 B, go1.26.10) with the SPA, SQLite, pdfium and every
 image codec but AVIF compiled in — and, on linux, **statically linked**: no libc,
 no dynamic loader, so it starts on a musl or old-glibc NAS. That is the whole point of
 `CGO_ENABLED=0` (CON-001) and it is not something the flag gives you for free:
@@ -65,12 +65,12 @@ still streams its original bytes and every target browser decodes it, only the
 server-side thumbnail degrades to `422 thumb_unavailable`.
 
 `make release` also emits an `-avif` variant per platform — **35.6 MB**
-(35 561 737 B), AVIF thumbnails working, **dynamically linked on linux**. Take
+(35 586 313 B), AVIF thumbnails working, **dynamically linked on linux**. Take
 it only on a glibc host. Both variants are in `dist/SHA256SUMS`, and
 `dist/ARTIFACTS.txt` says which is which.
 
 Adding `nopdf` drops PDF support entirely and takes the default down to 23.5 MB
-(23 462 050 B) — **10.5 MB** (10 518 528 B) below the default, and the floor a
+(23 486 626 B) — **10.5 MB** (10 522 624 B) below the default, and the floor a
 `CGO_ENABLED=0` build with pure-Go SQLite can reach. Spell it
 `make build TAGS="noavif nopdf"`: tags are space-separated here and the Makefile
 rejects a comma, because the `-avif` release variant is derived from `TAGS` by
@@ -82,8 +82,8 @@ linux/amd64 build exceeds `SIZE_BUDGET`, which is ≤ **34 078 720 bytes**
 (32.5 MiB, ruling **E-78** §5; E-78 raised ruling **E-19**'s 32 MiB). Pass
 `SIZE_BUDGET=0` to waive the gate for one run.
 
-**The budget is tight.** The default build above leaves **98 142 B**
-(about 0.1 MB) of it; E-78 raised the budget when ruling **E-74**'s oidc mode and
+**The budget is tight.** The default build above leaves **69 470 B**
+(about 0.07 MB) of it; E-78 raised the budget when ruling **E-74**'s oidc mode and
 the phase-3 viewer work took the build past E-19's 32 MiB. The vendored fonts
 alone are about a fifth of the binary
 (see [§2](#2-names-render-in-vendored-faces--with-three-exceptions)). One new dependency, embedded asset or font
