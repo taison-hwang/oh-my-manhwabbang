@@ -45,6 +45,9 @@ import { expect, test as base, type Locator, type Page, type Request, type TestI
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
+/** Set by step 8 of e2e-oidc.sh only; every other round is at the root. */
+export const BASE_PATH = process.env.SHELF_E2E_OIDC_BASE_PATH ?? ''
+
 /** impl-plan §6.3 step 6.12 / §7.4: the reviewed screenshot deliverable. */
 export const SHOTS_DIR = path.resolve(HERE, '..', '..', 'docs', 'e2e-shots')
 
@@ -323,6 +326,9 @@ export const test = base.extend<{ consoleGuard: void }>({
       const problems: string[] = []
       page.on('console', (message) => {
         if (message.type() !== 'error') return
+        // index.html names no icon, so Chrome asks the origin's root for one, which a server under a
+        // base path does not own. Only that address is let through.
+        if (BASE_PATH !== '' && new URL(message.location().url || 'about:blank').pathname === '/favicon.ico') return
         const text = message.text()
         const declared = (declaredConsoleErrors.get(page) ?? []).find((entry) =>
           entry.pattern.test(text),

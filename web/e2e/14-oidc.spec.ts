@@ -11,11 +11,13 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from '@playwright/test'
 
 import {
+  BASE_PATH,
   SERIES,
   expect,
   expectConsoleError,
@@ -28,6 +30,7 @@ import {
   wakeChrome,
   waitForProgressWrite,
 } from './shelf'
+import { appTokenCases } from './apptokens'
 import { signupApprovalCases } from './signup'
 
 function env(name: string): string {
@@ -143,15 +146,15 @@ async function chooseUser(page: Page, user: User | 'dave' | 'erin' | 'frank'): P
  * Opens `path` without a session, which shows the server's sign-in page, and
  * signs in as `user`. Returns where the browser ended up.
  */
-async function signIn(page: Page, user: User | 'erin' | 'frank', path = '/'): Promise<URL> {
+async function signIn(page: Page, user: User | 'erin' | 'frank', path = `${BASE_PATH}/`): Promise<URL> {
   declareSignInPage(page)
   await page.goto(path)
   await expect(page.getByText('계속하려면 로그인하세요.')).toBeVisible()
   await page.getByRole('link', { name: 'uni-auth로 로그인' }).click()
-  const callback = page.waitForResponse((r) => r.url().startsWith(`${BASE}/api/auth/oidc/callback`))
+  const callback = page.waitForResponse((r) => r.url().startsWith(`${BASE}${BASE_PATH}/api/auth/oidc/callback`))
   await chooseUser(page, user)
   expect((await callback).status(), 'the callback answers with the redirect to `return`').toBe(302)
-  await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/api/'))
+  await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith(`${BASE_PATH}/api/`))
   return new URL(page.url())
 }
 
@@ -2990,6 +2993,11 @@ test.describe('E-74 oidc mode', () => {
     }, label)
   }
 })
+
+// Step 8 of e2e-oidc.sh, but for the first: a server with opds.enabled.
+appTokenCases({ signIn, basePath: BASE_PATH, keep: (value) => {
+  appendFileSync(env('SHELF_E2E_OPDS_VALUES'), `${value}\n`)
+}, shotPath })
 
 // Step 7 of e2e-oidc.sh only: a server with signup requests and login methods on.
 signupApprovalCases()

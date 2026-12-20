@@ -20,6 +20,9 @@
 #      up at the fake), a restart on the same data, the `@signup-restart` case;
 #      then server.log is searched for the applicants' emails, names and picture
 #      address (SG-17)
+#   8. app tokens (A-27, ui-spec §8.9): the server with opds.enabled on a fresh
+#      data directory, at / and again at /reader, the `@opds` cases each time;
+#      then the logs and auth.db are searched for the token values the cases made
 #
 # Everything lives under $SHELF_E2E_STATE (default /tmp/shelf-e2e-oidc-<pid>);
 # the server listens on $SHELF_E2E_OIDC_PORT (default 8792), never 9909/9910.
@@ -56,6 +59,8 @@ BIN="$repo/dist/shelf"
 FAKE_BIN="$STATE/bin/fakeoidc"
 CONFIG="$STATE/shelf.oidc.yaml"
 LOG="$STATE/server.log"
+BASE_PATH=""
+EXTRA_CONFIG=""
 FAKE_LOG="$STATE/fakeoidc.log"
 GOENV=(GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org GOTOOLCHAIN=auto)
 
@@ -129,7 +134,7 @@ env "${GOENV[@]}" CGO_ENABLED=0 go run ./tools/mkfixture -out "$STATE/fixture" >
 start_fake() {
   rm -f "$STATE/fakeoidc.addr"
   "$FAKE_BIN" -addr 127.0.0.1:0 -addr-file "$STATE/fakeoidc.addr" -client-id "$CLIENT_ID" \
-    -audience "$BASE/api" -redirect-uri "$BASE/api/auth/oidc/callback" "$@" >>"$FAKE_LOG" 2>&1 &
+    -audience "$BASE$BASE_PATH/api" -redirect-uri "$BASE$BASE_PATH/api/auth/oidc/callback" "$@" >>"$FAKE_LOG" 2>&1 &
   fake_pid=$!
   for _ in $(seq 1 100); do [ -s "$STATE/fakeoidc.addr" ] && break; sleep 0.1; done
   ISSUER=$(tr -d '\n' <"$STATE/fakeoidc.addr" 2>/dev/null)
@@ -149,7 +154,7 @@ start_server() {
 server:
   listen: "127.0.0.1"
   port: $port
-  base_path: ""
+  base_path: "$BASE_PATH"
   shutdown_grace: "5s"
 roots:
   - name: "mangga"
@@ -176,18 +181,19 @@ auth:
   oidc:
     issuer: "$ISSUER"
     client_id: "$CLIENT_ID"
-    audience: "$BASE/api"
-    redirect_url: "$BASE/api/auth/oidc/callback"
+    audience: "$BASE$BASE_PATH/api"
+    redirect_url: "$BASE$BASE_PATH/api/auth/oidc/callback"
     allowed_subs: [$ALLOWED]
     admin_subs: [$ADMINS]
 $PROFILE_KEYS
+$EXTRA_CONFIG
 EOF
   TMPDIR="$STATE/tmp" "$BIN" --config "$CONFIG" >"$LOG" 2>&1 &
   server_pid=$!
   up=0
   for _ in $(seq 1 300); do
     kill -0 "$server_pid" 2>/dev/null || die "the server exited during start-up: $(tail -20 "$LOG")"
-    curl -fsS -m 2 "$BASE/api/health" >/dev/null 2>&1 && { up=1; break; }
+    curl -fsS -m 2 "$BASE$BASE_PATH/api/health" >/dev/null 2>&1 && { up=1; break; }
     sleep 0.1
   done
   [ "$up" -eq 1 ] || die "the server did not answer /api/health within 30 s"
@@ -254,7 +260,7 @@ fi
 # playwright <args...> — 14-oidc.spec.ts against the running server and fake.
 playwright() {
   ( cd web && exec setsid env PLAYWRIGHT_BASE_URL="$BASE" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-      SHELF_E2E_OIDC_ISSUER="$ISSUER" SHELF_E2E_OIDC_AUTH_DB="$DATA/auth.db" \
+      SHELF_E2E_OIDC_BASE_PATH="$BASE_PATH" SHELF_E2E_OIDC_ISSUER="$ISSUER" SHELF_E2E_OIDC_AUTH_DB="$DATA/auth.db" \
       SHELF_E2E_OIDC_ALICE="$SUB_ALICE" SHELF_E2E_OIDC_BOB="$SUB_BOB" SHELF_E2E_OIDC_MALLORY="$SUB_MALLORY" \
       pnpm exec playwright test --config playwright.oidc.config.ts "$@" ) &
   pw_pid=$!
@@ -268,7 +274,7 @@ step "5 · Playwright (web/e2e/14-oidc.spec.ts), display profiles off"
 if [ "$do_playwright" -eq 0 ]; then
   echo "  skip  --no-playwright"
 else
-  playwright --grep-invert '@profile|@signup'
+  playwright --grep-invert '@profile|@signup|@opds'
 fi
 
 # ---------------------------------------------------------------------------
@@ -353,6 +359,39 @@ PY
   else
     bad "SG-17: server.log carries applicant profile values:
 $leaks"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+step "8 · app tokens for OPDS readers (A-27): opds.enabled, at / and at /reader"
+# ---------------------------------------------------------------------------
+if [ "$do_playwright" -eq 0 ]; then
+  echo "  skip  --no-playwright"
+else
+  export SHELF_E2E_OPDS_VALUES="$STATE/opds-values.txt"
+  : >"$SHELF_E2E_OPDS_VALUES"
+  ALLOWED="\"$SUB_ALICE\", \"$SUB_BOB\""
+  ADMINS="\"$SUB_ALICE\""
+  PROFILE_KEYS=""
+  EXTRA_CONFIG=$'opds:\n  enabled: true'
+  for BASE_PATH in "" /reader; do
+    stop_pid "$server_pid"; server_pid=""
+    stop_pid "$fake_pid"; fake_pid=""
+    start_fake -users "alice=$SUB_ALICE,bob=$SUB_BOB"
+    LOG="$STATE/server-opds${BASE_PATH//\//-}.log"
+    DATA="$STATE/data-opds${BASE_PATH//\//-}" CACHE="$STATE/cache-opds${BASE_PATH//\//-}"
+    mkdir -p "$DATA" "$CACHE"
+    start_server
+    playwright --grep @opds
+  done
+  stop_pid "$server_pid"; server_pid=""
+  made=$(wc -l <"$SHELF_E2E_OPDS_VALUES")
+  if [ "$made" -eq 0 ]; then
+    bad "the @opds cases recorded no token value, so the search below would prove nothing"
+  elif grep -rqaFf "$SHELF_E2E_OPDS_VALUES" "$STATE"/server-opds*.log "$STATE"/data-opds*; then
+    bad "a token value is in the server log or in the data directory"
+  else
+    ok "none of the $made token values is in a server log or a data directory"
   fi
 fi
 
