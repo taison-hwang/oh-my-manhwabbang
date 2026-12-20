@@ -218,7 +218,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.cfg.OPDS.Enabled && strings.HasPrefix(r.URL.EscapedPath(), "/opds/") {
+		if s.opdsPath(r) {
 			s.serveOPDSWithPassword(w, r, next)
 			return
 		}
@@ -232,6 +232,16 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		}
 		writeError(w, r, s.log, unauthorized())
 	})
+}
+
+// opdsPath reports whether r is for the catalogue of a server that has it on:
+// the only paths that take HTTP Basic (ruling E-76 §2.6, §2.7).
+func (s *Server) opdsPath(r *http.Request) bool {
+	return s.cfg.OPDS.Enabled && strings.HasPrefix(r.URL.EscapedPath(), "/opds/")
+}
+
+func basicChallenge(ae *apiError) *apiError {
+	return ae.setHeader("WWW-Authenticate", `Basic realm="SHELF OPDS", charset="UTF-8"`)
 }
 
 // serveOPDSWithPassword is the gate for `/opds/` in password mode (ruling E-76
@@ -249,7 +259,7 @@ func (s *Server) serveOPDSWithPassword(w http.ResponseWriter, r *http.Request, n
 			}
 			ae := loginFailure(err)
 			if ae.status == http.StatusUnauthorized {
-				ae = ae.setHeader("WWW-Authenticate", `Basic realm="SHELF OPDS", charset="UTF-8"`)
+				ae = basicChallenge(ae)
 			}
 			writeError(w, r, s.log, ae)
 			return
@@ -283,7 +293,10 @@ type oidcSessionKey struct{}
 func (s *Server) withOIDC(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w = &privateCacheWriter{ResponseWriter: w}
-		if isStateChanging(r.Method) && !s.sameOrigin(r) {
+		// Nothing under /opds/ changes state, and a reader sends no Origin: its
+		// write gets the route's 405.
+		opds := s.opdsPath(r)
+		if isStateChanging(r.Method) && !opds && !s.sameOrigin(r) {
 			writeError(w, r, s.log, forbidden("cross_origin", "this request did not come from this site"))
 			return
 		}
@@ -298,6 +311,10 @@ func (s *Server) withOIDC(next http.Handler) http.Handler {
 		}
 		if st == oidc.StatusOK || oidcExempt(r.URL.EscapedPath()) {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if opds {
+			s.serveOPDSWithAppToken(w, r, next)
 			return
 		}
 		switch {
@@ -319,6 +336,21 @@ func (s *Server) withOIDC(next http.Handler) http.Handler {
 			writeError(w, r, s.log, unauthorized())
 		}
 	})
+}
+
+// serveOPDSWithAppToken is the gate for `/opds/` in oidc mode without a live
+// session (amendment A-27): an app token as the Basic password. Its principal
+// is never an administrator, whoever owns the token.
+func (s *Server) serveOPDSWithAppToken(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	sub, err := s.oidc.AppTokenUser(r)
+	switch {
+	case err != nil:
+		writeError(w, r, s.log, internalErr(err))
+	case sub == "":
+		writeError(w, r, s.log, basicChallenge(unauthorized()))
+	default:
+		next.ServeHTTP(w, r.WithContext(principal.With(r.Context(), principal.Principal{Sub: sub})))
+	}
 }
 
 func isStateChanging(method string) bool {

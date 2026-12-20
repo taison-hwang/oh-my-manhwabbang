@@ -4658,8 +4658,9 @@ impl-plan §1.3도 같은 내용을 적었다. 그래서 백업을 만들려면 
       - `GET /api/auth/status`: `auth_required`·`authenticated`·`mode`·`end_session_available`. 세션이 없으면 `user`가 없다.
       - `POST /api/auth/login`: `400 bad_request`(`detail.reason: "oidc_mode"`). `POST /api/auth/logout`: `204`, 세션이 없으면 아무것도 바꾸지 않는다.
       - `GET /api/auth/oidc/start`: 302(속도 제한 §2.5). `GET /api/auth/oidc/callback`: 302 또는 서버 렌더 오류·403 화면. `POST /api/auth/oidc/end-session`: 같은 출처 검사 뒤 302 또는 완료 화면.
-      - 그 밖의 모든 경로: `/api/*`는 `401` JSON(§7.2), 브라우저 탐색(`Accept: text/html`)은 서버가 그린 로그인 화면(`401`, 자산 없음, SPA 경로를 드러내지 않음), 나머지는 `401` JSON이다. `index.html`·해시된 JS·CSS·폰트·이미지 같은 정적 자산은 하나도 세션 없이 나가지 않는다.
+      - 그 밖의 모든 경로: `/api/*`는 `401` JSON(§7.2), 브라우저 탐색(`Accept: text/html`)은 서버가 그린 로그인 화면(`401`, 자산 없음, SPA 경로를 드러내지 않음), 나머지는 `401` JSON이다. `index.html`·해시된 JS·CSS·폰트·이미지 같은 정적 자산은 하나도 세션 없이 나가지 않는다. [E-76으로 추가] `opds.enabled`가 켜져 있으면 토큰이 없거나 틀린 `/opds/` 요청은 401이고 `WWW-Authenticate: Basic`이 붙는다.
       - **공유 캐시에 남기지 않는다.** 지금 해시된 자산은 `public, max-age=31536000, immutable`, 쪽·썸네일·표지는 `public, …`로 나간다(arch §5.3). Cloudflare 같은 공유 캐시는 쿠키를 캐시 키에 넣지 않으므로, 한 사용자가 받은 응답을 세션 없는 방문자에게 줄 수 있다. 그래서 oidc 모드에서는 세션이 필요한 응답의 `public`을 `private`로 바꾼다(`private, max-age=31536000, immutable`, `private, max-age=60, must-revalidate` 등, 나머지 지시어는 그대로). 인증 없음·password 모드는 지금 그대로다.
+      - [E-76으로 추가] `GET`·`HEAD /opds/v1.2/*`: `opds.enabled`가 켜져 있고 허용된 회원의 유효한 앱 토큰이 있으면 세션 없이 피드, 표지, 쪽을 준다. 공개 전 점검에도 이 경로를 넣는다: 토큰이 없거나 폐기된 요청이 401인지, 토큰으로 받은 URL을 토큰 없이 다시 요청하면 401이고 `cf-cache-status`가 `HIT`가 아닌지 확인한다.
       - `POST /api/auth/logout`의 폼 POST 응답은 서버가 그린 완료 화면이다(§2.12).
       - 서버 렌더 화면(로그인·403·로그아웃 완료·오류)은 인라인 스타일만 쓰고 SPA 자산을 참조하지 않는다. 403 화면은 그 브라우저가 방금 로그인한 `sub` 하나만 보인다.
     - **NFR-PRF-001("로컬 네트워크 기준 100ms")은 로컬 측정 그대로다.** 공개 터널을 거친 응답 시간은 따로 재는 대상이다. 기준값은 정하지 않고, 마감 작업에서 재어 기록한다.
@@ -5155,8 +5156,9 @@ prd와 직접 충돌하는 것은 없다(E-67 §2). 충돌하던 것은 intent�
 ### 7. 바뀐 것과 남은 것
 
 - 문서(JD-1, 2026-12-20): 이 항목과 E-67 표의 표시, intent.md(대상 사용자, 사용자 승인, 경계), prd(NFR-SEC-002, §7.2, §9), impl-plan(§0.3 A-26, §1.3), arch(A-26: §3.2, §7.12, §7.13, §7.14, §8.2).
-- 코드: 1단계는 구현했다([피드·표지·쪽](progress/2026-12-20T03-14-50+0900--opds-e76-stage1-catalogue.md), [HTTP Basic](progress/2026-12-20T04-16-41+0900--opds-e76-stage1-basic.md)). README.md의 사용법과 범위 밖 목록, `shelf.example.yaml`의 `opds:` 블록도 함께 고쳤다. 2단계 코드는 아직 없다.
-- 2단계에서 코드와 함께 고칠 자리: impl-plan §0.3 A-27 행과 arch의 앱 토큰 계약, 앱 토큰 화면의 ui-spec, 그리고 E-74 §2.18의 두 곳이다.
+- 코드: 1단계는 구현했다([피드·표지·쪽](progress/2026-12-20T03-14-50+0900--opds-e76-stage1-catalogue.md), [HTTP Basic](progress/2026-12-20T04-16-41+0900--opds-e76-stage1-basic.md)). README.md의 사용법과 범위 밖 목록, `shelf.example.yaml`의 `opds:` 블록도 함께 고쳤다.
+- 코드, 2단계 서버([앱 토큰](progress/2026-12-20T18-30-08+0900--opds-e76-stage2-app-tokens.md)): 표, 발급·목록·폐기 API, `/opds/`의 토큰 확인을 구현했다. 계약은 A-27(arch §3.6·§7.12·§8.2)이다. 토큰을 만드는 화면과 e2e(기준 15)는 아직 없다.
+- 2단계에서 고친 자리: impl-plan §0.3 A-27 행과 arch의 앱 토큰 계약, E-74 §2.18의 아래 두 곳. 앱 토큰 화면의 ui-spec은 화면과 함께 남았다.
   - "세션 없이 닿는 표면": `GET`·`HEAD /opds/v1.2/*`는 `opds.enabled`가 켜져 있고 허용된 회원의 유효한 앱 토큰이 있으면 세션 없이 피드, 표지, 쪽을 준다. 공개 전 점검에도 이 경로를 넣는다.
   - "그 밖의 모든 경로": 토큰이 없거나 틀린 `/opds/` 요청은 401이고 `WWW-Authenticate: Basic`이 붙는다.
 

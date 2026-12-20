@@ -213,6 +213,10 @@ func New(opts Options) (*Server, error) {
 		}
 		s.oidc = svc
 		s.members, _ = opts.UserData.(MemberStore)
+		if err := s.dropRemovedMembersTokens(); err != nil {
+			_ = svc.Close()
+			return nil, err
+		}
 	}
 	if s.auth == nil {
 		a, err := auth.New(auth.Options{})
@@ -229,6 +233,21 @@ func New(opts Options) (*Server, error) {
 
 	s.handler = s.mount(s.withObservability(s.withAuth(s.routes())))
 	return s, nil
+}
+
+func (s *Server) dropRemovedMembersTokens() error {
+	if s.members == nil {
+		return nil
+	}
+	ctx := context.Background()
+	removed, err := s.members.LastRemovals(ctx)
+	if err == nil {
+		err = s.oidc.DropAppTokensBefore(ctx, removed)
+	}
+	if err != nil {
+		return fmt.Errorf("dropping the app tokens of removed members: %w", err)
+	}
+	return nil
 }
 
 // ServeHTTP makes Server the whole application handler.
@@ -492,6 +511,15 @@ func (s *Server) routes() http.Handler {
 	}))
 	mux.Handle("/api/notifications/{id}", s.methods(map[string]handlerFunc{
 		http.MethodDelete: s.signupsOn(s.handleHideNotification),
+	}))
+
+	// Amendment A-27 (ruling E-76): a user's own tokens, so no admin check.
+	mux.Handle("/api/app-tokens", s.methods(map[string]handlerFunc{
+		http.MethodGet:  s.appTokensOn(s.handleListAppTokens),
+		http.MethodPost: s.appTokensOn(s.handleCreateAppToken),
+	}))
+	mux.Handle("/api/app-tokens/{id}", s.methods(map[string]handlerFunc{
+		http.MethodDelete: s.appTokensOn(s.handleRevokeAppToken),
 	}))
 
 	mux.Handle("/api/scan", s.methods(map[string]handlerFunc{

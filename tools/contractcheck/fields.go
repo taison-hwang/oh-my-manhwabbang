@@ -215,6 +215,7 @@ func repoFieldContract() fieldContract {
 			"ScanStartRequest":         "httpapi.scanRequestBody",
 			"UserSettings":             "httpapi.settingsUpdateBody",
 			"NotificationsSeenRequest": "httpapi.notificationsSeenBody",
+			"AppTokenCreateRequest":    "httpapi.appTokenCreateBody",
 		},
 		goOnly: map[string]string{
 			"httpapi.Health.verbose": "?verbose=1 pool and queue counters are diagnostics no client reads; " +

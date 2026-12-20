@@ -373,3 +373,28 @@ func TestMembers_addForSignupIsOneTransaction(t *testing.T) {
 		t.Fatalf("a refused add wrote: %+v", rows)
 	}
 }
+
+func TestMembers_lastRemovals(t *testing.T) {
+	db, clk, _ := newDB(t)
+	ctx := t.Context()
+	var want int64
+	for range 2 {
+		if err := db.AddMember(ctx, "root", "bob", ""); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Minute)
+		want = clk.Now().Unix()
+		if err := db.RemoveMember(ctx, "root", "bob"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk.Advance(time.Minute)
+	for _, sub := range []string{"bob", "amy"} {
+		if err := db.AddMember(ctx, "root", sub, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := db.LastRemovals(ctx); err != nil || !reflect.DeepEqual(got, map[string]int64{"bob": want}) {
+		t.Errorf("= %v, %v; want bob's second removal at %d only", got, err, want)
+	}
+}

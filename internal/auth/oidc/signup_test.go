@@ -59,11 +59,11 @@ func rowsOf(t *testing.T, db *sql.DB, table string) int {
 	return n
 }
 
-// The tables 349967a makes: authSchema, plus user_profiles when a profile
+// authSchema and app_tokens (A-27), plus user_profiles when a profile
 // scope is on (E-80).
 var (
-	tablesBefore        = []string{"meta", "oidc_sessions"}
-	tablesBeforeProfile = []string{"meta", "oidc_sessions", "user_profiles"}
+	tablesBefore        = []string{"app_tokens", "meta", "oidc_sessions", "sqlite_sequence"}
+	tablesBeforeProfile = []string{"app_tokens", "meta", "oidc_sessions", "sqlite_sequence", "user_profiles"}
 )
 
 func TestSignupSwitch_offLeavesAuthDBAsBefore(t *testing.T) {

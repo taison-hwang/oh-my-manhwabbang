@@ -84,7 +84,7 @@ func openStore(ctx context.Context, path string) (*store, error) {
 		return nil, fmt.Errorf("opening auth.db: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, authSchema); err != nil {
+	if _, err := db.ExecContext(ctx, authSchema+appTokenSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialising auth.db: %w", err)
 	}
@@ -116,6 +116,16 @@ func (s *store) get(ctx context.Context, idHash string) (sessionRow, bool, error
 	r.createdAt, r.lastSeenAt, r.expiresAt = time.Unix(created, 0), time.Unix(seen, 0), time.Unix(expires, 0)
 	r.reauthAt, r.loggedOutAt = timeOrZero(reauth), timeOrZero(out)
 	return r, true, nil
+}
+
+// appTokenSub is the owner of the app token with this hash, or "".
+func (s *store) appTokenSub(ctx context.Context, hash string) (string, error) {
+	var sub string
+	err := s.db.QueryRowContext(ctx, `SELECT user_sub FROM app_tokens WHERE token_hash = ?`, hash).Scan(&sub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return sub, err
 }
 
 func (s *store) delete(ctx context.Context, idHash string) error {

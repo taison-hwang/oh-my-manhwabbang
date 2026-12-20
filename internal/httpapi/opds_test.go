@@ -156,6 +156,7 @@ func TestOPDS_switchAndAuthMode(t *testing.T) {
 		{"password, off", []envOption{withPassword("pw")}, http.StatusUnauthorized, CodeUnauthorized, false},
 		{"password, on", []envOption{withPassword("pw"), withOPDS()}, http.StatusUnauthorized, CodeUnauthorized, true},
 		{"oidc, off", []envOption{withOIDC(newOIDCFixture(t))}, http.StatusUnauthorized, CodeUnauthorized, false},
+		{"oidc, on", []envOption{withOIDC(newOIDCFixture(t)), withOPDS()}, http.StatusUnauthorized, CodeUnauthorized, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, append(tc.opts, withStatic())...)

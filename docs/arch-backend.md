@@ -1026,6 +1026,22 @@ CREATE TABLE IF NOT EXISTS user_view_state (user_sub TEXT NOT NULL, /* view_stat
   reading as decided. A notification is deleted 90 days after it was made, and only the newest 200 per recipient are kept.
   Hiding and reading touch only the recipient's own rows. The app reaches none of this over HTTP yet.
 
+* **AMENDMENT A-27 (ruling E-76).** `auth.db` also holds the app tokens OPDS readers sign in with.
+  `schema_version` stays `'1'`, and an older binary ignores the table. It is made in every oidc-mode `auth.db`,
+  also with `opds.enabled` off, so that removing a member always deletes their tokens.
+
+  ```sql
+  CREATE TABLE IF NOT EXISTS app_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused
+      token_hash TEXT NOT NULL UNIQUE,                     -- sha256 of the value, hex; the value is stored nowhere
+      user_sub TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL);
+  ```
+
+  Rules: at most 10 per user, checked inside the insert; no expiry. Removing a member in the app deletes their
+  tokens first and the member second, so a failure in between never leaves tokens a later add would revive.
+  Start-up deletes tokens made before their owner's last `remove` row in `user.db`'s audit, which covers a removal
+  done by an older binary. Leaving the configured lists deletes nothing: the token is refused while its owner is not
+  allowed in. Deleting `auth.db` (above) also ends every app token.
+
 ### 3.7 Connecting the two databases
 
 Physical separation is a hard requirement, but the series list needs progress in the same query (FR-LIB-003, FR-LIB-004 "recently read" ordering). We `ATTACH` `user.db` onto **every** index connection via the driver's connection hook. **VERIFIED**: with `modernc.org/sqlite`'s `RegisterConnectionHook`, 64 concurrent goroutines hammering an 8-connection pool executed cross-database joins with **0 failures**.
@@ -3359,6 +3375,40 @@ password and no-auth mode and without a session, so those bodies are unchanged; 
 to draw the notification icon and the 가입 신청 part of 설정 › 회원 (ui-spec §8.8). A failure counting sends 0 and
 logs it. No new endpoint, error code or schema; `GET /api/members` is unchanged.
 
+**AMENDMENT A-27 (ruling E-76, stage 2) — app tokens for OPDS readers.** `auth.mode: oidc` with `opds.enabled: true`
+only. With `opds.enabled` off every route below answers `404 not_found` with `detail.reason: "opds_disabled"`; in
+`password` and no-auth modes they answer the plain `404 not_found` that `/api/members` answers there. No `/api` route
+answers to an app token: what a token opens is §8.2.
+
+```
+GET    /api/app-tokens        -> 200 AppTokensResponse                                            (own session)
+POST   /api/app-tokens        body AppTokenCreateRequest -> 201 AppTokenCreated | 409 token_limit (own session)
+DELETE /api/app-tokens/{id}   -> 204 | 404                                                        (own session)
+```
+```ts
+interface AppTokenEntry {
+  id: number;
+  name: string;
+  created_at: number;
+}
+interface AppTokensResponse {
+  tokens: AppTokenEntry[];   // the caller's own, newest first
+}
+interface AppTokenCreateRequest {
+  name: string;              // trimmed, 1-40 characters; names may repeat
+}
+interface AppTokenCreated extends AppTokenEntry {
+  token: string;             // the value: 256 random bits, base64url without padding (43 characters)
+}
+```
+* Every route acts on the caller's own tokens only, administrators included: there is no way to see, make or delete
+  another user's. An id that is not the caller's is `404`, as is an unknown one.
+* The two writes need the same-origin check (`403 cross_origin`) and no re-authentication, as the caller's own
+  notifications do (A-23): re-authentication guards administrator writes (E-74 §2.9).
+* `token` is in the `201` body and in no other response; that response is `Cache-Control: private, no-store`.
+* The eleventh token is `409 conflict` with `detail.reason: "token_limit"`. A bad `name` or `id` is `400 bad_request`.
+* A create whose caller was removed while it waited is `403 forbidden`, `detail.reason: "not_allowed"`.
+
 ### 7.13 Endpoint summary against prd 6.3
 
 | prd 6.3 | This spec | Status |
@@ -3383,6 +3433,7 @@ logs it. No new endpoint, error code or schema; `GET /api/members` is unchanged.
 | — | `GET /api/signups/{sub}/avatar`, `DELETE /api/signups/{sub}` | **added by amendment A-24** (ruling E-81) — the applicant's picture and lifting a rejection; only with `auth.oidc.signup_requests` on |
 | — | `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/auth/oidc/end-session` | **added by amendment A-20** (ruling E-74) — uni-auth login for prd §9's multi-user accounts, approved 2026-11-09 |
 | — | `GET`/`HEAD` `/opds/v1.2/catalog`, `/opds/v1.2/roots/{name}`, `/opds/v1.2/series/{sid}`, `/opds/v1.2/series/{sid}/cover`, `/opds/v1.2/books/{bid}/cover`, `/opds/v1.2/books/{bid}/pages/{n}` | **added by amendment A-26** (ruling E-76), §7.14 — read-only OPDS catalogue, approved 2026-12-20; only with `opds.enabled` on |
+| — | `GET`/`POST /api/app-tokens`, `DELETE /api/app-tokens/{id}` | **added by amendment A-27** (ruling E-76) — a user's own app tokens for OPDS readers, approved 2026-12-20; only in oidc mode with `opds.enabled` on |
 
 ### 7.14 OPDS catalogue — AMENDMENT A-26 (ruling E-76)
 
@@ -3465,8 +3516,7 @@ Basic password; auth stays all-or-nothing, with one more way to present the same
   reader repeating a wrong password must not lock the web login, and an already verified credential is not limited.
 * A `401` under `/opds/` carries `WWW-Authenticate: Basic` and the JSON envelope, never the login page. Responses
   are `private`: `public` would let a shared cache keep what Basic opened (RFC 9111 §3.5).
-* In oidc mode the credential will be a per-user app token (E-76 stage 2, its own amendment). Until then
-  `opds.enabled: true` with `auth.mode: oidc` does not start.
+* In oidc mode the credential is a per-user app token (A-27, below).
 
 **AMENDMENT A-20 (ruling E-74) — oidc mode.** The bullets above are password mode. In oidc mode:
 * Sessions are **server-side** in `auth.db` (§3.6): the cookie `shelf_sid` holds a random id only, and allow-list
@@ -3481,6 +3531,13 @@ Basic password; auth stays all-or-nothing, with one more way to present the same
   provider returns the browser with a top-level `GET`. It is bound to the `shelf_login` cookie and the one-time
   `state` (E-74 §2.6), which is what the no-`GET`-mutation rule was protecting. `GET /api/auth/oidc/start` only
   creates a short-lived in-memory pre-auth entry, rate-limited (E-74 §2.5). Logout and end-session are `POST`.
+* **AMENDMENT A-27 (ruling E-76) — app tokens.** With `opds.enabled`, `GET` and `HEAD` under `/opds/` also take an app
+  token (§7.12) as the HTTP Basic password, without a session. The user name is ignored; `Bearer` is not accepted.
+  The token is looked up by its sha256 and its owner's membership is decided on **every request**, as for a session.
+  It never carries administrator rights and opens nothing outside `/opds/`. No credentials, a wrong or revoked token,
+  and an owner who is not allowed in all answer the same `401` with `WWW-Authenticate: Basic`, never the sign-in page.
+  There is no attempt limit: 256 random bits cannot be guessed. The same-origin check skips `/opds/`, where nothing
+  changes state; a write there is `405`.
 * The exemption list grows by exactly the three `/api/auth/oidc/*` paths, still matched exactly, not by prefix.
 * The tunnel is connected only after the checks of E-74 §2.18 pass on the oidc-mode server. Deployment baseline:
   one oidc-mode instance bound to `127.0.0.1`, no unauthenticated LAN instance. In oidc mode a non-loopback

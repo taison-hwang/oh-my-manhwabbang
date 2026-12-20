@@ -26,6 +26,7 @@ type MemberStore interface {
 	RecordSignupClear(ctx context.Context, actor, sub, key string) error
 	AddMemberForSignup(ctx context.Context, actor, sub, note, key, decider string, at int64) error
 	RemoveMember(ctx context.Context, actor, sub string) error
+	LastRemovals(ctx context.Context) (map[string]int64, error)
 	SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error
 }
 
@@ -233,6 +234,11 @@ func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) erro
 	defer s.memberMu.Unlock()
 	if err := s.guardMemberChange(r, me, target, true); err != nil {
 		return err
+	}
+	// auth.db first: if the second step fails, a member without tokens is left
+	// for the retry, never tokens that a later add would revive (E-76 §2.7).
+	if err := s.oidc.DropAppTokens(r.Context(), target); err != nil {
+		return internalErr(err)
 	}
 	switch err := s.members.RemoveMember(r.Context(), me, target); {
 	case errors.Is(err, userdata.ErrNotFound):

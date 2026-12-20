@@ -343,16 +343,24 @@ In KOReader (tested with v2026.07.1), from the file browser:
 2. Tap the menu icon at the top left and choose **Add catalog**.
 3. **Catalog URL**: `http://<host>:<port>/opds/v1.2/catalog`, with
    `server.base_path` before `/opds` if you set one.
-4. If SHELF has a password, enter it under **Password**. **Username** can be
-   anything, but do not leave it empty. Without a password, leave both empty.
+4. If SHELF has a password, enter it under **Password**; with `auth.mode: oidc`,
+   enter an app token there. **Username** can be anything, but do not leave it
+   empty. Without authentication, leave both empty.
 5. Save, open the catalogue, pick a volume and choose **Page stream**.
 
-With `auth:` set, `/opds/` takes that same login password as HTTP Basic; no
+With a password set, `/opds/` takes that same login password as HTTP Basic; no
 other path does. **The password travels with every request, so use this only
 over HTTPS or on a LAN you trust.** Each address has five wrong attempts and gets
 one back every 12 seconds; with none left the answer is `429` until the next one
 comes back. The web login and a reader that has already got in are not affected.
-With `auth.mode: oidc` the server refuses to start while `opds.enabled` is on.
+
+With `auth.mode: oidc`, readers use an **app token** instead of a password. Each
+user makes their own, at most 10, through `POST /api/app-tokens`; there is no
+screen for it yet. The value is shown once, in that answer, and the server keeps
+only its hash. A token opens `/opds/` for reading and nothing else, and it does
+not expire: delete the token of a reader you lose. It stops working at once when
+it is deleted or its owner is no longer allowed in, and removing a member deletes
+their tokens.
 
 ### Where things live
 

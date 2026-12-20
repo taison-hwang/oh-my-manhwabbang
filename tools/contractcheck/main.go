@@ -127,6 +127,7 @@ var goldenType = map[string]string{
 	"settings":                 "Settings",
 	"signups":                  "SignupsResponse",
 	"notifications":            "NotificationsResponse",
+	"app_tokens":               "AppTokensResponse",
 }
 
 // errorGoldenPrefix marks the golden files that carry the §7.2 error envelope.

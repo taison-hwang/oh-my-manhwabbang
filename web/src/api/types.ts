@@ -947,6 +947,28 @@ export interface NotificationsSeenRequest {
   up_to: number
 }
 
+/** One of the caller's own app tokens (amendment A-27, ruling E-76). */
+export interface AppTokenEntry {
+  id: number
+  name: string
+  created_at: number
+}
+
+export interface AppTokensResponse {
+  /** The caller's own, newest first. */
+  tokens: AppTokenEntry[]
+}
+
+export interface AppTokenCreateRequest {
+  /** 1–40 characters after trimming. */
+  name: string
+}
+
+export interface AppTokenCreated extends AppTokenEntry {
+  /** The value to put in the reader. No other response carries it. */
+  token: string
+}
+
 export interface LoginRequest {
   password: string
 }

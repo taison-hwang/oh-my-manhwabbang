@@ -279,6 +279,26 @@ func (db *DB) RemoveMember(ctx context.Context, actor, sub string) error {
 	})
 }
 
+// LastRemovals is when each sub that was ever removed was last removed (a
+// Unix time).
+func (db *DB) LastRemovals(ctx context.Context) (map[string]int64, error) {
+	rows, err := db.sqldb.QueryContext(ctx, `SELECT target, max(at) FROM member_audit WHERE action = 'remove' GROUP BY target`)
+	if err != nil {
+		return nil, fmt.Errorf("reading the member audit: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var sub string
+		var at int64
+		if err := rows.Scan(&sub, &at); err != nil {
+			return nil, fmt.Errorf("reading the member audit: %w", err)
+		}
+		out[sub] = at
+	}
+	return out, rows.Err()
+}
+
 // SetMemberAdmin flips the admin mark of an existing member and records it.
 func (db *DB) SetMemberAdmin(ctx context.Context, actor, sub string, admin bool) error {
 	now := db.now().Unix()

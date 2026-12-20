@@ -280,3 +280,6 @@ func (u hookedUser) AddedAfterRejection(ctx context.Context, sub, key string) (b
 func (u hookedUser) AddMemberForSignup(ctx context.Context, actor, sub, note, key, decider string, at int64) error {
 	return u.real.AddMemberForSignup(ctx, actor, sub, note, key, decider, at)
 }
+func (u hookedUser) LastRemovals(ctx context.Context) (map[string]int64, error) {
+	return u.real.LastRemovals(ctx)
+}
