@@ -333,10 +333,9 @@ opds:
 ```
 
 The catalogue is at `<base_path>/opds/v1.2/catalog`. Pages arrive one at a time:
-images as their original bytes, PDF pages rendered by the server to the width
-the reader asks for. There are no download links, so a reader needs
-page-streaming support, and reading this way does not move your progress in the
-browser.
+images as their original bytes, PDF pages as JPEGs rendered by the server. There
+are no download links, so a reader needs page-streaming support, and reading
+this way does not move your progress in the browser.
 
 In KOReader (tested with v2026.07.1), from the file browser:
 
@@ -352,8 +351,8 @@ With `auth:` set, `/opds/` takes that same login password as HTTP Basic; no
 other path does. **The password travels with every request, so use this only
 over HTTPS or on a LAN you trust.** Each address has five wrong attempts and gets
 one back every 12 seconds; with none left the answer is `429` until the next one
-comes back. The web login and a reader that has already got in are not affected. With `auth.mode: oidc` the server refuses to
-start while `opds.enabled` is on.
+comes back. The web login and a reader that has already got in are not affected.
+With `auth.mode: oidc` the server refuses to start while `opds.enabled` is on.
 
 ### Where things live
 
