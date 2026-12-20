@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""막은 [배정]의 뒷일(worker-turn.sh start가 herdr-detach로 띄운다). 사람이 부르지 않는다.
+
+  herdr-requeue [--turn <표시>] <작업 ID> <원문>                    이 세션을 정리(/clear)하고 원문을 다시 보낸 뒤 Orchestrator에 [정리]로 알린다
+  herdr-requeue --reject <이유> [--turn <표시>] <작업 ID> <원문>    정리하지 않고 Orchestrator에 [반려]로 돌려준다
+  herdr-requeue --resend=<글>                                       막힌 글 뒤에 붙어 와 함께 막힌 메시지를 이 세션에 다시 보낸다
+
+--turn은 막을 때의 턴 시작 표시(.<역할>.turn-start의 수정 시각)다. 그 뒤 다른 턴이 시작됐으면 그 맥락을 지우지 않게 [반려]로 돌려준다.
+한 역할에 하나씩 차례로 돈다: 둘이 겹치면 앞의 정리를 뒤의 것이 제 정리로 보고 같은 배정을 두 번 보낸다(2026-12-20 실제 세션에서 겪음).
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+import herdr_lib as h  # noqa: E402
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+DELIVERY_WAIT = float(os.environ.get("HERDR_REQUEUE_DELIVERY", "10"))  # 다시 보낸 글이 턴을 시작하거나 다시 막히기를 기다리는 상한(초)
+
+
+def empty_input(terminal, blocked):
+    """막힌 입력을 Claude Code는 입력창에 되돌려 놓는다. 그대로 두면 다음에 치는 /clear나 메시지가 그 글 뒤에 붙는다.
+    ctrl+u는 한 줄씩 지우고 도는 턴을 끊지 않는다(2.1.353 실측. ctrl+c는 끊는다). 긴 글은 [Pasted text] 한 줄로 접혀 있다.
+    Codex는 되돌려 놓지 않는다"""
+    settle = float(os.environ.get("HERDR_REQUEUE_SETTLE", "2"))  # hook이 끝나고 글이 되돌아온 뒤라야 지울 수 있다
+    while time.time() - h.mtime_ns(blocked) / 1e9 < settle:
+        time.sleep(0.1)
+    status = (h.hc_json("get", terminal, "--json") or {}).get("status")
+    if isinstance(status, dict) and status.get("app") == "claude-code":
+        h.run(["hc", "keys", terminal] + ["ctrl+u"] * 20, stdout=subprocess.DEVNULL)
+    if os.path.exists(blocked):
+        os.remove(blocked)
+
+
+def wait_delivery(turn_start, before, blocked):
+    """다시 보낸 글의 턴이 시작되거나 다시 막힐 때까지 잠금을 쥐고 기다린다. 그래야 다음 실행이 그 턴을 보고 정리를 멈춘다"""
+    deadline = time.monotonic() + DELIVERY_WAIT
+    while h.mtime_ns(turn_start) == before and not os.path.exists(blocked) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
+def tell(project, message):
+    """Orchestrator에, 없으면 Commander에, 둘 다 없으면 사용자에게 알린다"""
+    print(message)
+    for role in ("orchestrator", "commander"):
+        target = h.latest_role(project, role)
+        if target and h.hc_send(target, message):
+            return
+    subprocess.run([BIN + "/herdr-notify", project, message], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def clear_and_resend(role, terminal, text):
+    """정리하고 다시 보냈으면 None, 아니면 이유"""
+    done = subprocess.run([BIN + "/herdr-clear", "--if-idle", "--terminal", terminal, "--send", text, role], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    return None if done.returncode == 0 else "자동 정리를 하지 못했다: " + done.stdout.strip()[-300:]
+
+
+def already_started(hd, role, task, text, since):
+    """막힌 뒤 같은 배정이 시작됐는가. 같은 배정이 두 번 오거나, 정리 전에 온 사본이 또 막힌다"""
+    if text not in h.read(os.path.join(hd, "assign", role, h.safe(task) + ".txt")):
+        return False
+    rows = [line.split("\t") for line in h.read(os.path.join(hd, "received.tsv")).split("\n")]
+    return any(len(c) > 5 and c[2] == role and c[4] == "배정" and c[5] == task and c[0].isdigit() and int(c[0]) >= since for c in rows)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(usage="\n" + __doc__.split("\n\n")[1])
+    parser.add_argument("--reject")
+    parser.add_argument("--turn", type=int)
+    parser.add_argument("--resend")
+    parser.add_argument("task", nargs="?")
+    parser.add_argument("text", nargs="?")
+    args = parser.parse_args(argv[1:])
+    if args.resend is None and args.text is None:
+        parser.error("작업 ID와 원문이 없다")
+    began, text, why = int(time.time()), args.text, args.reject
+    role, project, terminal = (os.environ.get(k, "") for k in ("HERDR_ROLE", "HERDR_PROJECT", "HC_TERMINAL_ID"))
+    hd = h.handoff(project)
+    turn_start, blocked = os.path.join(hd, ".%s.turn-start" % role), h.blocked_input(hd, role)
+    lock = os.path.join(hd, ".%s.requeue" % role)
+    h.lock(lock)
+    try:
+        empty_input(terminal, blocked)
+        before = h.mtime_ns(turn_start)
+        if args.resend is not None:
+            if h.hc_send(terminal, args.resend):
+                wait_delivery(turn_start, before, blocked)
+                return 0
+            tell(project, "[반려] %s: 막힌 배정과 함께 온 메시지를 다시 넣지 못했다. 다시 보낸다: %s" % (role, args.resend[:300]))
+            return 1
+        if not why and args.turn not in (None, before):
+            why = "막은 뒤 이 세션에서 다른 턴이 시작돼 정리하지 않았다"
+        if not why:
+            why = clear_and_resend(role, terminal, text)
+            if not why:
+                wait_delivery(turn_start, before, blocked)
+                if os.path.exists(blocked):
+                    print("%s: 다시 보낸 배정이 또 막혔다. 그 실행이 알린다" % args.task)
+                    return 1
+    finally:
+        h.unlock(lock)
+    if why and already_started(hd, role, args.task, text, began):
+        print("%s: 같은 배정이 이미 시작돼 사본을 버린다" % args.task)
+        return 0
+    if why:
+        tell(project, "[반려] %s %s: 배정을 시작하지 않았다. %s. 이 세션의 맥락이 필요한 작업이면 `이어서: <앞 작업 ID>` 줄을 넣어 다시 "
+                      "보내고, 무관한 작업이면 앞 작업이 끝난 뒤 herdr-clear --send \"[배정] …\" %s 로 보내거나 다른 세션에 배정한다."
+             % (role, args.task, why, role))
+        return 1
+    tell(project, "[정리] %s %s: 하던 작업과 무관한 배정이라 /clear 뒤에 같은 배정을 다시 넣었다. 세션 장부의 맥락 칸을 비운다. 답은 필요 없다."
+         % (role, args.task))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

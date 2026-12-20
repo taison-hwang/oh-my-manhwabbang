@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""사용 한도로 멈춘 이 Claude Code 세션을 바로 아래 모델로 바꾸고 이어 가게 한다(model-limit.py가 herdr-detach로 띄운다).
+
+  herdr-step-down <한도가 찬 모델 계열>
+
+`/model <이름>`은 사용자의 전역 기본 모델까지 바꾸므로 쓰지 않는다. 선택 창을 열어 그 모델 줄에서 s(이 세션만)를 누른다.
+끝 코드: 0 바꾸고 이어 가라고 보냄, 1 바꾸지 못해 사용자에게 알림, 2 사용법
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+import herdr_lib as h  # noqa: E402
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+ROW = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*)$", re.M)
+BOX = re.compile(r"^─{10,}[^\n]*\n(❯.*?)\n─{10,}", re.M | re.S)  # 입력창은 위아래 줄 사이에 있다
+WAIT = float(os.environ.get("HERDR_STEP_DOWN_WAIT", "10"))  # 화면이 바뀌기를 기다리는 상한(초)
+
+
+class Stuck(Exception):
+    pass
+
+
+class Picker:
+    def __init__(self, terminal):
+        self.terminal = terminal
+
+    def keys(self, *keys):
+        h.run(["hc", "keys", self.terminal, *keys], stdout=subprocess.DEVNULL)
+
+    def screen(self, ready, what):
+        """ready(화면 끝부분)가 참인 값을 낼 때까지 읽는다"""
+        deadline = time.monotonic() + WAIT
+        while True:
+            text = "\n".join([x for x in h.run(["hc", "read", self.terminal])[1].split("\n") if x.strip()][-40:])
+            got = ready(text)
+            if got:
+                return got
+            if time.monotonic() > deadline:
+                raise Stuck(what)
+            time.sleep(0.2)
+
+    def rows(self):
+        """[(커서가 있는가, 글)]. 선택 창이 아니면 빈 목록"""
+        def read(text):
+            top = text.rfind("Select model")
+            return top >= 0 and "to use this session only" in text and [(bool(c), label) for c, _n, label in ROW.findall(text[top:])]
+        return self.screen(read, "모델 선택 창이 열리지 않았다")
+
+    def type_command(self):
+        """쓰던 글이 있으면 명령이 그 뒤에 붙어 프롬프트로 제출된다. enter 전에 입력창을 확인하고, 있으면 친 것만 지운다"""
+        self.keys(*"/model")
+        try:
+            typed = self.screen(lambda t: next((b for b in BOX.findall(t)[-1:] if b.rstrip().endswith("/model")), None), "입력창을 읽지 못했다")
+            if typed.lstrip("❯").strip() != "/model":
+                raise Stuck("입력창에 쓰던 글이 있다")
+        except Stuck:
+            self.keys(*["backspace"] * len("/model"))
+            raise
+        self.keys("enter")
+
+    def close(self):
+        """선택 창이 열린 채면 다음에 온 메시지가 들어가지 않는다. 열려 있지 않을 때의 esc는 도는 턴을 끊는다"""
+        if "esc to cancel" in "\n".join(h.run(["hc", "read", self.terminal])[1].split("\n")[-15:]):
+            self.keys("esc")
+
+    def choose(self, family):
+        """family의 줄로 옮겨 이 세션만 바꾼다"""
+        self.type_command()
+        rows = self.rows()
+        want = next((i for i, (_c, label) in enumerate(rows) if label.lower().startswith(family)), None)
+        at = next((i for i, (c, _l) in enumerate(rows) if c), None)
+        if want is None or at is None:
+            raise Stuck("모델 선택 창에 %s가 없다" % family)
+        for _ in range(abs(want - at)):
+            self.keys("down" if want > at else "up")
+        self.screen(lambda _t: self.rows()[want][0], "모델 선택 창에서 %s로 옮기지 못했다" % family)
+        self.keys("s")
+        done = re.compile(r"Set model to %s\b.* for this session only" % family, re.I)
+        ask = re.compile(r"❯\s*1\. Yes, switch to %s" % family, re.I)
+        if self.screen(lambda t: (done.search(t) and "바꿈") or (ask.search(t) and "확인 창"), "모델이 바뀐 것을 확인하지 못했다") == "확인 창":
+            self.keys("enter")  # 대화가 길면 캐시를 다시 읽는다며 한 번 더 묻는다
+            self.screen(done.search, "모델이 바뀐 것을 확인하지 못했다")
+
+
+def notify(title, body):
+    print(title, body)
+    subprocess.run([BIN + "/herdr-notify", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def step_down(limited, role, terminal):
+    """바꾼 모델. 바꾸지 못하면 Stuck"""
+    lower = h.usable_model(limited, "opus" if role == "orchestrator" else "sonnet")
+    if not lower or lower == limited:
+        raise Stuck("내릴 수 있는 아래 모델이 없다")
+    picker = Picker(terminal)
+    try:
+        picker.choose(lower)
+    except Stuck:
+        picker.close()
+        raise
+    return lower
+
+
+def main(argv):
+    if len(argv) != 2:
+        h.show_usage("  herdr-step-down <한도가 찬 모델 계열>\n")
+    role, project, terminal = (os.environ.get(k, "") for k in ("HERDR_ROLE", "HERDR_PROJECT", "HC_TERMINAL_ID"))
+    time.sleep(float(os.environ.get("HERDR_REQUEUE_SETTLE", "2")))  # hook이 끝나야 입력을 받는다
+    lock = os.path.join(h.handoff(project), ".%s.step-down" % role)
+    if not h.lock(lock, try_=True):
+        return 0  # 같은 한도로 이미 바꾸는 중이다
+    try:
+        lower = step_down(argv[1], role, terminal)
+    except Stuck as e:
+        notify("[차단] %s 모델 한도" % role, "%s의 %s 사용 한도가 찼는데 아래 모델로 바꾸지 못했다: %s. 그 화면에서 /model로 바꾼다." % (project, argv[1], e))
+        return 1
+    finally:
+        h.unlock(lock)
+    h.hc_send(terminal, "[모델 전환] %s 사용 한도로 턴이 끊겨 이 세션을 %s로 바꿨다. 끊긴 일을 이어서 한다." % (argv[1], lower))
+    notify("모델 전환", "%s %s: %s 한도로 %s로 바꿔 이어 간다" % (project, role, argv[1], lower))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

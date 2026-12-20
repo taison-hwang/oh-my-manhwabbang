@@ -4,6 +4,7 @@
   herdr-clear <역할>                       쉬기를 기다려 /clear 뒤 "재개"를 보낸다
   herdr-clear --send "<메시지>" <역할>     /clear 뒤 그 메시지(예: [배정] …)를 보낸다
   herdr-clear --if-idle <역할>             지금 쉬고 있을 때만 한다. 바쁘면 끝 코드 3(감시자가 쓴다)
+  herdr-clear --terminal <t> <역할>        역할의 가장 최근 세션 대신 그 터미널을 정리한다(herdr-requeue가 쓴다)
 
 끝 코드: 0 정리를 확인하고 메시지를 보냄, 1 세션이 없거나 hc가 실패, 2 사용법,
 3 정리하지 못함(세션이 쉬지 않음, /clear 거부, 정리된 기록 없음). 3이면 메시지를 보내지 않고 표시 파일도 그대로 둔다. 다시 실행한다.
@@ -172,12 +173,12 @@ def remove_marks(handoff, role):
             pass
 
 
-def clear(role, message, idle_only, idle_wait, confirm_wait):
+def clear(role, message, idle_only, only, idle_wait, confirm_wait):
     project = project_name()
     if not project:
         return fail(2, "프로젝트를 정하지 못했다")
     handoff = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
-    terminal, born = latest_terminal(project, role)
+    terminal, born = (only, (hc_json("get", only, "--json").get("created_ms") or 0) // 1000) if only else latest_terminal(project, role)
     if not terminal:
         return fail(1, f"{project}의 {role} 세션을 찾지 못했다")
     who = f"{role}({terminal})"
@@ -198,10 +199,12 @@ def clear(role, message, idle_only, idle_wait, confirm_wait):
 
 
 def main(argv):
-    message, idle_only, args = "재개", False, argv[1:]
+    message, idle_only, only, args = "재개", False, None, argv[1:]
     while args and args[0].startswith("--"):
         if args[0] == "--send" and len(args) >= 2:
             message, args = args[1], args[2:]
+        elif args[0] == "--terminal" and len(args) >= 2:
+            only, args = args[1], args[2:]
         elif args[0] == "--if-idle":
             idle_only, args = True, args[1:]
         else:
@@ -214,7 +217,7 @@ def main(argv):
     except ValueError:
         print("HERDR_CLEAR_IDLE_WAIT·HERDR_CLEAR_CONFIRM_WAIT는 초(정수)로 준다", file=sys.stderr)
         return 2
-    return clear(args[0], message, idle_only, *waits)
+    return clear(args[0], message, idle_only, only, *waits)
 
 
 if __name__ == "__main__":

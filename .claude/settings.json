@@ -143,6 +143,18 @@
           }
         ]
       }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/model-limit.py",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

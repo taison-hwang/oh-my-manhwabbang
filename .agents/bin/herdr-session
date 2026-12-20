@@ -386,6 +386,14 @@ def resolve(o):
                              % (tool, got[0], got[1], limit, model, spec.step_down, requested_effort or "high"))
             model, effort = spec.step_down, requested_effort or "high"
 
+    # 모델의 한도가 실제로 찼으면 적어 둔 모델이라도 뜨자마자 멈춘다. 바로 아래 모델로 띄운다(사용자 결정 2026-12-20).
+    # Orchestrator는 Opus 아래로 내리지 않는다. 모두 찼으면 그대로 띄워 한도 오류가 드러나게 한다
+    if tool == "claude":
+        lower = h.usable_model(model, "opus" if kind == "orchestrator" else "sonnet")
+        if lower and lower != model:
+            sys.stderr.write("%s의 사용 한도가 차서 %s를 %s로 띄운다.\n" % (model, o.role, lower))
+            model, effort = lower, (requested_effort or "high") if kind == "orchestrator" else effort
+
     # Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다.
     if kind == "orchestrator" and not any(fnmatch.fnmatchcase(model, p) for p in spec.floor):
         die("[차단] Orchestrator 모델 %s/%s 거부: Claude는 Opus 이상, Codex는 Sol 이상이어야 한다.\n"
@@ -422,6 +430,14 @@ def session_envs(o, pick):
     if view_anchor:
         envs.append("HERDR_VIEW_ANCHOR=" + view_anchor)
     return envs, view_anchor
+
+
+def color_envs():
+    """뒤에서 띄우는 세션에 채울 색 환경 변수. 화면은 hc attach로 사람이 보는데, hc 터미널은 hc run을 부른 쪽의 환경을 물려받는다.
+    Codex는 명령을 NO_COLOR=1, TERM=dumb, 빈 COLORTERM으로 실행하므로 그 안에서 띄운 세션은 색 없이 그려진다
+    (zip-viewer 2026-12-20). --here는 사용자 터미널에서 부르므로 사용자의 설정을 그대로 둔다"""
+    envs = ["TERM=xterm-256color"] if os.environ.get("TERM", "") in ("", "dumb") else []
+    return envs + ([] if os.environ.get("COLORTERM") else ["COLORTERM=truecolor"])
 
 
 def launch_here(o, pick, labels, cmd, view_anchor):
@@ -491,10 +507,11 @@ def main(argv):
     agent_envs, agent = TOOLS[pick.tool].agent(pick.model, pick.effort, slim=not o.full and pick.kind != "commander")
     if o.task:
         agent.append(o.task)
-    unsets = [x for v in INHERITED for x in ("-u", v)]
+    drop, color = (INHERITED, []) if o.here else (INHERITED + ("NO_COLOR",), color_envs())
+    unsets = [x for v in drop for x in ("-u", v)]
     # 세션마다 자기 cgroup(systemd 사용자 scope)에서 돌게 한다. hc holder 유닛 하나에 모두 있으면 OOM 때 통째로 죽는다
     # hc run --cwd는 상대 경로의 프로그램을 그 폴더 기준으로 찾으므로 절대 경로로 넘긴다
-    cmd = [BIN + "/herdr-scope", PROJECT + "-" + o.role, E["HERDR_SESSION_MEM_MAX"], "--", "env"] + unsets + envs + agent_envs + agent
+    cmd = [BIN + "/herdr-scope", PROJECT + "-" + o.role, E["HERDR_SESSION_MEM_MAX"], "--", "env"] + unsets + color + envs + agent_envs + agent
     if not o.dry and pick.kind == "orchestrator":
         sys.stderr.write("Orchestrator 시작 요청: %s/%s, effort=%s (실제 세션 화면 미확인)\n" % (pick.tool, pick.model, pick.effort))
         if not o.no_commander and HAS_HC and commander_missing():

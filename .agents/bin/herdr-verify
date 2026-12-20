@@ -473,8 +473,20 @@ def codex_or_fallback():
                  % (used, resets, fallback_why, task))
 
 
+def lower_model():
+    """Claude 검증 모델의 한도가 찼으면 바로 아래로 바꾼다. 바꿨으면 참. 검증자가 작성자(기본 Opus)보다 낮지 않게 Opus까지만 내린다"""
+    global model
+    lower = h.usable_model(model, "opus") if tool == "claude" else None
+    if not lower or lower == model:
+        return False
+    err("%s의 사용 한도가 차서 %s로 검증한다" % (model, lower))
+    model = lower
+    return True
+
+
 if tool == "codex":
     codex_or_fallback()
+lower_model()
 
 # 내장 Agent: 워커 세션이 Claude Code이고 검증 도구가 claude(직접 또는 대체)면 claude -p를 띄우지 않는다(사용자 결정 2026-11-27)
 worker_tool = E["HERDR_TOOL"] or E["HERDR_WORKER_TOOL"]
@@ -1219,6 +1231,13 @@ def verdict_in(path):
     return ""
 
 
+def restore_worktree():
+    """앞 실행이 남긴 변경을 지운다. clean이 지운 소유 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다"""
+    h.call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
+    h.call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
+    h.write(wt + "/.herdr-owner", own + "\n")
+
+
 if agent:  # 내장 Agent: claude -p를 띄우지 않는다(agent_create는 늘 끝낸다)
     agent_create()
     sys.exit(2)
@@ -1228,9 +1247,8 @@ outcome = run_agent()
 if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
     if use_fallback("codex가 판정 없이 끝났다(끝 코드 %s)" % outcome.rc):
         failed = h.cat(record)
-        h.call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
-        h.call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
-        h.write(wt + "/.herdr-owner", own + "\n")  # clean이 지운 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다
+        restore_worktree()
+        lower_model()
         read_spec(soft=True)  # codex가 도는 사이 재배정됐으면 새 원문으로 요청을 만든다(옛 원문을 넘기지 않게)
         use_agent()  # 워커가 Claude Code면 내장 Agent로(쓸 수 없으면 보류)
         if agent:
@@ -1244,6 +1262,19 @@ if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
         # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
         hold("codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
              % (outcome.rc, record, fallback_why, task))
+while outcome.result == "ERROR" and tool == "claude" and outcome.rc != 124:
+    failed = h.cat(record)
+    # 한도 오류는 줄 하나로 나온다. 줄 안에서 그 문구를 인용한 글은 한도가 아니다
+    limited = h.limited_model("\n".join(x for x in failed.split("\n") if x.startswith("You've hit your")))
+    if not limited:
+        break
+    h.note_model_limit(limited)
+    if not lower_model():
+        break
+    restore_worktree()
+    outcome = run_agent()
+    wrap_record(after=("\n--- 앞서 %s의 사용 한도로 판정 없이 끝나 %s로 다시 돌렸다. 앞 기록:\n  %s\n"
+                       % (limited, model, failed.replace("\n", "\n  "))).encode("utf-8", "surrogateescape"))
 h.ledger_append(dir_, "verdicts", Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
                                       result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
 finish(outcome)

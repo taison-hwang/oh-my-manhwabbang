@@ -525,6 +525,54 @@ def claude_used_pct():
         return None
 
 
+# --- Claude 모델 하나의 사용 한도. 상태줄의 rate_limits에는 계정 전체 창만 있어(Claude Code 2.1.353) 모델별 한도는 오류가 나야 안다.
+# model-limit.py(StopFailure hook)와 검증 명령이 <모델 계열> 파일에 재설정 시각(epoch)을 적고, 세션·검증을 띄우는 쪽이 읽는다
+
+MODEL_BELOW = {"fable": "opus", "opus": "sonnet"}
+_MODEL_LIMIT = re.compile(r"hit your (fable|opus|sonnet|haiku)\b[^\n]{0,20}\blimit", re.I)
+
+
+def _limits_dir():
+    return os.path.join(os.environ.get("HOME", HOME), ".claude", "herdr", "model-limits")
+
+
+def blocked_input(hd, role):
+    """worker-turn.sh가 막아 워커의 입력창에 남아 있는 글. herdr-requeue가 입력창을 비우면 지운다"""
+    return os.path.join(hd, ".%s.blocked" % role)
+
+
+def mtime_ns(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def limited_model(text):
+    """한도 오류 문구가 가리키는 모델 계열. 계정 전체 한도이거나 한도 오류가 아니면 None"""
+    m = _MODEL_LIMIT.search(text or "")
+    return m.group(1).lower() if m else None
+
+
+def note_model_limit(family, until=None):
+    """재설정 시각을 모르면 한 시간 뒤로 적는다: 그 뒤 다시 걸리면 다시 적힌다. 이미 아는 더 늦은 시각은 줄이지 않는다"""
+    os.makedirs(_limits_dir(), exist_ok=True)
+    path = os.path.join(_limits_dir(), family)
+    write(path, "%d\n" % (until or max(time.time() + 3600, test_int(read(path) or "0"))))
+
+
+def model_family(model):
+    return next((f for f in ("fable", "opus", "sonnet", "haiku") if f in model.lower()), None)
+
+
+def usable_model(model, lowest="sonnet"):
+    """한도가 찬 모델이면 쓸 수 있는 바로 아래 모델(별칭), 차지 않았으면 그대로. lowest까지 모두 찼으면 None"""
+    family, name = model_family(model), model
+    while family and test_int(read(os.path.join(_limits_dir(), family)) or "0") > time.time():
+        family = name = None if family == lowest else MODEL_BELOW.get(family)
+    return name
+
+
 # --- 표준 입출력(셸 판의 쓰기 실패·닫힌 파이프와 같게 끝낸다)
 
 

@@ -384,7 +384,21 @@ def record_error(req, text):
     with text_file(req["record"], "w") as f:
         f.write(ERROR_HEAD + text)
     append_tsv(req, "ERROR", req["model"], req["effort"], secs)
+    note_limit(text)
     return secs
+
+
+def note_limit(text):
+    """모델의 사용 한도로 끝났으면 적어 둔다: 다음 herdr-verify가 바로 아래 모델로 요청을 만든다. 적지 못해도 ERROR 기록은 남는다"""
+    sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents/bin에 __pycache__를 남기지 않는다
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+    try:
+        import herdr_lib
+        limited = herdr_lib.limited_model(text)
+        if limited:
+            herdr_lib.note_model_limit(limited)
+    except (ImportError, OSError):
+        pass
 
 
 def settle(path, req, **changes):
@@ -543,6 +557,8 @@ def finish_stop(d, meta, path, req):
     t = transcript_messages(atp)
     last = d.get("last_assistant_message") or t.last
     result, why = judge(req, t, last, meta.get("agentType"))
+    if not result and last.startswith("You've hit your"):
+        note_limit(last)
     if not result and not why:
         send_back(path, req, last)
         return

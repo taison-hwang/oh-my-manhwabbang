@@ -7,7 +7,7 @@ hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남
 herdr-usage --audit가 같은 규칙(classify_*)으로 지난 대화 기록을 센다. 규칙은 이 파일 한 곳에만 둔다.
 
 Orchestrator가 직접 써도 되는 곳(references/orchestrator.md 첫 문단):
-  <저장소>/docs/status/ (작업 계획·상태판·결정 기록, 그 커밋), docs/progress/ (개발 과정 기록),
+  <저장소>/docs/status/ (작업 계획·상태판·결정 기록, 그 커밋), docs/progress/ (개발 과정 기록), docs/harness-errors/ (하네스 오류 기록),
   ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp(macOS의 /private/tmp 포함), /dev
 HERDR_ROLE_GUARD=0(harness.env)이면 막지 않는다.
 """
@@ -70,7 +70,7 @@ def repo_root(cwd):
     return None
 
 
-STATE_DOCS = re.compile(r"/docs/(status|progress)(/|$)")
+STATE_DOCS = re.compile(r"/docs/(status|progress|harness-errors)(/|$)")
 
 
 def allowed_path(path, cwd=None):
@@ -79,7 +79,7 @@ def allowed_path(path, cwd=None):
         return None
     p = os.path.expanduser(path)
     if not os.path.isabs(p):
-        if re.match(r"^docs/(status|progress)(/|$)", os.path.normpath(p)):  # `..`를 먼저 풀어야 docs/status/../../ 로 넘지 못한다
+        if re.match(r"^docs/(status|progress|harness-errors)(/|$)", os.path.normpath(p)):  # `..`를 먼저 풀어야 docs/status/../../ 로 넘지 못한다
             return True
         if not cwd:
             return None
@@ -321,7 +321,7 @@ def is_code_read(tool, tool_input):
 
 
 HINT = {
-    "edit": "Orchestrator는 작업 계획·상태판·결정 기록(docs/status/)과 세션 장부(~/.claude/herdr/)만 고친다. 코드·문서 수정은 [배정]으로 워커에게 맡긴다.",
+    "edit": "Orchestrator는 작업 계획·상태판·결정 기록(docs/status/), 하네스 오류 기록(docs/harness-errors/), 세션 장부(~/.claude/herdr/)만 고친다. 코드·문서 수정은 [배정]으로 워커에게 맡긴다.",
     "check": "Orchestrator는 검사·테스트·빌드를 돌리지 않는다. 근거가 부족하면 같은 세션에 보완을 배정하고, 기록은 herdr-check --status-of <SHA>, herdr-verify --status <작업 ID>로 읽는다.",
     "git": "Orchestrator는 병합·rebase·push 같은 이력 변경을 하지 않는다(상태 문서 커밋만). 병합은 [병합]으로 워커에게 지시한다.",
 }
