@@ -26,6 +26,7 @@
   - OP-6(일반, 독립 검증, worker-1, OP-4 뒤): A-27, 앱 토큰 저장·끝점·게이트·회원 제거 연동(기준 16~19).
   - OP-7(일반, 독립 검증, OP-6 뒤, IC-2 병합 뒤): 토큰 화면·ui-spec·e2e(기준 15).
   - 배정 원문: handoff `orchestrator-drafts/assign-JD-1-2026-12-20.txt`, `assign-IC-2-2026-12-20.txt`.
+- 결과(12-21 11:45): 완료 조건 1~10 충족, 계약 13 닫음. 5 JD-1 main e5dc3cc. 6 IC-2 main da1fdeb. 7 OP-3 main 2fee50f, OP-4 main ee03e07. 8 OP-6 main 4672289, OP-7 main 912f9c3(모두 전체 검사·독립 검증 PASS). 9 main 78b783a(912f9c3과 docs/status만 다름): 전체 검사 PASS 912f9c3(병합 관문, 1,812초), make e2e-synthetic rc=0 333 통과·19 건너뜀·0 실패·픽셀 감시 113/113, make e2e-synthetic-oidc rc=0 81 통과·앱 토큰 (o0)~(o4)·토큰 값 32개 로그·data_dir 0건, make release rc=0 34,013,346 B(예산 34,078,720 B까지 65,374 B, go1.26.10). 로그 handoff evidence/c13-fin. 10 최종 보고는 Commander에 보냄(12-21 11:45). 범위 밖으로 남김: 운영 활성화, push, 실기기 확인.
 - 판정 초안의 자리: 11-08 3차 초안의 선례대로 `docs/progress` 기록에 둔다(확정 절차: 사용자가 고른 뒤 `docs/decisions.md`로 옮긴다). 두 작업이 `docs/decisions.md`를 함께 건드리지 않아 병렬이 된다.
 
 ## 계약 12 재개 결정 (2026-11-29)
