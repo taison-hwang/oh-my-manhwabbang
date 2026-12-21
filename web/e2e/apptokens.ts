@@ -195,7 +195,8 @@ export function appTokenCases({ signIn, basePath, keep, shotPath }: AppTokenTool
         await panel.getByRole('button', { name: '거실 폐기 확인' }).click()
       }
       await expect.poll(() => cut).toBe(true)
-      await page.waitForTimeout(1000)
+      // Long enough for every retry of the read to fail, were they not held for the reconnect.
+      await page.waitForTimeout(4000)
       await page.unroute(api)
       await context.setOffline(false)
       if (write === 'create') await expect(panel.getByRole('listitem').filter({ hasText: '거실' })).toHaveCount(1)
